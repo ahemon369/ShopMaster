@@ -7,19 +7,14 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import {
-  DEFAULT_ROLES,
-  DEFAULT_ROLE_PERMISSIONS,
-  DEFAULT_UNITS,
-  PERMISSIONS,
-  type Permission,
-} from '@shopmaster/shared';
+import { CATEGORY_BY_LEGACY_SHOP_TYPE, PERMISSIONS, type Permission } from '@shopmaster/shared';
 import { loadEnv } from '@shopmaster/config';
 import * as bcrypt from 'bcryptjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { AccessTokenPayload, AuthenticatedUser } from '../../common/auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
-import type { RegisterDto } from './auth.dto';
+import { provisionBusiness } from '../../common/provisioning';
+import type { AcceptInvitationDto, RegisterDto } from './auth.dto';
 import { MailService } from './mail.service';
 
 export const REFRESH_COOKIE = 'sm_refresh';
@@ -36,7 +31,15 @@ export interface AuthResult {
     emailVerified: boolean;
     isSuperAdmin: boolean;
   };
-  tenant: { id: string; name: string; slug: string; shopType: string; status: string };
+  tenant: {
+    id: string;
+    name: string;
+    slug: string;
+    shopType: string;
+    status: string;
+    businessType: { code: string; name: string } | null;
+    logoUrl: string | null;
+  };
   role: string;
   permissions: Permission[];
   /** Raw refresh token — controller puts it in an httpOnly cookie, never in JSON. */
@@ -52,15 +55,6 @@ interface MembershipContext {
   role: string;
   permissions: Permission[];
   tenant: AuthResult['tenant'];
-}
-
-function slugify(name: string): string {
-  const base = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48);
-  return `${base || 'shop'}-${randomBytes(3).toString('hex')}`;
 }
 
 function hashToken(raw: string): string {
@@ -93,18 +87,9 @@ export class AuthService {
     const passwordHash = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
     const db = this.prisma.db;
 
+    const businessTypeCode =
+      dto.businessTypeCode ?? CATEGORY_BY_LEGACY_SHOP_TYPE[dto.shopType ?? 'OTHER'];
     const { user, tenant, membershipId, verificationToken } = await db.$transaction(async (tx) => {
-      // Global permission catalog (idempotent upserts).
-      const permissionRows = await Promise.all(
-        PERMISSIONS.map((key) =>
-          tx.permission.upsert({ where: { key }, update: {}, create: { key } }),
-        ),
-      );
-      const permissionIdByKey = new Map(permissionRows.map((p) => [p.key, p.id]));
-
-      const tenant = await tx.tenant.create({
-        data: { name: dto.shopName.trim(), slug: slugify(dto.shopName), shopType: dto.shopType },
-      });
       const user = await tx.user.create({
         data: {
           email,
@@ -113,49 +98,15 @@ export class AuthService {
           fullName: dto.ownerName.trim(),
         },
       });
-
-      let ownerRoleId = '';
-      for (const roleName of DEFAULT_ROLES) {
-        const role = await tx.role.create({
-          data: {
-            tenantId: tenant.id,
-            name: roleName,
-            slug: roleName.toLowerCase(),
-            isSystem: true,
-          },
-        });
-        if (roleName === 'OWNER') ownerRoleId = role.id;
-        await tx.rolePermission.createMany({
-          data: DEFAULT_ROLE_PERMISSIONS[roleName].map((key) => ({
-            roleId: role.id,
-            permissionId: permissionIdByKey.get(key)!,
-          })),
-        });
-      }
-
-      // Default catalog units (Phase 2); pre-Phase-2 tenants get these via
-      // lazy seed on first catalog access (CatalogService.ensureDefaultUnits).
-      await tx.unit.createMany({
-        data: DEFAULT_UNITS.map((u) => ({
-          tenantId: tenant.id,
-          name: u.name,
-          shortCode: u.shortCode,
-        })),
+      // Shared provisioning (Phase 5): tenant + roles/permissions + units +
+      // main branch + OWNER membership. Same path as POST /businesses.
+      const { tenant, membershipId } = await provisionBusiness(tx, {
+        name: dto.shopName,
+        businessTypeCode,
+        ownerUserId: user.id,
+        branchName: dto.branchName,
+        profile: { phone: dto.phone },
       });
-
-      await tx.branch.create({
-        data: {
-          tenantId: tenant.id,
-          name: dto.branchName?.trim() || 'Main Branch',
-          code: 'MAIN',
-          isMain: true,
-        },
-      });
-
-      const membership = await tx.membership.create({
-        data: { tenantId: tenant.id, userId: user.id, roleId: ownerRoleId, status: 'ACTIVE' },
-      });
-
       await tx.auditLog.create({
         data: {
           tenantId: tenant.id,
@@ -166,9 +117,8 @@ export class AuthService {
           ipAddress,
         },
       });
-
       const verification = await this.createAuthToken(tx, user.id, 'EMAIL_VERIFICATION', ipAddress);
-      return { user, tenant, membershipId: membership.id, verificationToken: verification };
+      return { user, tenant, membershipId, verificationToken: verification };
     });
 
     await this.mail.sendAuthEmail({
@@ -193,6 +143,8 @@ export class AuthService {
           slug: tenant.slug,
           shopType: tenant.shopType,
           status: tenant.status,
+          businessType: tenant.businessType ?? null,
+          logoUrl: tenant.logoUrl ?? null,
         },
       },
       meta,
@@ -466,6 +418,174 @@ export class AuthService {
     return { ok: true };
   }
 
+  // ---------------------------------------------------------- switch business
+  /**
+   * Business switching (Phase 5). The requested tenantId is NEVER trusted:
+   * a token for it is issued only after verifying an ACTIVE membership of
+   * the caller in that tenant. Non-members get 403 and no token. The
+   * refresh cookie is user-level; when presented, its stored tenant is
+   * updated so refresh-on-load restores the switched business.
+   */
+  async switchBusiness(
+    user: AuthenticatedUser,
+    tenantId: string,
+    currentRefreshToken?: string,
+    ipAddress?: string,
+  ): Promise<Omit<AuthResult, 'refreshToken' | 'devEmailVerificationToken'>> {
+    let ctx: MembershipContext;
+    try {
+      ctx = await this.membershipContext(user.userId, tenantId);
+    } catch {
+      throw new ForbiddenException('You are not a member of that business');
+    }
+    const dbUser = await this.prisma.db.user.findUniqueOrThrow({
+      where: { id: user.userId },
+      select: { id: true, email: true, fullName: true },
+    });
+    if (currentRefreshToken) {
+      await this.prisma.db.refreshToken.updateMany({
+        where: { tokenHash: hashToken(currentRefreshToken), userId: user.userId, revokedAt: null },
+        data: { tenantId: ctx.tenantId },
+      });
+    }
+    await this.prisma.audit({
+      tenantId: ctx.tenantId,
+      actorUserId: user.userId,
+      action: 'business.switch',
+      entityType: 'Tenant',
+      entityId: ctx.tenantId,
+      metadata: { fromTenantId: user.tenantId },
+      ipAddress,
+    });
+    return this.issueAccessToken(dbUser, ctx);
+  }
+
+  // --------------------------------------------------------- accept invitation
+  /**
+   * Accept an employee invitation (Phase 5). Secure flow:
+   * - email not registered: create account with name+password (email is
+   *   treated as verified — the token was delivered to that inbox);
+   * - email registered: caller must be signed in as that user OR supply
+   *   that account's current password. Knowing the token alone is not
+   *   enough to attach a membership to someone else's account.
+   * Returns a full session (access JWT + refresh cookie) scoped to the
+   * invited business.
+   */
+  async acceptInvitation(
+    dto: AcceptInvitationDto,
+    currentUser: AuthenticatedUser | null,
+    meta: { ipAddress?: string; userAgent?: string } = {},
+  ): Promise<AuthResult> {
+    const invitation = await this.prisma.db.invitation.findUnique({
+      where: { tokenHash: hashToken(dto.token) },
+      include: {
+        tenant: { select: { id: true, name: true } },
+        role: { select: { id: true, name: true } },
+      },
+    });
+    if (!invitation || invitation.status !== 'PENDING') {
+      throw new BadRequestException('This invitation is invalid or has already been used.');
+    }
+    if (invitation.expiresAt.getTime() < Date.now()) {
+      await this.prisma.db.invitation.update({
+        where: { id: invitation.id },
+        data: { status: 'EXPIRED' },
+      });
+      throw new BadRequestException('This invitation has expired. Ask for a new one.');
+    }
+
+    const email = invitation.email.toLowerCase();
+    const existing = await this.prisma.db.user.findUnique({ where: { email } });
+
+    let user: { id: string; email: string; fullName: string };
+    if (existing) {
+      const signedInAsInvitee = currentUser?.userId === existing.id;
+      const passwordOk =
+        !signedInAsInvitee && dto.password
+          ? await bcrypt.compare(dto.password, existing.passwordHash)
+          : false;
+      if (!signedInAsInvitee && !passwordOk) {
+        throw new UnauthorizedException(
+          'This email already has an account. Sign in as that user, or provide its password, to accept.',
+        );
+      }
+      user = existing;
+    } else {
+      if (!dto.name?.trim() || !dto.password) {
+        throw new BadRequestException('Name and password are required to create your account.');
+      }
+      user = await this.prisma.db.user.create({
+        data: {
+          email,
+          phone: dto.phone,
+          fullName: dto.name.trim(),
+          passwordHash: await bcrypt.hash(dto.password, BCRYPT_ROUNDS),
+          emailVerifiedAt: new Date(),
+        },
+        select: { id: true, email: true, fullName: true },
+      });
+    }
+
+    const prior = await this.prisma.db.membership.findUnique({
+      where: { tenantId_userId: { tenantId: invitation.tenantId, userId: user.id } },
+    });
+    if (prior?.status === 'ACTIVE') {
+      throw new ConflictException('You are already a member of this business.');
+    }
+
+    // Branch assignment re-validated against the tenant at accept time.
+    const requestedBranchIds = Array.isArray(invitation.branchIds)
+      ? (invitation.branchIds as string[])
+      : [];
+    const validBranches = requestedBranchIds.length
+      ? await this.prisma.db.branch.findMany({
+          where: { tenantId: invitation.tenantId, id: { in: requestedBranchIds }, deletedAt: null },
+          select: { id: true },
+        })
+      : [];
+    const branchIds = validBranches.map((b) => b.id);
+
+    await this.prisma.db.$transaction(async (tx) => {
+      const membership = prior
+        ? await tx.membership.update({
+            where: { id: prior.id },
+            data: { roleId: invitation.roleId, status: 'ACTIVE' },
+          })
+        : await tx.membership.create({
+            data: {
+              tenantId: invitation.tenantId,
+              userId: user.id,
+              roleId: invitation.roleId,
+              status: 'ACTIVE',
+            },
+          });
+      await tx.membershipBranch.deleteMany({ where: { membershipId: membership.id } });
+      if (branchIds.length) {
+        await tx.membershipBranch.createMany({
+          data: branchIds.map((branchId) => ({ membershipId: membership.id, branchId })),
+        });
+      }
+      await tx.invitation.update({
+        where: { id: invitation.id },
+        data: { status: 'ACCEPTED', acceptedAt: new Date(), acceptedByUserId: user.id },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenantId: invitation.tenantId,
+          actorUserId: user.id,
+          action: 'member.invitation_accepted',
+          entityType: 'Invitation',
+          entityId: invitation.id,
+          metadata: { role: invitation.role.name, branchIds },
+          ipAddress: meta.ipAddress,
+        },
+      });
+    });
+
+    const ctx = await this.membershipContext(user.id, invitation.tenantId);
+    return this.issueTokens(user, ctx, meta);
+  }
+
   // ---------------------------------------------------------------- sessions
   /** Active refresh-token families (= signed-in devices) for the caller. */
   async listSessions(user: AuthenticatedUser, currentRawToken?: string) {
@@ -599,7 +719,7 @@ export class AuthService {
       where: { userId, status: 'ACTIVE', ...(tenantId ? { tenantId } : {}) },
       orderBy: { createdAt: 'asc' },
       include: {
-        tenant: true,
+        tenant: { include: { businessType: { select: { code: true, name: true } } } },
         role: { include: { permissions: { include: { permission: true } } } },
       },
     });
@@ -615,16 +735,19 @@ export class AuthService {
         slug: membership.tenant.slug,
         shopType: membership.tenant.shopType,
         status: membership.tenant.status,
+        businessType: membership.tenant.businessType ?? null,
+        logoUrl: membership.tenant.logoUrl ?? null,
       },
     };
   }
 
-  private async issueTokens(
+  /** Access JWT for a verified membership context. The ONLY way a token
+   * carrying a tenantId is minted — ctx always comes from a DB membership
+   * lookup, never from client-supplied ids. */
+  private async issueAccessToken(
     user: { id: string; email: string; fullName: string },
     ctx: MembershipContext,
-    meta: { ipAddress?: string; userAgent?: string } = {},
-    familyId: string = randomUUID(),
-  ): Promise<AuthResult> {
+  ): Promise<Omit<AuthResult, 'refreshToken' | 'devEmailVerificationToken'>> {
     const env = loadEnv();
     const flags = await this.prisma.db.user.findUnique({
       where: { id: user.id },
@@ -641,6 +764,31 @@ export class AuthService {
     const accessToken = await this.jwt.signAsync(payload, {
       expiresIn: env.JWT_ACCESS_TTL_SECONDS,
     });
+    return {
+      accessToken,
+      tokenType: 'Bearer',
+      expiresIn: env.JWT_ACCESS_TTL_SECONDS,
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        emailVerified: Boolean(flags?.emailVerifiedAt),
+        isSuperAdmin: flags?.isPlatformAdmin ?? false,
+      },
+      tenant: ctx.tenant,
+      role: ctx.role,
+      permissions: ctx.permissions,
+    };
+  }
+
+  private async issueTokens(
+    user: { id: string; email: string; fullName: string },
+    ctx: MembershipContext,
+    meta: { ipAddress?: string; userAgent?: string } = {},
+    familyId: string = randomUUID(),
+  ): Promise<AuthResult> {
+    const env = loadEnv();
+    const base = await this.issueAccessToken(user, ctx);
 
     const refreshToken = randomBytes(48).toString('base64url');
     await this.prisma.db.refreshToken.create({
@@ -656,21 +804,6 @@ export class AuthService {
       },
     });
 
-    return {
-      accessToken,
-      tokenType: 'Bearer',
-      expiresIn: env.JWT_ACCESS_TTL_SECONDS,
-      user: {
-        id: user.id,
-        email: user.email,
-        fullName: user.fullName,
-        emailVerified: Boolean(flags?.emailVerifiedAt),
-        isSuperAdmin: flags?.isPlatformAdmin ?? false,
-      },
-      tenant: ctx.tenant,
-      role: ctx.role,
-      permissions: ctx.permissions,
-      refreshToken,
-    };
+    return { ...base, refreshToken };
   }
 }

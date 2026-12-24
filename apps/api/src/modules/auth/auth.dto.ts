@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { SHOP_TYPES } from '@shopmaster/shared';
+import { BUSINESS_CATEGORY_CODES, SHOP_TYPES, type BusinessCategoryCode } from '@shopmaster/shared';
 import {
   IsEmail,
   IsIn,
@@ -17,9 +17,23 @@ export class RegisterDto {
   @MaxLength(120)
   shopName!: string;
 
-  @ApiProperty({ enum: SHOP_TYPES, example: 'GROCERY' })
+  @ApiPropertyOptional({
+    enum: BUSINESS_CATEGORY_CODES,
+    example: 'GROCERY',
+    description: 'Canonical business category (Phase 5). Preferred over legacy shopType.',
+  })
+  @IsOptional()
+  @IsIn(BUSINESS_CATEGORY_CODES)
+  businessTypeCode?: BusinessCategoryCode;
+
+  @ApiPropertyOptional({
+    enum: SHOP_TYPES,
+    example: 'GROCERY',
+    description: 'Legacy shop type (Phase 1). Ignored when businessTypeCode is sent.',
+  })
+  @IsOptional()
   @IsIn(SHOP_TYPES)
-  shopType!: (typeof SHOP_TYPES)[number];
+  shopType?: (typeof SHOP_TYPES)[number];
 
   @ApiProperty({ example: 'Abdur Rahim' })
   @IsString()
@@ -98,4 +112,48 @@ export class ResendVerificationDto {
   @IsEmail()
   @MaxLength(190)
   email!: string;
+}
+
+export class SwitchBusinessDto {
+  @ApiProperty({
+    description:
+      'Tenant/business id to switch into. NEVER trusted: the server verifies ' +
+      'an ACTIVE membership for the caller before issuing a token for it.',
+  })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  tenantId!: string;
+}
+
+export class AcceptInvitationDto {
+  @ApiProperty({ description: 'Raw invitation token from the email link' })
+  @IsString()
+  @MinLength(10)
+  @MaxLength(256)
+  token!: string;
+
+  @ApiPropertyOptional({ description: 'Your name (required when creating a new account)' })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  name?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'New account: choose a password. Existing account (not signed in): ' +
+      'your current password, to prove the invitation email is yours.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  password?: string;
+
+  @ApiPropertyOptional({ example: '+8801712345678' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\+?[0-9]{10,15}$/, { message: 'phone must be 10-15 digits, optional +' })
+  phone?: string;
 }

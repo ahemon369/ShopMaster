@@ -58,6 +58,18 @@ model Tenant {
   status         TenantStatus @default(TRIAL)
   timezone       String       @default("Asia/Dhaka")
   currency       String       @default("BDT")
+  // Business profile (Phase 5). logoUrl is an external URL for now;
+  // file upload via S3/R2 is deferred (documented in README Phase 5).
+  logoUrl        String?
+  phone          String?
+  email          String?
+  addressLine    String?
+  city           String?
+  district       String?
+  /// Validated business settings (currency/timezone/invoicePrefix/
+  /// taxRatePercent/receiptFooter/lowStockAlerts) merged over defaults
+  /// in @shopmaster/shared DEFAULT_BUSINESS_SETTINGS. API validates keys.
+  settings       Json?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
@@ -88,6 +100,7 @@ model Tenant {
   subscriptions   Subscription[]
   invoices        Invoice[]
   notifications   Notification[]
+  invitations     Invitation[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -129,6 +142,7 @@ model Role {
   tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   memberships Membership[]
   permissions RolePermission[]
+  invitations Invitation[]
 
   @@unique([tenantId, slug])
   @@index([tenantId])
@@ -187,6 +201,9 @@ model Branch {
   address   String?
   phone     String?
   isMain    Boolean   @default(false)
+  /// Deactivated branches: isActive=false + deletedAt set (soft delete).
+  /// History (stock/sales) is preserved; branch disappears from lists.
+  isActive  Boolean   @default(true)
   deletedAt DateTime?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -984,4 +1001,47 @@ model Notification {
   @@index([tenantId, status, createdAt])
   @@index([tenantId, userId, status, createdAt])
   @@index([tenantId, type, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Phase 5 — multi-tenant businesses, switching, invitations
+// ---------------------------------------------------------------------------
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REVOKED
+}
+
+/// Employee invitation to join a tenant with a role (+ optional branch
+/// assignment). Only the SHA-256 hash of the token is stored; the raw token
+/// travels by email link (dev response field outside production). Accepting
+/// creates the Membership; a second pending invite for the same tenant+email
+/// replaces (revokes) the previous one — resend semantics.
+model Invitation {
+  id                    String           @id @default(cuid())
+  tenantId              String
+  email                 String
+  roleId                String
+  /// Branch ids to assign on accept; empty = all branches (see
+  /// MembershipBranch semantics). Validated against the tenant at invite
+  /// and accept time.
+  branchIds             Json             @default("[]")
+  tokenHash             String           @unique
+  status                InvitationStatus @default(PENDING)
+  // Scalar (no FK) so invitation history survives membership removal.
+  invitedByMembershipId String
+  expiresAt             DateTime
+  acceptedAt            DateTime?
+  acceptedByUserId      String?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, email, status])
+  @@index([expiresAt])
 }

@@ -26,6 +26,10 @@ export class MailService {
     return `${this.webBaseUrl()}/verify-email?token=${encodeURIComponent(rawToken)}`;
   }
 
+  invitationLink(rawToken: string): string {
+    return `${this.webBaseUrl()}/accept-invitation?token=${encodeURIComponent(rawToken)}`;
+  }
+
   resetLink(rawToken: string): string {
     return `${this.webBaseUrl()}/reset-password?token=${encodeURIComponent(rawToken)}`;
   }

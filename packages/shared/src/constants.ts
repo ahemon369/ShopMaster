@@ -173,3 +173,122 @@ export const ROLE_LABELS: Record<string, string> = {
   EMPLOYEE: 'Employee',
   VIEWER: 'Viewer',
 };
+
+/**
+ * Business categories (Phase 5) — the canonical 11 shop verticals offered in
+ * onboarding. Seeded into the platform BusinessType table (code = unique key);
+ * Tenant.businessTypeId references it. Legacy Tenant.shopType enum is kept in
+ * sync via LEGACY_SHOP_TYPE_BY_CATEGORY for Phase 1 API compatibility.
+ */
+export const BUSINESS_CATEGORIES = [
+  {
+    code: 'GROCERY',
+    name: 'Grocery',
+    description: 'Grocery / mudi dokan and daily essentials',
+    featureFlags: { weightUnits: true, baki: true },
+  },
+  {
+    code: 'PHARMACY',
+    name: 'Pharmacy',
+    description: 'Medicine shop with batch/expiry tracking',
+    featureFlags: { batchExpiry: true },
+  },
+  {
+    code: 'CLOTHING',
+    name: 'Clothing',
+    description: 'Clothing and fashion retail',
+    featureFlags: { variants: true },
+  },
+  {
+    code: 'ELECTRONICS',
+    name: 'Electronics',
+    description: 'Electronics and appliances',
+    featureFlags: { serialTracking: true, warranty: true },
+  },
+  {
+    code: 'COSMETICS',
+    name: 'Cosmetics',
+    description: 'Cosmetics and personal care',
+    featureFlags: { variants: true, batchExpiry: true },
+  },
+  {
+    code: 'RESTAURANT',
+    name: 'Restaurant',
+    description: 'Restaurant / food business',
+    featureFlags: { tables: true, kitchenOrders: true },
+  },
+  {
+    code: 'MOBILE_SHOP',
+    name: 'Mobile Shop',
+    description: 'Mobile phones and accessories',
+    featureFlags: { serialTracking: true, warranty: true, imei: true },
+  },
+  {
+    code: 'SUPER_SHOP',
+    name: 'Super Shop',
+    description: 'Supermarket / super shop',
+    featureFlags: { weightUnits: true, barcodePos: true },
+  },
+  {
+    code: 'HARDWARE',
+    name: 'Hardware',
+    description: 'Hardware and construction materials',
+    featureFlags: { weightUnits: true },
+  },
+  {
+    code: 'BOOK_SHOP',
+    name: 'Book Shop',
+    description: 'Books and stationery',
+    featureFlags: { isbn: true },
+  },
+  { code: 'OTHER', name: 'Other', description: 'Any other business type', featureFlags: {} },
+] as const;
+export type BusinessCategoryCode = (typeof BUSINESS_CATEGORIES)[number]['code'];
+export const BUSINESS_CATEGORY_CODES = BUSINESS_CATEGORIES.map(
+  (c) => c.code,
+) as readonly BusinessCategoryCode[];
+
+/** Canonical category -> legacy ShopType enum value stored on Tenant.shopType. */
+export const LEGACY_SHOP_TYPE_BY_CATEGORY: Record<BusinessCategoryCode, ShopType> = {
+  GROCERY: 'GROCERY',
+  PHARMACY: 'PHARMACY',
+  CLOTHING: 'FASHION',
+  ELECTRONICS: 'ELECTRONICS',
+  COSMETICS: 'COSMETICS',
+  RESTAURANT: 'GENERAL',
+  MOBILE_SHOP: 'ELECTRONICS',
+  SUPER_SHOP: 'GENERAL',
+  HARDWARE: 'HARDWARE',
+  BOOK_SHOP: 'GENERAL',
+  OTHER: 'OTHER',
+};
+
+/** Legacy ShopType enum -> canonical category (for old registration payloads). */
+export const CATEGORY_BY_LEGACY_SHOP_TYPE: Record<ShopType, BusinessCategoryCode> = {
+  GENERAL: 'OTHER',
+  GROCERY: 'GROCERY',
+  PHARMACY: 'PHARMACY',
+  FASHION: 'CLOTHING',
+  ELECTRONICS: 'ELECTRONICS',
+  HARDWARE: 'HARDWARE',
+  COSMETICS: 'COSMETICS',
+  OTHER: 'OTHER',
+};
+
+/** Default business settings (Phase 5); stored merged on Tenant.settings. */
+export const DEFAULT_BUSINESS_SETTINGS = {
+  currency: 'BDT',
+  timezone: 'Asia/Dhaka',
+  invoicePrefix: 'INV',
+  taxRatePercent: 0,
+  receiptFooter: '',
+  lowStockAlerts: true,
+} as const;
+export interface BusinessSettings {
+  currency: string;
+  timezone: string;
+  invoicePrefix: string;
+  taxRatePercent: number;
+  receiptFooter: string;
+  lowStockAlerts: boolean;
+}

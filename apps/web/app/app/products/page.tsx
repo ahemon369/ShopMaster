@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
 import { useProtected } from '@/lib/use-protected';
+import { useSessionStore } from '@/stores/session';
 
 const taka = z
   .string()
@@ -56,7 +57,12 @@ export default function ProductsPage() {
       api.products({ search: search || undefined, categoryId: categoryFilter || undefined }),
     enabled: ready,
   });
-  const selectedBranch = branchId || me.data?.branches[0]?.id || '';
+  const shellBranchId = useSessionStore((s) => s.branchId);
+  const selectedBranch =
+    branchId ||
+    me.data?.branches.find((b) => b.id === shellBranchId)?.id ||
+    me.data?.branches[0]?.id ||
+    '';
   const inventory = useQuery({
     queryKey: ['inventory', selectedBranch],
     queryFn: () => api.inventory(selectedBranch || undefined),

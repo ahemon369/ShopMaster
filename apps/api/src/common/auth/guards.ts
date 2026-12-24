@@ -50,3 +50,14 @@ export class SuperAdminGuard implements CanActivate {
     return true;
   }
 }
+
+/** Like JwtAuthGuard but allows anonymous requests (user = null). Used by
+ * accept-invitation, where an existing user may be signed in or may prove
+ * identity with their password instead. */
+@Injectable()
+export class OptionalJwtAuthGuard extends AuthGuard('jwt') {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  handleRequest<TUser = any>(_err: unknown, user: TUser): TUser | null {
+    return user ?? null;
+  }
+}

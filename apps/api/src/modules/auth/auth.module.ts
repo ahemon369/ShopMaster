@@ -24,6 +24,6 @@ import { JwtStrategy, LocalStrategy, requireAccessSecret } from './strategies';
     RateLimitService,
     LoginRateLimitGuard,
   ],
-  exports: [AuthService],
+  exports: [AuthService, MailService],
 })
 export class AuthModule {}

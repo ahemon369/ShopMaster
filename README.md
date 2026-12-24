@@ -257,7 +257,79 @@ logout/login again → `/forgot-password` → reset link → old sessions die,
 login with the new password. Swagger: `/api/docs` (auth tag).
 
 Deferred: MFA/2FA, social login, real SMTP delivery verification (needs
-provider credentials), invite flow.
+provider credentials). (Invite flow landed in Phase 5.)
+
+## Phase 5 — multi-tenant businesses, switching, invitations, settings
+
+One user can own/belong to **multiple businesses** (tenants), each with its
+own branches, roles, members and data. Security model:
+
+- **Tenant context only from verified membership.** The access JWT carries
+  `tenantId`/`membershipId`/`role`/`permissions`, minted only after a DB
+  membership lookup (login, refresh, switch, invitation accept). Client-sent
+  tenant ids are never trusted for data access; every tenant-owned query
+  goes through the tenant-scoped Prisma client, and branch-scoped endpoints
+  additionally enforce `MembershipBranch` assignment (empty assignment =
+  all branches; OWNER/ADMIN always all).
+- **Business switching** — `GET /businesses` lists my memberships;
+  `POST /auth/switch-business {tenantId}` verifies an ACTIVE membership
+  server-side and returns a new access token for that business (403, no
+  token, for non-members). The refresh cookie is user-level; switching
+  re-points its stored tenant so refresh-on-load restores the switched
+  business. Login still lands in the earliest membership.
+- **Categories** — exactly 11: Grocery, Pharmacy, Clothing, Electronics,
+  Cosmetics, Restaurant, Mobile Shop, Super Shop, Hardware, Book Shop,
+  Other (`GET /business-types`, public; seeded with feature flags).
+  Registration accepts `businessTypeCode` (preferred) or legacy `shopType`;
+  `Tenant.shopType` enum is kept in sync for Phase 1 compatibility.
+- **Create business** — `POST /businesses` (authenticated) provisions tenant
+  - main branch + seeded roles/units + OWNER membership in one transaction
+    (shared provisioning code with registration). Web: `/onboarding` wizard
+    (name → category → branch → profile → review), then auto-switch.
+- **Profile & settings** — `GET/PATCH /businesses/current`
+  (PATCH needs `tenant.settings.manage`): name, category, logo URL (empty
+  clears; **file upload/R2 deferred**), phone, email, address/city/district,
+  and validated settings keys only — `currency` (BDT), `timezone`,
+  `invoicePrefix`, `taxRatePercent`, `receiptFooter`, `lowStockAlerts` —
+  merged over defaults. Unknown settings keys are rejected.
+- **Branches** — `GET /branches`, `POST /branches`, `GET/PATCH/DELETE
+/branches/:id` (write needs `branch.manage`). DELETE is a soft
+  deactivate (`isActive=false`, `deletedAt` set; history preserved);
+  `PATCH {isActive:true}` reactivates. Main branch and last active branch
+  cannot be deactivated. Web: `/app/branches`; header branch switcher
+  stores only the selected branch id — the API re-validates assignment.
+- **Employee invitations** — `POST /members/invitations` (`user.manage`;
+  role + branches must belong to my tenant; only an OWNER can invite an
+  OWNER), `GET /members/invitations`, `DELETE /members/invitations/:id`.
+  Token is SHA-256 hashed, 7-day expiry; re-inviting the same email revokes
+  the previous pending invite (resend semantics). Accept via
+  `POST /auth/accept-invitation` / web `/accept-invitation?token=…`:
+  new email creates an account (name+password, email treated as verified);
+  existing email must be signed in as that user **or** supply its current
+  password — the token alone cannot attach a membership to someone else's
+  account. Accept creates/reactivates the membership with the invited role
+  - branch assignment and returns a session for that business. Invitation
+    email uses the Phase 4 MailService (SMTP env for real delivery;
+    `devInvitationToken` response field outside production).
+- **Role/permission assignment** — `GET /roles`, `GET /members`,
+  `PATCH /members/:membershipId {roleId?, branchIds?, status?}`
+  (`user.manage`). Protections: role/branches/target must be in my tenant;
+  only an OWNER can grant OWNER; last active OWNER cannot be demoted or
+  disabled; you cannot change your own role or disable yourself.
+  Web: `/app/members`, `/app/settings`.
+
+Manual test: login → header **Create business** → wizard (e.g. Pharmacy) →
+lands in the new business → header switcher back to the first → Members →
+invite a cashier email with one branch → open the dev accept link
+(`/accept-invitation?token=<devInvitationToken>`) in a private window →
+set name/password → cashier sees only the assigned branch → Settings →
+change invoice prefix/tax → save. Swagger: `/api/docs` (businesses,
+branches, members, roles, auth tags).
+
+Deferred: logo file upload (S3/R2) — URL only for now; real invitation
+email delivery verification (needs SMTP credentials); custom role creation
+(roles are seeded per tenant, permissions editable in DB); tenant
+subdomains.
 
 ## Status
 

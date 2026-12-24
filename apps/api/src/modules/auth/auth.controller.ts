@@ -15,13 +15,15 @@ import { loadEnv } from '@shopmaster/config';
 import type { Request, Response } from 'express';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { CurrentUser } from '../../common/auth/decorators';
-import { JwtAuthGuard, SuperAdminGuard } from '../../common/auth/guards';
+import { JwtAuthGuard, OptionalJwtAuthGuard, SuperAdminGuard } from '../../common/auth/guards';
 import {
+  AcceptInvitationDto,
   ForgotPasswordDto,
   LoginDto,
   RegisterDto,
   ResendVerificationDto,
   ResetPasswordDto,
+  SwitchBusinessDto,
   VerifyEmailDto,
 } from './auth.dto';
 import { LoginRateLimitGuard } from './login-rate-limit.guard';
@@ -189,6 +191,49 @@ export class AuthController {
   @ApiOperation({ summary: 'Revoke all my sessions except the current one' })
   revokeOtherSessions(@CurrentUser() user: AuthenticatedUser, @Req() req: Request) {
     return this.auth.revokeOtherSessions(user, readCookie(req, REFRESH_COOKIE), req.ip);
+  }
+
+  @Post('switch-business')
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Switch the active business (membership verified server-side)',
+    description:
+      'The requested tenantId is never trusted: a new access JWT for that ' +
+      'business is issued only if the caller has an ACTIVE membership there; ' +
+      'otherwise 403. Refresh cookie stays user-level and is re-pointed so ' +
+      'refresh-on-load restores the switched business.',
+  })
+  switchBusiness(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: SwitchBusinessDto,
+    @Req() req: Request,
+  ) {
+    return this.auth.switchBusiness(user, dto.tenantId, readCookie(req, REFRESH_COOKIE), req.ip);
+  }
+
+  @Post('accept-invitation')
+  @HttpCode(200)
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({
+    summary: 'Accept an employee invitation (new account or existing user)',
+    description:
+      'New email: send name+password to create the account. Existing email: ' +
+      'be signed in as that user or send its current password. Returns a ' +
+      'session scoped to the invited business.',
+  })
+  async acceptInvitation(
+    @Body() dto: AcceptInvitationDto,
+    @Req() req: Request & { user: AuthenticatedUser | null },
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    await this.rateLimit.assertIpLimit('accept-invitation', req.ip);
+    const result = await this.auth.acceptInvitation(dto, req.user ?? null, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+    return this.respond(result, res);
   }
 
   @Get('super-admin-check')

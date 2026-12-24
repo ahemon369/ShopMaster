@@ -514,7 +514,11 @@ pnpm --filter @shopmaster/db db:validate   # schema validation
 
 Seed (`packages/db/prisma/seed.ts`, upserts by unique `code`):
 
-- 8 `BusinessType` rows matching the `ShopType` enum (GENERAL, GROCERY,
+- 11 canonical `BusinessType` categories (Phase 5: GROCERY, PHARMACY,
+  CLOTHING, ELECTRONICS, COSMETICS, RESTAURANT, MOBILE_SHOP, SUPER_SHOP,
+  HARDWARE, BOOK_SHOP, OTHER) with feature flags; legacy GENERAL/FASHION
+  lookup rows are deactivated by the seed. (Previously: 8 rows matching
+  the `ShopType` enum (GENERAL, GROCERY,
   PHARMACY, FASHION, ELECTRONICS, HARDWARE, COSMETICS, OTHER) with feature
   flags (e.g. pharmacy `batchExpiry`, fashion `variants`); also backfills
   `Tenant.businessTypeId` from the legacy `shopType` enum.
@@ -535,3 +539,33 @@ Migration history: `20261224000000_init` (tenancy/auth/RBAC),
   until baki/payable modules post `Payment` rows against them), tax/VAT
   rate tables (amounts stored per document), file attachments (S3 keys),
   platform admin/billing provider fields (SSLCommerz etc. in billing phase).
+
+## Phase 5 additions (multi-tenant businesses)
+
+Migration `20261224052756_phase5_multi_tenant_businesses_invitations`:
+
+- `Tenant` profile fields: `logoUrl` (URL string; upload/R2 deferred),
+  `phone`, `email`, `addressLine`, `city`, `district`, and `settings` JSON
+  (validated keys only at the API boundary: currency/timezone/invoicePrefix/
+  taxRatePercent/receiptFooter/lowStockAlerts, merged over
+  `DEFAULT_BUSINESS_SETTINGS` in `@shopmaster/shared`).
+- `Branch.isActive` — deactivation is soft (`isActive=false` + `deletedAt`);
+  main/last-active branch deactivation is blocked in the service layer.
+- `Invitation` (tenant-owned, in `TENANT_OWNED_MODELS`): `email`, `roleId`
+  FK, `branchIds` JSON array (re-validated at accept), `tokenHash` unique
+  (SHA-256; raw token only in the email link), `status`
+  PENDING/ACCEPTED/EXPIRED/REVOKED, `invitedByMembershipId` scalar (history
+  survives membership removal), `expiresAt` (7 days), `acceptedAt`,
+  `acceptedByUserId`. Indexes lead with `tenantId`
+  (`[tenantId,status,createdAt]`, `[tenantId,email,status]`). A new pending
+  invite for the same tenant+email revokes the previous one (resend).
+- Business categories: `BusinessType` seed now holds the 11 canonical
+  categories; `Tenant.businessTypeId` is the source of truth and the legacy
+  `Tenant.shopType` enum is kept in sync via
+  `LEGACY_SHOP_TYPE_BY_CATEGORY` (e.g. CLOTHING→FASHION,
+  MOBILE_SHOP→ELECTRONICS, RESTAURANT/SUPER_SHOP/BOOK_SHOP→GENERAL).
+- Multiple businesses per user need no schema change: `Membership`
+  (unique `[tenantId,userId]`) already models it. Switching re-verifies
+  membership server-side before minting a JWT for the target tenant;
+  `RefreshToken.tenantId` is re-pointed on switch so refresh restores the
+  active business.

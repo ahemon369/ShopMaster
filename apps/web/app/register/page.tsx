@@ -1,6 +1,6 @@
 'use client';
 
-import { SHOP_TYPES } from '@shopmaster/shared';
+import { BUSINESS_CATEGORIES, BUSINESS_CATEGORY_CODES } from '@shopmaster/shared';
 import { useMutation } from '@tanstack/react-query';
 import { Store } from 'lucide-react';
 import Link from 'next/link';
@@ -14,7 +14,7 @@ import { api } from '@/lib/api';
 
 const registerSchema = z.object({
   shopName: z.string().min(2, 'Shop name is required'),
-  shopType: z.enum(SHOP_TYPES),
+  businessTypeCode: z.enum(BUSINESS_CATEGORY_CODES as unknown as [string, ...string[]]),
   ownerName: z.string().min(2, 'Your name is required'),
   email: z.string().email('Enter a valid email'),
   phone: z
@@ -25,22 +25,11 @@ const registerSchema = z.object({
   password: z.string().min(8, 'Password must be at least 8 characters'),
 });
 
-const SHOP_TYPE_LABELS: Record<(typeof SHOP_TYPES)[number], string> = {
-  GENERAL: 'General store',
-  GROCERY: 'Grocery / mudi dokan',
-  PHARMACY: 'Pharmacy',
-  FASHION: 'Fashion / clothing',
-  ELECTRONICS: 'Electronics / mobile',
-  HARDWARE: 'Hardware',
-  COSMETICS: 'Cosmetics',
-  OTHER: 'Other',
-};
-
 export default function RegisterPage() {
   const router = useRouter();
   const [form, setForm] = useState({
     shopName: '',
-    shopType: 'GROCERY' as (typeof SHOP_TYPES)[number],
+    businessTypeCode: 'GROCERY',
     ownerName: '',
     email: '',
     phone: '',
@@ -92,16 +81,16 @@ export default function RegisterPage() {
           />
         </div>
         <div className="space-y-2">
-          <Label htmlFor="shopType">Shop type</Label>
+          <Label htmlFor="businessTypeCode">Business category</Label>
           <select
-            id="shopType"
+            id="businessTypeCode"
             className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            value={form.shopType}
-            onChange={(e) => update('shopType', e.target.value)}
+            value={form.businessTypeCode}
+            onChange={(e) => update('businessTypeCode', e.target.value)}
           >
-            {SHOP_TYPES.map((type) => (
-              <option key={type} value={type}>
-                {SHOP_TYPE_LABELS[type]}
+            {BUSINESS_CATEGORIES.map((category) => (
+              <option key={category.code} value={category.code}>
+                {category.name}
               </option>
             ))}
           </select>

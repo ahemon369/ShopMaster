@@ -1,0 +1,148 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { BUSINESS_CATEGORY_CODES, type BusinessCategoryCode } from '@shopmaster/shared';
+import { Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsEmail,
+  IsIn,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+  ValidateNested,
+} from 'class-validator';
+
+/** Validated business settings — known keys only (whitelist pipe rejects
+ * unknown keys, so Tenant.settings can never become a free-form blob). */
+export class BusinessSettingsDto {
+  @ApiPropertyOptional({ example: 'BDT', description: 'Only BDT is supported for now' })
+  @IsOptional()
+  @IsIn(['BDT'])
+  currency?: string;
+
+  @ApiPropertyOptional({ example: 'Asia/Dhaka' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  timezone?: string;
+
+  @ApiPropertyOptional({ example: 'INV', description: 'Invoice number prefix' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9-]{1,12}$/, { message: 'invoicePrefix must be 1-12 letters/digits/-' })
+  invoicePrefix?: string;
+
+  @ApiPropertyOptional({ example: 0, description: 'Default tax/VAT percent applied to sales' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  taxRatePercent?: number;
+
+  @ApiPropertyOptional({ example: 'Thank you for shopping with us!' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  receiptFooter?: string;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  lowStockAlerts?: boolean;
+}
+
+class BusinessProfileFields {
+  @ApiPropertyOptional({
+    example: 'https://example.com/logo.png',
+    description: 'Logo image URL (file upload/R2 deferred). Empty string clears it.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  logoUrl?: string;
+
+  @ApiPropertyOptional({ example: '+8801712345678' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\+?[0-9]{10,15}$/, { message: 'phone must be 10-15 digits, optional +' })
+  phone?: string;
+
+  @ApiPropertyOptional({ example: 'hello@yourshop.example' })
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(190)
+  email?: string;
+
+  @ApiPropertyOptional({ example: 'House 12, Road 5, Mirpur 10' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  addressLine?: string;
+
+  @ApiPropertyOptional({ example: 'Dhaka' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  city?: string;
+
+  @ApiPropertyOptional({ example: 'Dhaka' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  district?: string;
+
+  @ApiPropertyOptional({ type: BusinessSettingsDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => BusinessSettingsDto)
+  settings?: BusinessSettingsDto;
+}
+
+export class CreateBusinessDto extends BusinessProfileFields {
+  @ApiProperty({ example: 'Rahim Pharmacy' })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  name!: string;
+
+  @ApiProperty({ enum: BUSINESS_CATEGORY_CODES, example: 'PHARMACY' })
+  @IsIn(BUSINESS_CATEGORY_CODES)
+  businessTypeCode!: BusinessCategoryCode;
+
+  @ApiPropertyOptional({ example: 'Main Branch' })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  branchName?: string;
+
+  @ApiPropertyOptional({ example: 'Mirpur 10, Dhaka' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  branchAddress?: string;
+
+  @ApiPropertyOptional({ example: '+8801712345678' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\+?[0-9]{10,15}$/, { message: 'branchPhone must be 10-15 digits, optional +' })
+  branchPhone?: string;
+}
+
+export class UpdateBusinessDto extends BusinessProfileFields {
+  @ApiPropertyOptional({ example: 'Rahim General Store' })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  name?: string;
+
+  @ApiPropertyOptional({ enum: BUSINESS_CATEGORY_CODES, example: 'GROCERY' })
+  @IsOptional()
+  @IsIn(BUSINESS_CATEGORY_CODES)
+  businessTypeCode?: BusinessCategoryCode;
+}

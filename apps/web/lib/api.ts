@@ -12,7 +12,15 @@ export interface AuthResponse {
     emailVerified: boolean;
     isSuperAdmin: boolean;
   };
-  tenant: { id: string; name: string; slug: string; shopType: string; status: string };
+  tenant: {
+    id: string;
+    name: string;
+    slug: string;
+    shopType: string;
+    status: string;
+    businessType: { code: string; name: string } | null;
+    logoUrl: string | null;
+  };
   role: string;
   permissions: string[];
 }
@@ -74,7 +82,7 @@ function storeSession(auth: AuthResponse): AuthResponse {
 export const api = {
   register: (input: {
     shopName: string;
-    shopType: string;
+    businessTypeCode: string;
     ownerName: string;
     email: string;
     phone?: string;
@@ -105,7 +113,75 @@ export const api = {
 
   me: () => request<MeResponse>('/auth/me', { method: 'GET' }, true),
 
-  branches: () => request<MeResponse['branches']>('/branches', { method: 'GET' }, true),
+  branches: () => request<Branch[]>('/branches', { method: 'GET' }, true),
+  createBranch: (input: { name: string; code: string; address?: string; phone?: string }) =>
+    request<Branch>('/branches', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateBranch: (
+    id: string,
+    input: { name?: string; code?: string; address?: string; phone?: string; isActive?: boolean },
+  ) => request<Branch>(`/branches/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  deactivateBranch: (id: string) => request<Branch>(`/branches/${id}`, { method: 'DELETE' }, true),
+
+  // ------------------------------------------- Phase 5 multi-tenant businesses
+  businessTypes: () => request<BusinessType[]>('/business-types', { method: 'GET' }),
+  businesses: () => request<BusinessSummary[]>('/businesses', { method: 'GET' }, true),
+  createBusiness: (input: CreateBusinessInput) =>
+    request<BusinessProfile>('/businesses', { method: 'POST', body: JSON.stringify(input) }, true),
+  switchBusiness: (tenantId: string) =>
+    request<AuthResponse>(
+      '/auth/switch-business',
+      {
+        method: 'POST',
+        body: JSON.stringify({ tenantId }),
+      },
+      true,
+    ).then(storeSession),
+  currentBusiness: () => request<BusinessProfile>('/businesses/current', { method: 'GET' }, true),
+  updateBusiness: (input: UpdateBusinessInput) =>
+    request<BusinessProfile>(
+      '/businesses/current',
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      },
+      true,
+    ),
+
+  members: () => request<Member[]>('/members', { method: 'GET' }, true),
+  updateMember: (
+    membershipId: string,
+    input: { roleId?: string; branchIds?: string[]; status?: 'ACTIVE' | 'DISABLED' },
+  ) =>
+    request<Member>(
+      `/members/${membershipId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      },
+      true,
+    ),
+  roles: () => request<RoleInfo[]>('/roles', { method: 'GET' }, true),
+  invitations: () => request<Invitation[]>('/members/invitations', { method: 'GET' }, true),
+  inviteMember: (input: { email: string; roleId: string; branchIds?: string[] }) =>
+    request<Invitation & { devInvitationToken?: string }>(
+      '/members/invitations',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+      true,
+    ),
+  revokeInvitation: (id: string) =>
+    request(`/members/invitations/${id}`, { method: 'DELETE' }, true),
+  acceptInvitation: (input: { token: string; name?: string; password?: string; phone?: string }) =>
+    request<AuthResponse>(
+      '/auth/accept-invitation',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+      true,
+    ).then(storeSession),
 
   // ---------------------------------------------------------- Phase 2 catalog
   categories: () => request<Category[]>('/categories', { method: 'GET' }, true),
@@ -242,4 +318,117 @@ export interface InventoryItem {
 export interface InventoryResponse {
   branch: { id: string; name: string; code: string };
   items: InventoryItem[];
+}
+
+export interface Branch {
+  id: string;
+  name: string;
+  code: string;
+  address: string | null;
+  phone: string | null;
+  isMain: boolean;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface BusinessType {
+  id: string | null;
+  code: string;
+  name: string;
+  description: string;
+  featureFlags: Record<string, boolean>;
+}
+
+export interface BusinessSettings {
+  currency: string;
+  timezone: string;
+  invoicePrefix: string;
+  taxRatePercent: number;
+  receiptFooter: string;
+  lowStockAlerts: boolean;
+}
+
+export interface BusinessProfile {
+  id: string;
+  name: string;
+  slug: string;
+  status: string;
+  shopType: string;
+  businessType: { code: string; name: string } | null;
+  logoUrl: string | null;
+  phone: string | null;
+  email: string | null;
+  addressLine: string | null;
+  city: string | null;
+  district: string | null;
+  settings: BusinessSettings;
+  role?: string;
+}
+
+export interface BusinessSummary {
+  id: string;
+  name: string;
+  slug: string;
+  status: string;
+  logoUrl: string | null;
+  businessType: { code: string; name: string } | null;
+  membershipId: string;
+  role: string;
+  roleLabel: string;
+  branchCount: number;
+  isCurrent: boolean;
+}
+
+export interface CreateBusinessInput {
+  name: string;
+  businessTypeCode: string;
+  branchName?: string;
+  branchAddress?: string;
+  branchPhone?: string;
+  logoUrl?: string;
+  phone?: string;
+  email?: string;
+  addressLine?: string;
+  city?: string;
+  district?: string;
+  settings?: Partial<BusinessSettings>;
+}
+
+export type UpdateBusinessInput = Partial<
+  Omit<CreateBusinessInput, 'branchName' | 'branchAddress' | 'branchPhone'>
+>;
+
+export interface Member {
+  membershipId: string;
+  status: string;
+  isActive: boolean;
+  roleId: string;
+  role: string;
+  roleLabel: string;
+  user: { id: string; email: string; fullName: string; phone: string | null };
+  branchIds: string[];
+  branches: { id: string; name: string; code: string }[];
+  createdAt: string;
+}
+
+export interface RoleInfo {
+  id: string;
+  name: string;
+  slug: string;
+  label: string;
+  isSystem: boolean;
+  permissions: string[];
+  memberCount: number;
+}
+
+export interface Invitation {
+  id: string;
+  email: string;
+  roleId: string;
+  role: string;
+  roleLabel: string;
+  branchIds: string[];
+  status: string;
+  expiresAt: string;
+  createdAt?: string;
 }
