@@ -92,7 +92,15 @@ export interface VerifiedPayment {
   reason?: string;
 }
 
-/** SSLCommerz IPN verify_sign: md5(sorted verify_key values + md5(store_passwd)). */
+/**
+ * SSLCommerz IPN verify_sign, official library algorithm
+ * (hash_validate_ipn): collect verify_key fields present in the POST,
+ * add store_passwd=md5(store password) as a field, ksort by key, join
+ * raw `key=value` pairs with &, md5 the string. Proven wrong in the
+ * 2026-12-25 sandbox E2E (appended md5 + URL-encoded values never
+ * matched a real gateway callback); the validation API call after
+ * this check remains the authoritative server-side verification.
+ */
 export function verifySslCommerzHash(
   body: Record<string, unknown>,
   storePassword: string,
@@ -101,14 +109,15 @@ export function verifySslCommerzHash(
   const verifySign = String(body.verify_sign ?? '');
   if (!verifyKey || !verifySign) return false;
   const data: Record<string, string> = {};
-  for (const key of verifyKey.split(',')) data[key] = String(body[key] ?? '');
-  const sorted = Object.keys(data)
+  for (const key of verifyKey.split(',')) {
+    if (key in body) data[key] = String(body[key] ?? '');
+  }
+  data.store_passwd = createHash('md5').update(storePassword).digest('hex');
+  const hashString = Object.keys(data)
     .sort()
-    .map((k) => `${k}=${encodeURIComponent(data[k]!).replace(/%20/g, '+')}`)
+    .map((k) => `${k}=${data[k]!}`)
     .join('&');
-  const expected = createHash('md5')
-    .update(sorted + createHash('md5').update(storePassword).digest('hex'))
-    .digest('hex');
+  const expected = createHash('md5').update(hashString).digest('hex');
   // Phase 15: constant-time comparison of the callback signature.
   const a = Buffer.from(expected);
   const b = Buffer.from(verifySign);

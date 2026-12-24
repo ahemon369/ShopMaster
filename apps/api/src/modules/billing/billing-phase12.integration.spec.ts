@@ -86,15 +86,18 @@ class MockGatewayHttp implements GatewayHttp {
 }
 
 function sslHash(body: Record<string, string>, password: string): string {
-  const keys = Object.keys(body)
-    .filter((k) => !k.startsWith('verify_'))
-    .sort();
-  const str = keys
-    .map((k) => `${k}=${encodeURIComponent(body[k]!).replace(/%20/g, '+')}`)
+  // Official SSLCommerz hash_validate_ipn: verify_key fields plus
+  // store_passwd=md5(password) as a field, ksort, raw key=value join.
+  const data: Record<string, string> = {};
+  for (const k of Object.keys(body)) {
+    if (!k.startsWith('verify_')) data[k] = body[k]!;
+  }
+  data.store_passwd = createHash('md5').update(password).digest('hex');
+  const str = Object.keys(data)
+    .sort()
+    .map((k) => `${k}=${data[k]!}`)
     .join('&');
-  return createHash('md5')
-    .update(str + createHash('md5').update(password).digest('hex'))
-    .digest('hex');
+  return createHash('md5').update(str).digest('hex');
 }
 
 describeLocal('Phase 12 subscription + super admin + gateways (integration)', () => {
