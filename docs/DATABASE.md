@@ -12,36 +12,36 @@ tenancy/auth/catalog tables **without renaming or breaking them**.
 Existing Phase 0–2 names are preserved because API code, tests and the
 tenant-scoped client already depend on them. Nothing was renamed.
 
-| Requested        | Prisma model       | Notes                                            |
-| ---------------- | ------------------ | ------------------------------------------------ |
-| User             | `User`             | Global login identity (not tenant-owned)         |
-| Business         | `Tenant`           | The shop business; SaaS tenant root              |
-| BusinessType     | `BusinessType`     | Platform lookup, seeded; `Tenant.businessTypeId` |
-| Branch           | `Branch`           | Outlet; stock/sales are branch-scoped            |
-| Membership       | `Membership`       | User ↔ Tenant with one Role                      |
-| Role             | `Role`             | Tenant-scoped, seeded per tenant                 |
-| Permission       | `Permission`       | Global catalog (+ `RolePermission` join)         |
-| Product          | `Product`          | Prices in integer poisha (see Money)             |
-| ProductCategory  | `Category`         | Optional parent tree                             |
-| ProductVariant   | `ProductVariant`   | Size/colour/pack; optional price overrides       |
-| Brand            | `Brand`            | Tenant-scoped                                    |
-| Unit             | `Unit`             | pcs/kg/litre/… seeded per tenant                 |
-| Warehouse        | `Warehouse`        | Optional branch link; bulk stock                 |
-| StockTransaction | `StockMovement`    | Append-only ledger (+ `BranchStock` cache)       |
-| Customer         | `Customer`         | Baki/credit balance fields                       |
-| Supplier         | `Supplier`         | Payable balance fields                           |
-| Sale             | `Sale`             | Offline-POS `idempotencyKey`                     |
-| SaleItem         | `SaleItem`         | Price/cost snapshots                             |
-| Purchase         | `Purchase`         | Supplier purchase / goods receipt                |
-| PurchaseItem     | `PurchaseItem`     | Batch/expiry fields for pharmacy                 |
-| Payment          | `Payment`          | IN/OUT, cash/bKash/Nagad/Rocket/card/bank/credit |
-| Expense          | `Expense`          | Categorised shop expenses                        |
-| Employee         | `Employee`         | Staff record, optional login `User` link         |
-| Subscription     | `Subscription`     | Tenant's SaaS subscription                       |
-| SubscriptionPlan | `SubscriptionPlan` | Platform catalog, seeded (no `tenantId`)         |
-| Invoice          | `Invoice`          | Sale invoice or subscription billing invoice     |
-| Notification     | `Notification`     | In-app/email/SMS/push                            |
-| AuditLog         | `AuditLog`         | Append-only; `tenantId` null = platform action   |
+| Requested        | Prisma model       | Notes                                              |
+| ---------------- | ------------------ | -------------------------------------------------- |
+| User             | `User`             | Global login identity (not tenant-owned)           |
+| Business         | `Tenant`           | The shop business; SaaS tenant root                |
+| BusinessType     | `BusinessType`     | Platform lookup, seeded; `Tenant.businessTypeId`   |
+| Branch           | `Branch`           | Outlet; stock/sales are branch-scoped              |
+| Membership       | `Membership`       | User ↔ Tenant with one Role                        |
+| Role             | `Role`             | Tenant-scoped, seeded per tenant                   |
+| Permission       | `Permission`       | Global catalog (+ `RolePermission` join)           |
+| Product          | `Product`          | Prices in integer poisha (see Money)               |
+| ProductCategory  | `Category`         | Optional parent tree                               |
+| ProductVariant   | `ProductVariant`   | Size/colour/pack; optional price overrides         |
+| Brand            | `Brand`            | Tenant-scoped                                      |
+| Unit             | `Unit`             | pcs/kg/litre/… seeded per tenant                   |
+| Warehouse        | `Warehouse`        | Optional branch link; bulk stock                   |
+| StockTransaction | `StockMovement`    | Append-only ledger (+ `BranchStock` cache)         |
+| Customer         | `Customer`         | Baki/credit balance fields                         |
+| Supplier         | `Supplier`         | Payable balance fields                             |
+| Sale             | `Sale`             | Offline-POS `idempotencyKey`                       |
+| SaleItem         | `SaleItem`         | Price/cost snapshots, `returnedQuantity` (Phase 7) |
+| Purchase         | `Purchase`         | Supplier purchase / goods receipt                  |
+| PurchaseItem     | `PurchaseItem`     | Batch/expiry fields for pharmacy                   |
+| Payment          | `Payment`          | IN/OUT, cash/bKash/Nagad/Rocket/card/bank/credit   |
+| Expense          | `Expense`          | Categorised shop expenses                          |
+| Employee         | `Employee`         | Staff record, optional login `User` link           |
+| Subscription     | `Subscription`     | Tenant's SaaS subscription                         |
+| SubscriptionPlan | `SubscriptionPlan` | Platform catalog, seeded (no `tenantId`)           |
+| Invoice          | `Invoice`          | Sale invoice or subscription billing invoice       |
+| Notification     | `Notification`     | In-app/email/SMS/push                              |
+| AuditLog         | `AuditLog`         | Append-only; `tenantId` null = platform action     |
 
 Supporting models not in the request list: `RolePermission`,
 `MembershipBranch` (branch assignment), `RefreshToken` + `AuthToken`
@@ -569,3 +569,27 @@ Migration `20261224052756_phase5_multi_tenant_businesses_invitations`:
   membership server-side before minting a JWT for the target tenant;
   `RefreshToken.tenantId` is re-pointed on switch so refresh restores the
   active business.
+
+## Phase 7 additions (POS & billing)
+
+Migration `20261224055547_phase7_pos_billing` adds:
+
+- `TenantCounter` — per-tenant monotonic counters (`key = 'INVOICE'`),
+  unique `(tenantId, key)`, incremented under `SELECT … FOR UPDATE`
+  inside the sale transaction so invoice numbers
+  (`<invoicePrefix>-000001`) never collide and rollbacks leave no gaps.
+- `SaleReturn` — one accepted return event: total `amount`, `dueReduced`
+  (applied to sale due / customer baki first), `refundAmount` paid out via
+  a Payment OUT row, `refundMethod`, reason and a JSON snapshot of the
+  returned lines. Tenant-owned, indexed `(tenantId, saleId, createdAt)`.
+- `Sale.idempotencyPayloadHash` — SHA-256 of the canonical create-sale
+  payload; same `(tenantId, idempotencyKey)` with a different hash is a
+  409, identical replay returns the original sale.
+- `Sale.taxRatePercent`, `Sale.changeAmount` (cash change, never a
+  payment), `Sale.returnedAmount` (cumulative return value) and
+  `SaleItem.returnedQuantity` (returnable = quantity − returnedQuantity).
+
+Both new tables are in `TENANT_OWNED_MODELS`. Stock effects of sales,
+returns and voids are ordinary append-only `StockMovement` rows
+(`SALE` / `RETURN_IN`) so `BranchStock.quantity` always equals the ledger
+sum. See README Phase 7 for formulas and settlement order.

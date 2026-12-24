@@ -366,15 +366,15 @@ validated against branch assignment; query `preset=today|yesterday|last7|last30|
 **Metric definitions.** Counted sales: `COMPLETED` or `PARTIALLY_RETURNED`,
 not soft-deleted (draft/cancelled/fully-returned excluded everywhere).
 
-| Metric | Definition |
-| --- | --- |
-| Total Sales | `SUM(Sale.subtotal)` — gross, before discount |
-| Total Revenue | `SUM(Sale.totalAmount)` — net of discount, incl. tax |
-| Collected | `SUM(Payment.amount)` where direction `IN` |
+| Metric         | Definition                                                                                                        |
+| -------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Total Sales    | `SUM(Sale.subtotal)` — gross, before discount                                                                     |
+| Total Revenue  | `SUM(Sale.totalAmount)` — net of discount, incl. tax                                                              |
+| Collected      | `SUM(Payment.amount)` where direction `IN`                                                                        |
 | Total Expenses | `SUM(Expense.amount)` (branch-less overhead counts in all-branches view, excluded when one branch is singled out) |
-| Net Profit | Total Revenue − COGS − Total Expenses, COGS = `SUM(SaleItem.quantity × costPrice)` |
-| Total Orders | Count of counted sales |
-| Total Products | Active products (not date-filtered) |
+| Net Profit     | Total Revenue − COGS − Total Expenses, COGS = `SUM(SaleItem.quantity × costPrice)`                                |
+| Total Orders   | Count of counted sales                                                                                            |
+| Total Products | Active products (not date-filtered)                                                                               |
 
 **Dates & money.** Ranges are Asia/Dhaka business days converted to UTC
 instants (a sale at 00:30 Dhaka counts that Dhaka day). Money in dashboard
@@ -396,6 +396,93 @@ the topbar → resize to mobile for the drawer menu. Swagger: `/api/docs`
 
 Deferred: POS/sale creation UI (sales rows arrive with the POS phase;
 dashboard already aggregates them), notification preferences, chart export.
+
+## Phase 7 — POS & billing
+
+Production-oriented point of sale at `/app/pos`, sales history at
+`/app/sales`, customers/baki at `/app/customers`. Every sale is ONE
+database transaction; the server recomputes all money from database prices
+in integer poisha (client prices/totals are never accepted) and stores
+Decimal(14,2) taka.
+
+**Endpoints** (Swagger tags `pos`, `sales`, `customers`):
+`GET /pos/products?branchId=&search=` (exact barcode/SKU first, branch
+stock), `POST /sales`, `GET /sales` (date/status/branch/customer/invoice
+filters), `GET /sales/:id` (receipt payload incl. business profile),
+`POST /sales/:id/returns`, `POST /sales/:id/void`,
+`GET/POST /customers`, `GET /customers/:id`,
+`POST /customers/:id/payments` (collect baki).
+
+**Create-sale contract.** Items: `{productId, variantId?, quantity,
+discountPercent?}` (line discount is a percent). Invoice discount:
+`invoiceDiscountPercent` XOR `invoiceDiscountAmount` (taka). VAT:
+`taxRatePercent` override, else business settings `taxRatePercent`.
+Payments: `[{method: CASH|CARD|BANK|BKASH|NAGAD|ROCKET|CREDIT, amount,
+reference?}]` — split and partial allowed; card/bank/bKash/Nagad are
+_recorded_ payments (no gateway charge yet). Formulas:
+`subtotal = Σ qty×unitPrice`; `discount = line discounts + invoice
+discount`; `tax = round((subtotal − discount) × rate%)`;
+`total = subtotal − discount + tax` (Phase 6 dashboard definitions).
+Overpay is allowed only in cash — excess is `changeAmount`, never recorded
+as a payment. A `CREDIT` entry declares the baki portion (must equal the
+computed due) and is not money received. Any due requires a customer
+(walk-ins pay in full); customer credit limit is enforced when set.
+Discounts require `sale.discount` (cashier+ by default); returns require
+`sale.refund`, voids `sale.void` (owner/admin/manager by default —
+migration `20261224055547_phase7_pos_billing` backfills existing tenants).
+
+**Stock & invoice numbering.** Tracked stock is deducted atomically per
+branch (row locks in product-id order, `SALE` ledger movement with
+`balanceAfter`, low-stock notification on crossing reorder level);
+insufficient stock at that branch rolls the whole sale back with 422 —
+stock in another branch never counts. Invoice numbers are
+`<invoicePrefix>-000001` from a per-tenant counter row incremented under
+`SELECT … FOR UPDATE` inside the sale transaction: concurrent checkouts
+cannot collide and rolled-back sales leave no gaps. An `Invoice` row is
+created with every sale.
+
+**Duplicate-sale prevention.** `Idempotency-Key` header (or
+`idempotencyKey` body field) is required — one UUID per checkout attempt.
+Replaying the same key + payload returns the original sale with 200 and
+`idempotentReplay: true` (stock/payments applied once); the same key with
+a different payload is 409. The POS UI generates the key per cart and
+reuses it on retry.
+
+**Returns, refunds, void.** `POST /sales/:id/returns` restocks
+(`RETURN_IN` ledger) and refunds proportionally:
+`(returnedQty/soldQty) × lineTotal × total/(subtotal − discount)` — the
+customer gets back what they effectively paid, including invoice-discount
+and VAT share. Settlement order: outstanding due is reduced first
+(customer baki down), the remainder is paid out as a Payment OUT in
+`refundMethod` (default CASH). Over-return is 422; status becomes
+`PARTIALLY_RETURNED`/`RETURNED`. Void (completed sales only) restocks
+everything, reverses received payments as Payment OUT rows, removes the
+due from the customer balance and voids the invoice. Baki collection
+allocates oldest-due-first, updating each sale/invoice; over-collection
+(advance) is rejected so balances never go negative.
+
+**POS UI & receipts.** Keyboard-first: search autofocus, barcode scanners
+work as keyboards (scan + Enter adds the exact barcode), ↑/↓ + Enter to
+pick, quantity +/−/direct input, line discount %, invoice discount, VAT
+from settings (editable), customer search + quick-create, split payment
+panel with due/change, Ctrl+Enter completes, Esc clears the cart (with
+confirm). The POS requires one concrete branch (shell selector, else main
+branch). After checkout — and via Reprint in sales history — receipts
+render as **58mm / 80mm thermal** or **A4 invoice** (business
+logo/profile/address, items, discounts, VAT, payments, due, receipt
+footer) and print through a print-only CSS area at physical width.
+
+Manual test: login → POS → scan/type a product, Enter → adjust qty and
+discount → pick a customer → split cash + bKash leaving a due → Ctrl+Enter
+→ receipt modal (try 58mm/80mm/A4 + Print) → Sales history shows the
+invoice → return one item (due reduced first) → Customers shows the baki
+balance → collect it → Dashboard totals move.
+
+Deferred: camera barcode scanning (keyboard-wedge scanners work today),
+offline POS sync (idempotency keys are already the sync contract), card /
+bKash / Nagad gateway charging (recording only), variant-level stock
+(variant price overrides work; stock stays product-level), receipt printer
+auto-detection (browser print dialog chooses the printer).
 
 ## Status
 

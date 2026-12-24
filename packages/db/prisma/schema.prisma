@@ -101,6 +101,8 @@ model Tenant {
   invoices        Invoice[]
   notifications   Notification[]
   invitations     Invitation[]
+  counters        TenantCounter[]
+  saleReturns     SaleReturn[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -703,6 +705,15 @@ model Sale {
   dueAmount           Decimal       @default(0) @db.Decimal(14, 2)
   note                String?
   idempotencyKey      String?
+  /// SHA-256 of the canonical create-sale payload; same key + different
+  /// payload is a 409 (Phase 7 duplicate-sale prevention).
+  idempotencyPayloadHash String?
+  /// VAT/tax rate applied at sale time (settings snapshot / override).
+  taxRatePercent      Decimal       @default(0) @db.Decimal(5, 2)
+  /// Cash change handed back (overpay is never recorded as a payment).
+  changeAmount        Decimal       @default(0) @db.Decimal(14, 2)
+  /// Cumulative value of accepted returns against this sale.
+  returnedAmount      Decimal       @default(0) @db.Decimal(14, 2)
   soldAt              DateTime      @default(now())
   deletedAt           DateTime?
   createdAt           DateTime      @default(now())
@@ -715,6 +726,7 @@ model Sale {
   items    SaleItem[]
   payments Payment[]
   invoice  Invoice?
+  returns  SaleReturn[]
 
   @@unique([tenantId, invoiceNo])
   @@unique([tenantId, idempotencyKey])
@@ -733,6 +745,7 @@ model SaleItem {
   variantId      String?
   productName    String
   quantity       Int
+  returnedQuantity Int    @default(0)
   unitPrice      Decimal  @db.Decimal(14, 2)
   costPrice      Decimal  @default(0) @db.Decimal(14, 2)
   discountAmount Decimal  @default(0) @db.Decimal(14, 2)
@@ -1044,4 +1057,49 @@ model Invitation {
   @@index([tenantId, status, createdAt])
   @@index([tenantId, email, status])
   @@index([expiresAt])
+}
+
+// ---------------------------------------------------------------------------
+// Phase 7 — POS & billing
+// ---------------------------------------------------------------------------
+
+/// Per-tenant monotonic counters (e.g. key=INVOICE). Incremented inside the
+/// sale transaction under SELECT ... FOR UPDATE so concurrent checkouts can
+/// never mint the same invoice number.
+model TenantCounter {
+  id        String   @id @default(cuid())
+  tenantId  String
+  key       String
+  value     Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, key])
+  @@index([tenantId])
+}
+
+/// One accepted sales-return event. amount = total return value;
+/// dueReduced is applied against the sale due / customer baki first, the
+/// remainder (refundAmount) is paid out via a Payment OUT row.
+model SaleReturn {
+  id                    String         @id @default(cuid())
+  tenantId              String
+  saleId                String
+  amount                Decimal        @db.Decimal(14, 2)
+  dueReduced            Decimal        @default(0) @db.Decimal(14, 2)
+  refundAmount          Decimal        @default(0) @db.Decimal(14, 2)
+  refundMethod          PaymentMethod?
+  reason                String?
+  /// [{saleItemId, productId, quantity, amount}] snapshot of returned lines.
+  items                 Json
+  createdByMembershipId String?
+  createdAt             DateTime       @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sale   Sale   @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, saleId, createdAt])
+  @@index([tenantId, createdAt])
 }

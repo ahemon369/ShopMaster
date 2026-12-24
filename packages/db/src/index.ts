@@ -62,6 +62,9 @@ export const TENANT_OWNED_MODELS = [
   'Notification',
   // Phase 5
   'Invitation',
+  // Phase 7
+  'TenantCounter',
+  'SaleReturn',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

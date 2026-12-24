@@ -57,3 +57,24 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* Phase 7 receipt printing: only the receipt area prints, at physical
+   58mm/80mm thermal width or A4 (width set inline by components/receipt). */
+@media print {
+  @page {
+    margin: 4mm;
+  }
+  body * {
+    visibility: hidden;
+  }
+  #receipt-print,
+  #receipt-print * {
+    visibility: visible;
+  }
+  #receipt-print {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+  }
+}

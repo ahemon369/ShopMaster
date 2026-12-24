@@ -8,6 +8,7 @@ import { InventoryModule } from './modules/inventory/inventory.module';
 import { HealthModule } from './modules/health/health.module';
 import { MembersModule } from './modules/members/members.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
+import { SalesModule } from './modules/sales/sales.module';
 
 /**
  * Modular monolith root. Domain modules are added phase by phase —
@@ -24,6 +25,7 @@ import { PrismaModule } from './modules/prisma/prisma.module';
     CatalogModule,
     InventoryModule,
     DashboardModule,
+    SalesModule,
   ],
 })
 export class AppModule {}

@@ -298,6 +298,77 @@ export const api = {
       { method: 'POST', body: '{}' },
       true,
     ),
+
+  // ------------------------------------------------------ Phase 7 POS/billing
+  posProducts: (branchId: string, search?: string) => {
+    const qs = new URLSearchParams({ branchId, limit: '20' });
+    if (search) qs.set('search', search);
+    return request<{ branchId: string; items: PosProduct[] }>(
+      `/pos/products?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  createSale: (input: CreateSaleInput) =>
+    request<SaleDetail>('/sales', { method: 'POST', body: JSON.stringify(input) }, true),
+  sales: (
+    params: {
+      search?: string;
+      status?: string;
+      branchId?: string;
+      from?: string;
+      to?: string;
+      page?: number;
+      pageSize?: number;
+    } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, String(v));
+    return request<{ items: SaleListItem[]; total: number; page: number; pageSize: number }>(
+      `/sales?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  sale: (id: string) => request<SaleDetail>(`/sales/${id}`, { method: 'GET' }, true),
+  returnSale: (
+    id: string,
+    input: {
+      items: { saleItemId: string; quantity: number }[];
+      refundMethod?: string;
+      reason?: string;
+    },
+  ) =>
+    request<{ returnId: string; sale: SaleDetail }>(
+      `/sales/${id}/returns`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  voidSale: (id: string) =>
+    request<SaleDetail>(`/sales/${id}/void`, { method: 'POST', body: '{}' }, true),
+
+  customers: (search?: string) => {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    if (search) qs.set('search', search);
+    return request<{ items: Customer[]; total: number }>(
+      `/customers?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  createCustomer: (input: {
+    name: string;
+    phone?: string;
+    email?: string;
+    address?: string;
+    creditLimit?: number;
+  }) => request<Customer>('/customers', { method: 'POST', body: JSON.stringify(input) }, true),
+  customer: (id: string) => request<CustomerDetail>(`/customers/${id}`, { method: 'GET' }, true),
+  collectDue: (id: string, input: { amount: number; method?: string; reference?: string }) =>
+    request<{
+      customer: CustomerDetail;
+      allocations: { saleId: string; invoiceNo: string; amount: string }[];
+    }>(`/customers/${id}/payments`, { method: 'POST', body: JSON.stringify(input) }, true),
 };
 
 export type DashboardPreset = 'today' | 'yesterday' | 'last7' | 'last30' | 'custom';
@@ -610,4 +681,154 @@ export interface Invitation {
   status: string;
   expiresAt: string;
   createdAt?: string;
+}
+
+// -------------------------------------------------------- Phase 7 POS types
+/** Money fields are taka strings with 2dp (server Decimal serialization). */
+export interface PosProductVariant {
+  variantId: string;
+  name: string;
+  sku: string | null;
+  barcode: string | null;
+  salePrice: string;
+}
+export interface PosProduct {
+  productId: string;
+  name: string;
+  sku: string | null;
+  barcode: string | null;
+  category: { id: string; name: string } | null;
+  unitShortCode: string;
+  salePricePoisha: number;
+  salePrice: string;
+  trackStock: boolean;
+  reorderLevel: number;
+  stockQuantity: number | null;
+  exactMatch: boolean;
+  variants: PosProductVariant[];
+}
+
+export interface CreateSaleInput {
+  branchId: string;
+  customerId?: string;
+  items: { productId: string; variantId?: string; quantity: number; discountPercent?: number }[];
+  invoiceDiscountPercent?: number;
+  invoiceDiscountAmount?: number;
+  taxRatePercent?: number;
+  payments: { method: string; amount: number; reference?: string }[];
+  idempotencyKey: string;
+  note?: string;
+}
+
+export interface SaleItemDetail {
+  id: string;
+  productId: string;
+  variantId: string | null;
+  productName: string;
+  quantity: number;
+  returnedQuantity: number;
+  unitPrice: string;
+  costPrice: string;
+  discountAmount: string;
+  lineTotal: string;
+}
+export interface SalePaymentDetail {
+  id: string;
+  direction: 'IN' | 'OUT';
+  method: string;
+  amount: string;
+  reference: string | null;
+  note: string | null;
+  paidAt: string;
+}
+export interface SaleDetail {
+  id: string;
+  invoiceNo: string;
+  status: string;
+  paymentStatus: string;
+  branchId: string;
+  customerId: string | null;
+  subtotal: string;
+  discountAmount: string;
+  taxAmount: string;
+  taxRatePercent: number;
+  totalAmount: string;
+  paidAmount: string;
+  dueAmount: string;
+  changeAmount: string;
+  returnedAmount: string;
+  note: string | null;
+  soldAt: string;
+  idempotentReplay?: boolean;
+  items: SaleItemDetail[];
+  payments: SalePaymentDetail[];
+  customer: {
+    id: string;
+    name: string;
+    phone: string | null;
+    address: string | null;
+    currentBalance: string;
+  } | null;
+  branch: { id: string; name: string; code: string; address: string | null; phone: string | null };
+  invoice: {
+    invoiceNo: string;
+    status: string;
+    totalAmount: string;
+    paidAmount: string;
+    dueAmount: string;
+  } | null;
+  returns: {
+    id: string;
+    amount: string;
+    dueReduced: string;
+    refundAmount: string;
+    refundMethod: string | null;
+    reason: string | null;
+    createdAt: string;
+    items: { saleItemId: string; productName: string; quantity: number; amount: string }[];
+  }[];
+  cashier: { id: string; user: { fullName: string } } | null;
+  business: {
+    id: string;
+    name: string;
+    logoUrl: string | null;
+    phone: string | null;
+    email: string | null;
+    addressLine: string | null;
+    city: string | null;
+    district: string | null;
+    settings: BusinessSettings;
+  };
+}
+export interface SaleListItem {
+  id: string;
+  invoiceNo: string;
+  status: string;
+  paymentStatus: string;
+  subtotal: string;
+  discountAmount: string;
+  taxAmount: string;
+  totalAmount: string;
+  paidAmount: string;
+  dueAmount: string;
+  soldAt: string;
+  customer: { id: string; name: string; phone: string | null } | null;
+  branch: { id: string; name: string; code: string };
+  _count: { items: number };
+}
+
+export interface Customer {
+  id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  creditLimit: string;
+  currentBalance: string;
+  isActive: boolean;
+  createdAt: string;
+}
+export interface CustomerDetail extends Customer {
+  recentSales: SaleListItem[];
+  recentPayments: SalePaymentDetail[];
 }

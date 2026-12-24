@@ -9,6 +9,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   FolderTree,
+  HandCoins,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -16,7 +17,9 @@ import {
   Moon,
   Package,
   Plus,
+  ReceiptText,
   Settings,
+  ShoppingCart,
   Store,
   Sun,
   Users,
@@ -36,6 +39,9 @@ const selectClass =
 
 const NAV = [
   { href: '/app', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/app/pos', label: 'POS', icon: ShoppingCart },
+  { href: '/app/sales', label: 'Sales', icon: ReceiptText },
+  { href: '/app/customers', label: 'Customers & baki', icon: HandCoins },
   { href: '/app/products', label: 'Products & stock', icon: Package },
   { href: '/app/categories', label: 'Categories', icon: FolderTree },
   { href: '/app/branches', label: 'Branches', icon: Building2 },
@@ -317,7 +323,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                 aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
                 className="rounded-md border border-input bg-background p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
               >
-                {dark ? <Sun className="h-4 w-4" aria-hidden /> : <Moon className="h-4 w-4" aria-hidden />}
+                {dark ? (
+                  <Sun className="h-4 w-4" aria-hidden />
+                ) : (
+                  <Moon className="h-4 w-4" aria-hidden />
+                )}
               </button>
 
               <div className="relative">
@@ -393,7 +403,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                                 <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary" />
                               )}
                               <span className="min-w-0">
-                                <span className="block truncate text-sm font-medium">{n.title}</span>
+                                <span className="block truncate text-sm font-medium">
+                                  {n.title}
+                                </span>
                                 {n.body && (
                                   <span className="mt-0.5 block text-xs text-muted-foreground">
                                     {n.body}

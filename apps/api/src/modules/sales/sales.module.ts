@@ -1,0 +1,167 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Module,
+  Param,
+  Post,
+  Query,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
+import { BranchAccessService } from '../../common/auth/branch-access.service';
+import type { AuthenticatedUser } from '../../common/auth/auth.types';
+import { CurrentUser, RequirePermissions } from '../../common/auth/decorators';
+import { JwtAuthGuard, PermissionsGuard } from '../../common/auth/guards';
+import { CustomersService } from './customers.service';
+import {
+  CollectDueDto,
+  CreateCustomerDto,
+  CreateReturnDto,
+  CreateSaleDto,
+  ListCustomersQueryDto,
+  ListSalesQueryDto,
+  PosProductsQueryDto,
+} from './sales.dto';
+import { SalesService } from './sales.service';
+
+@ApiTags('pos')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller({ path: 'pos', version: '1' })
+export class PosController {
+  constructor(private readonly sales: SalesService) {}
+
+  @Get('products')
+  @RequirePermissions('sale.create')
+  @ApiOperation({
+    summary:
+      'Fast POS product lookup (exact barcode/SKU first) with branch stock. Barcode scanners act as keyboards: scan + Enter hits the exact barcode.',
+  })
+  products(@CurrentUser() user: AuthenticatedUser, @Query() query: PosProductsQueryDto) {
+    return this.sales.posProducts(user, query);
+  }
+}
+
+@ApiTags('sales')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller({ path: 'sales', version: '1' })
+export class SalesController {
+  constructor(private readonly sales: SalesService) {}
+
+  @Post()
+  @RequirePermissions('sale.create')
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description: 'UUID per checkout attempt; duplicate submit returns the original sale (200)',
+  })
+  @ApiOperation({
+    summary:
+      'Create a sale in ONE transaction: server-priced lines, discounts, VAT, split/partial payments, atomic branch stock deduction + ledger, invoice numbering. 201 new, 200 idempotent replay.',
+  })
+  async create(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateSaleDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { sale, replayed } = await this.sales.create(user, dto, idempotencyKey);
+    res.status(replayed ? 200 : 201);
+    return { ...sale, idempotentReplay: replayed };
+  }
+
+  @Get()
+  @RequirePermissions('sale.view')
+  @ApiOperation({
+    summary: 'Sales history (branch-scoped; filter by date/status/branch/customer/invoice)',
+  })
+  list(@CurrentUser() user: AuthenticatedUser, @Query() query: ListSalesQueryDto) {
+    return this.sales.list(user, query);
+  }
+
+  @Get(':id')
+  @RequirePermissions('sale.view')
+  @ApiOperation({
+    summary:
+      'Sale detail incl. items/payments/invoice/returns + business block for receipt printing',
+  })
+  get(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.sales.get(user, id);
+  }
+
+  @Post(':id/returns')
+  @RequirePermissions('sale.refund')
+  @ApiOperation({
+    summary:
+      'Return items: restock + proportional refund; due reduced first, remainder paid out (manager/owner by default)',
+  })
+  createReturn(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: CreateReturnDto,
+  ) {
+    return this.sales.createReturn(user, id, dto);
+  }
+
+  @Post(':id/void')
+  @RequirePermissions('sale.void')
+  @ApiOperation({
+    summary: 'Void a completed sale: restock, reverse payments, void invoice (owner/manager)',
+  })
+  voidSale(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.sales.voidSale(user, id);
+  }
+}
+
+@ApiTags('customers')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller({ path: 'customers', version: '1' })
+export class CustomersController {
+  constructor(private readonly customers: CustomersService) {}
+
+  @Get()
+  @RequirePermissions('customer.view')
+  @ApiOperation({ summary: 'Customers (name/phone search, highest baki balance first)' })
+  list(@CurrentUser() user: AuthenticatedUser, @Query() query: ListCustomersQueryDto) {
+    return this.customers.list(user, query);
+  }
+
+  @Post()
+  @RequirePermissions('customer.manage')
+  @ApiOperation({ summary: 'Create customer (phone unique per business)' })
+  create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateCustomerDto) {
+    return this.customers.create(user, dto);
+  }
+
+  @Get(':id')
+  @RequirePermissions('customer.view')
+  @ApiOperation({ summary: 'Customer detail with balance, recent sales and payments' })
+  get(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.customers.get(user, id);
+  }
+
+  @Post(':id/payments')
+  @RequirePermissions('customer.credit.collect')
+  @ApiOperation({
+    summary: 'Collect baki due (allocates oldest-due-first; over-collection rejected)',
+  })
+  collectDue(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: CollectDueDto,
+  ) {
+    return this.customers.collectDue(user, id, dto);
+  }
+}
+
+@Module({
+  controllers: [PosController, SalesController, CustomersController],
+  providers: [SalesService, CustomersService, BranchAccessService],
+})
+export class SalesModule {}
