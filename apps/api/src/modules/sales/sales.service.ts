@@ -6,12 +6,20 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { DEFAULT_BUSINESS_SETTINGS, type BusinessSettings } from '@shopmaster/shared';
+import { DEFAULT_BUSINESS_SETTINGS, toBaseQuantity, unitFactor, type BusinessSettings } from '@shopmaster/shared';
 import { createHash } from 'node:crypto';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
 import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
 import { dec, pctOf, poishaOf } from '../../common/money';
 import { applyStockDelta } from '../../common/stock-ledger';
+import {
+  deductBatchesFefo,
+  markSerialsSold,
+  restockBatches,
+  returnSerials,
+  validateSerialsForSale,
+  type BatchAllocation,
+} from '../../common/specialized-stock';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
@@ -208,6 +216,21 @@ export class SalesService {
     // Phase 8: stock identity is (product, variant); null variant is the
     // product-level row. Variant rows never inflate the product quantity.
     const qty = new Map(stocks.map((s) => [`${s.productId}|${s.variantId ?? ''}`, s.quantity]));
+    // Phase 11: nearest batch expiry per product for POS warning.
+    const batches = products.some((p) => p.trackBatchExpiry)
+      ? await db.stockBatch.findMany({
+          where: {
+            branchId: query.branchId,
+            productId: { in: products.filter((p) => p.trackBatchExpiry).map((p) => p.id) },
+            quantity: { gt: 0 },
+            expiryDate: { not: null },
+          },
+          orderBy: { expiryDate: 'asc' },
+          select: { productId: true, batchNo: true, expiryDate: true, quantity: true },
+        })
+      : [];
+    const nearestBatch = new Map<string, (typeof batches)[number]>();
+    for (const b of batches) if (!nearestBatch.has(b.productId)) nearestBatch.set(b.productId, b);
     const rank = (p: (typeof products)[number]) =>
       search && (p.barcode === search || p.sku === search) ? 0 : 1;
     return {
@@ -230,6 +253,19 @@ export class SalesService {
           wholesalePrice:
             p.wholesalePricePoisha != null ? dec(p.wholesalePricePoisha) : dec(p.salePricePoisha),
           trackStock: p.trackStock,
+          genericName: p.genericName,
+          strength: p.strength,
+          dosageForm: p.dosageForm,
+          trackBatchExpiry: p.trackBatchExpiry,
+          nearestExpiry: nearestBatch.get(p.id)?.expiryDate ?? null,
+          nearestBatchNo: nearestBatch.get(p.id)?.batchNo ?? null,
+          sellByWeight: p.sellByWeight,
+          baseUnitCode: p.baseUnitCode,
+          displayUnitCode: p.displayUnitCode,
+          isMenuItem: p.isMenuItem,
+          menuAvailable: p.menuAvailable,
+          trackSerial: p.trackSerial,
+          warrantyMonths: p.warrantyMonths,
           reorderLevel: p.reorderLevel,
           stockQuantity: p.trackStock ? (qty.get(`${p.id}|`) ?? 0) : null,
           exactMatch: rank(p) === 0 && !!search,
@@ -384,7 +420,38 @@ export class SalesService {
       // Wholesale chain: variant wholesale ?? product wholesale ?? retail.
       const unitPricePoisha =
         priceType === 'WHOLESALE' ? (wholesalePoisha ?? retailPoisha) : retailPoisha;
-      const gross = unitPricePoisha * item.quantity;
+      // Phase 11 weight lines: quantity stored in integer base units
+      // (g/ml), price is per display unit (kg/litre); money from the
+      // exact display quantity, rounded to poisha once.
+      let quantity: number;
+      let displayQuantity: number | null = null;
+      let displayUnit: string | null = null;
+      let gross: number;
+      let costTotalPoisha: number;
+      if (product.sellByWeight) {
+        displayUnit = (item.displayUnit ?? product.displayUnitCode ?? 'kg').toLowerCase();
+        const factor = unitFactor(displayUnit);
+        if (!factor) throw new BadRequestException(`Unknown display unit: ${displayUnit}`);
+        displayQuantity =
+          item.quantityDecimal ?? (item.quantity != null ? item.quantity / factor.factor : null);
+        if (displayQuantity == null || displayQuantity <= 0) {
+          throw new BadRequestException(`quantityDecimal is required for weight product ${product.name}`);
+        }
+        quantity = toBaseQuantity(displayQuantity, displayUnit);
+        if (quantity < 1) throw new BadRequestException(`Quantity too small for ${product.name}`);
+        gross = Math.round(unitPricePoisha * displayQuantity);
+        costTotalPoisha = Math.round(costPricePoisha * displayQuantity);
+      } else {
+        if (item.quantity == null && item.quantityDecimal == null) {
+          throw new BadRequestException(`quantity is required for ${product.name}`);
+        }
+        quantity = item.quantity ?? Math.round(item.quantityDecimal!);
+        if (!Number.isInteger(quantity) || quantity < 1) {
+          throw new BadRequestException(`quantity must be a positive integer for ${product.name}`);
+        }
+        gross = unitPricePoisha * quantity;
+        costTotalPoisha = costPricePoisha * quantity;
+      }
       const lineDiscount = pctOf(gross, item.discountPercent ?? 0);
       return {
         product,
@@ -392,14 +459,19 @@ export class SalesService {
         variantReorderLevel,
         priceType,
         productName: variantName ? `${product.name} (${variantName})` : product.name,
-        quantity: item.quantity,
+        quantity,
+        displayQuantity,
+        displayUnit,
+        serialNos: item.serialNos ?? [],
+        grossPoisha: gross,
+        costTotalPoisha,
         unitPricePoisha,
         costPricePoisha,
         discountPoisha: lineDiscount,
         lineTotalPoisha: gross - lineDiscount,
       };
     });
-    const subtotal = lines.reduce((s, l) => s + l.unitPricePoisha * l.quantity, 0);
+    const subtotal = lines.reduce((s, l) => s + l.grossPoisha, 0);
     const lineDiscountTotal = lines.reduce((s, l) => s + l.discountPoisha, 0);
     const afterLineDiscount = subtotal - lineDiscountTotal;
     // Phase 10 CRM: customer-group discount auto-applies as the invoice
@@ -541,7 +613,22 @@ export class SalesService {
           before: number;
           after: number;
           qty: number;
+          batchAllocations: BatchAllocation[];
         }[] = [];
+        // Phase 11 serial validation (inside tx, before any deduction).
+        for (const line of lines) {
+          if (line.product.trackSerial) {
+            await validateSerialsForSale(tx, {
+              tenantId: user.tenantId,
+              productId: line.product.id,
+              variantId: line.variantId,
+              branchId: branch.id,
+              serialNos: line.serialNos,
+              expectedQuantity: line.quantity,
+              label: line.productName,
+            });
+          }
+        }
         for (const key of [...stockNeed.keys()].sort()) {
           const need = stockNeed.get(key)!;
           const { before, after } = await applyStockDelta(tx, {
@@ -554,7 +641,20 @@ export class SalesService {
             allowNegative: settings.allowNegativeStock === true,
             label: `${need.name} at ${branch.name}`,
           });
-          movements.push({ ...need, before, after });
+          const needProduct = productById.get(need.productId)!;
+          const batchAllocations = needProduct.trackBatchExpiry
+            ? await deductBatchesFefo(tx, {
+                tenantId: user.tenantId,
+                productId: need.productId,
+                variantId: need.variantId,
+                branchId: branch.id,
+                quantity: need.qty,
+                branchStockBefore: before,
+                allowExpired: settings.allowExpiredSale === true,
+                label: need.name,
+              })
+            : [];
+          movements.push({ ...need, before, after, batchAllocations });
         }
 
         const sale = await tx.sale.create({
@@ -578,13 +678,25 @@ export class SalesService {
             idempotencyKey,
             idempotencyPayloadHash: payloadHash,
             items: {
-              create: lines.map((l) => ({
+              create: lines.map((l, lineIndex) => ({
                 tenantId: user.tenantId,
                 productId: l.product.id,
                 variantId: l.variantId,
                 productName: l.productName,
                 priceType: l.priceType,
                 quantity: l.quantity,
+                displayQuantity: l.displayQuantity != null ? String(l.displayQuantity) : null,
+                displayUnit: l.displayUnit,
+                costTotalPoisha: l.costTotalPoisha,
+                batchAllocations: (
+                  lines.findIndex(
+                    (x) => x.product.id === l.product.id && x.variantId === l.variantId,
+                  ) === lineIndex
+                    ? (movements.find(
+                        (m) => m.productId === l.product.id && m.variantId === l.variantId,
+                      )?.batchAllocations ?? [])
+                    : []) as never,
+                serialNos: l.serialNos as never,
                 unitPrice: dec(l.unitPricePoisha),
                 costPrice: dec(l.costPricePoisha),
                 discountAmount: dec(l.discountPoisha),
@@ -594,6 +706,24 @@ export class SalesService {
           },
         });
 
+        if (lines.some((l) => l.product.trackSerial)) {
+          const createdItems = await tx.saleItem.findMany({
+            where: { saleId: sale.id },
+            orderBy: { createdAt: 'asc' },
+            select: { id: true },
+          });
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i]!;
+            if (!line.product.trackSerial) continue;
+            await markSerialsSold(tx, {
+              tenantId: user.tenantId,
+              serialNos: line.serialNos,
+              saleId: sale.id,
+              saleItemId: createdItems[i]?.id ?? '',
+              warrantyMonths: line.product.warrantyMonths,
+            });
+          }
+        }
         for (const m of movements) {
           await tx.stockMovement.create({
             data: {
@@ -604,6 +734,7 @@ export class SalesService {
               type: 'SALE',
               quantityDelta: -m.qty,
               balanceAfter: m.after,
+              batchId: m.batchAllocations[0]?.batchId ?? null,
               reason: `Sale ${invoiceNo}`,
               referenceType: 'Sale',
               referenceId: sale.id,
@@ -784,7 +915,7 @@ export class SalesService {
       if (!locked[0]) throw new NotFoundException('Sale not found');
       const sale = await tx.sale.findFirst({
         where: { id: saleId, tenantId: user.tenantId },
-        include: { items: { include: { product: { select: { trackStock: true, name: true } } } } },
+        include: { items: { include: { product: { select: { trackStock: true, name: true, trackBatchExpiry: true, trackSerial: true } } } } },
       });
       if (!sale || sale.deletedAt) throw new NotFoundException('Sale not found');
       await this.branchAccess.assertBranchAccess(user, sale.branchId);
@@ -802,6 +933,10 @@ export class SalesService {
         quantity: number;
         amountPoisha: number;
         trackStock: boolean;
+        trackBatchExpiry: boolean;
+        trackSerial: boolean;
+        batchAllocations: BatchAllocation[] | null;
+        serialNos: string[];
       }[] = [];
       const taxable = poishaOf(sale.subtotal) - poishaOf(sale.discountAmount);
       const totalPoisha = poishaOf(sale.totalAmount);
@@ -834,6 +969,10 @@ export class SalesService {
           quantity: entry.quantity,
           amountPoisha: lineShare,
           trackStock: item.product.trackStock,
+          trackBatchExpiry: item.product.trackBatchExpiry,
+          trackSerial: item.product.trackSerial,
+          batchAllocations: (item.batchAllocations as BatchAllocation[] | null) ?? null,
+          serialNos: Array.isArray(item.serialNos) ? (item.serialNos as string[]) : [],
         });
       }
       const alreadyReturned = poishaOf(sale.returnedAmount);
@@ -886,6 +1025,23 @@ export class SalesService {
         });
       }
       for (const line of returnLines) {
+        if (line.trackStock && line.trackBatchExpiry) {
+          await restockBatches(tx, {
+            tenantId: user.tenantId,
+            productId: line.productId,
+            variantId: line.variantId,
+            branchId: sale.branchId,
+            quantity: line.quantity,
+            allocations: line.batchAllocations,
+          });
+        }
+        if (line.trackSerial) {
+          await returnSerials(tx, {
+            tenantId: user.tenantId,
+            serialNos: line.serialNos,
+            quantity: line.quantity,
+          });
+        }
         await tx.saleItem.update({
           where: { id: line.saleItemId },
           data: { returnedQuantity: { increment: line.quantity } },
@@ -1006,7 +1162,7 @@ export class SalesService {
       const sale = await tx.sale.findFirst({
         where: { id: saleId, tenantId: user.tenantId },
         include: {
-          items: { include: { product: { select: { trackStock: true } } } },
+          items: { include: { product: { select: { trackStock: true, trackBatchExpiry: true, trackSerial: true } } } },
           payments: { where: { direction: 'IN' } },
         },
       });
@@ -1060,6 +1216,25 @@ export class SalesService {
             createdByMembershipId: user.membershipId,
           },
         });
+      }
+      for (const item of sale.items) {
+        if (item.product.trackStock && item.product.trackBatchExpiry) {
+          await restockBatches(tx, {
+            tenantId: user.tenantId,
+            productId: item.productId,
+            variantId: item.variantId,
+            branchId: sale.branchId,
+            quantity: item.quantity,
+            allocations: (item.batchAllocations as BatchAllocation[] | null) ?? null,
+          });
+        }
+        if (item.product.trackSerial) {
+          await returnSerials(tx, {
+            tenantId: user.tenantId,
+            serialNos: Array.isArray(item.serialNos) ? (item.serialNos as string[]) : [],
+            quantity: item.quantity,
+          });
+        }
       }
       for (const payment of sale.payments) {
         if (payment.bankAccountId) {

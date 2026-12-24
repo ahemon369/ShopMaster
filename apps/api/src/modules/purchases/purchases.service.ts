@@ -11,6 +11,8 @@ import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { mergedBusinessSettings } from '../../common/business-settings';
 import { applyStockDelta } from '../../common/stock-ledger';
+import { receiveBatch, receiveSerials } from '../../common/specialized-stock';
+import { toBaseQuantity, unitFactor } from '@shopmaster/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { dec, poishaOf } from '../sales/sales.service';
 import type {
@@ -84,6 +86,10 @@ interface ResolvedLine {
   lineTotalPoisha: number;
   batchNo: string | null;
   expiryDate: Date | null;
+  displayQuantity: number | null;
+  displayUnit: string | null;
+  grossPoisha: number;
+  serialNos: string[];
 }
 
 interface Totals {
@@ -194,20 +200,47 @@ export class PurchasesService {
           ? poishaOf(input.unitCost)
           : (variant?.costPricePoisha ?? product.costPricePoisha);
       const discountPercent = input.discountPercent ?? 0;
-      const gross = input.quantity * unitCostPoisha;
+      // Phase 11 weight: quantity stored in base units, unitCost per
+      // display unit (kg/litre); gross from exact display quantity.
+      let quantity: number;
+      let displayQuantity: number | null = null;
+      let displayUnit: string | null = null;
+      let gross: number;
+      if (product.sellByWeight) {
+        displayUnit = (input.displayUnit ?? product.displayUnitCode ?? 'kg').toLowerCase();
+        const factor = unitFactor(displayUnit);
+        if (!factor) throw new BadRequestException(`Unknown display unit: ${displayUnit}`);
+        displayQuantity =
+          input.quantityDecimal ?? (input.quantity != null ? input.quantity / factor.factor : null);
+        if (displayQuantity == null || displayQuantity <= 0) {
+          throw new BadRequestException(`quantityDecimal is required for weight product ${product.name}`);
+        }
+        quantity = toBaseQuantity(displayQuantity, displayUnit);
+        gross = Math.round(unitCostPoisha * displayQuantity);
+      } else {
+        if (input.quantity == null && input.quantityDecimal == null) {
+          throw new BadRequestException(`quantity is required for ${product.name}`);
+        }
+        quantity = input.quantity ?? Math.round(input.quantityDecimal!);
+        gross = quantity * unitCostPoisha;
+      }
       const lineDiscountPoisha = pctOf(gross, discountPercent);
       lines.push({
         productId: product.id,
         variantId: variant?.id ?? null,
         productName: variant ? `${product.name} (${variant.name})` : product.name,
         trackStock: product.trackStock,
-        quantity: input.quantity,
+        quantity,
         unitCostPoisha,
         discountPercent,
         lineDiscountPoisha,
         lineTotalPoisha: gross - lineDiscountPoisha,
         batchNo: input.batchNo?.trim() || null,
         expiryDate: input.expiryDate ? dhakaDayStart(input.expiryDate) : null,
+        displayQuantity,
+        displayUnit,
+        grossPoisha: gross,
+        serialNos: input.serialNos ?? [],
       });
     }
     return lines;
@@ -222,7 +255,7 @@ export class PurchasesService {
     if (discountPercent !== undefined && discountAmountTaka !== undefined) {
       throw new BadRequestException('Give discountPercent XOR discountAmount, not both');
     }
-    const subtotal = lines.reduce((sum, l) => sum + l.quantity * l.unitCostPoisha, 0);
+    const subtotal = lines.reduce((sum, l) => sum + l.grossPoisha, 0);
     const lineDiscount = lines.reduce((sum, l) => sum + l.lineDiscountPoisha, 0);
     const afterLine = subtotal - lineDiscount;
     const invoiceDiscount =
@@ -260,7 +293,7 @@ export class PurchasesService {
       for (const item of items) {
         const qty = qtyOf(item as never);
         if (qty <= 0) continue;
-        const gross = qty * poishaOf(item.unitCost);
+        const gross = Math.round(((poishaOf(item.lineTotal) + poishaOf(item.discountAmount)) * qty) / item.quantity);
         const lineDiscShare = Math.round((poishaOf(item.discountAmount) * qty) / item.quantity);
         net += gross - lineDiscShare;
       }
@@ -408,6 +441,8 @@ export class PurchasesService {
               lineTotal: dec(l.lineTotalPoisha),
               batchNo: l.batchNo,
               expiryDate: l.expiryDate,
+              displayQuantity: l.displayQuantity != null ? String(l.displayQuantity) : null,
+              displayUnit: l.displayUnit,
             })),
           },
         },
@@ -418,6 +453,7 @@ export class PurchasesService {
         await this.applyReceiving(tx, user, purchase, purchase.items, {
           updateCostPrice: dto.updateCostPrice === true,
           allowNegative: settings.allowNegativeStock === true,
+          serialsByItem: new Map(purchase.items.map((item, i) => [item.id, lines[i]?.serialNos ?? []])),
         });
       }
       await tx.auditLog.create({
@@ -460,6 +496,8 @@ export class PurchasesService {
       allowNegative: boolean;
       receivedNow?: Map<string, number>;
       previousRecognised?: number;
+      serialsByItem?: Map<string, string[]>;
+      batchByItem?: Map<string, { batchNo?: string; expiryDate?: string }>;
     },
   ) {
     const location = purchase.branchId
@@ -474,7 +512,7 @@ export class PurchasesService {
       if (qty <= 0) continue;
       const product = await tx.product.findUnique({
         where: { id: item.productId },
-        select: { trackStock: true },
+        select: { trackStock: true, trackBatchExpiry: true, trackSerial: true, warrantyMonths: true },
       });
       if (product?.trackStock) {
         const { after } = await applyStockDelta(tx, {
@@ -502,6 +540,35 @@ export class PurchasesService {
             createdByMembershipId: user.membershipId,
           },
         });
+        if (product.trackBatchExpiry) {
+          const override = opts.batchByItem?.get(item.id);
+          await receiveBatch(tx, {
+            tenantId: user.tenantId,
+            productId: item.productId,
+            variantId: item.variantId,
+            branchId: purchase.branchId ?? null,
+            warehouseId: purchase.warehouseId ?? null,
+            batchNo: override?.batchNo?.trim() || item.batchNo || purchase.purchaseNo,
+            expiryDate: override?.expiryDate
+              ? dhakaDayStart(override.expiryDate)
+              : (item.expiryDate ?? null),
+            quantity: qty,
+            costPrice: String(item.unitCost),
+          });
+        }
+        if (product.trackSerial) {
+          await receiveSerials(tx, {
+            tenantId: user.tenantId,
+            productId: item.productId,
+            variantId: item.variantId,
+            branchId: purchase.branchId ?? null,
+            warehouseId: purchase.warehouseId ?? null,
+            serialNos: opts.serialsByItem?.get(item.id) ?? [],
+            expectedQuantity: qty,
+            purchaseId: purchase.id,
+            warrantyMonths: product.warrantyMonths,
+          });
+        }
       }
       if (opts.updateCostPrice) {
         const costPoisha = poishaOf(item.unitCost);
@@ -668,6 +735,10 @@ export class PurchasesService {
           lineTotalPoisha: poishaOf(i.lineTotal),
           batchNo: i.batchNo,
           expiryDate: i.expiryDate,
+          displayQuantity: i.displayQuantity != null ? Number(i.displayQuantity) : null,
+          displayUnit: i.displayUnit,
+          grossPoisha: poishaOf(i.lineTotal) + poishaOf(i.discountAmount),
+          serialNos: [],
         }));
     // When items are not replaced, keep stored totals unless discount/tax
     // inputs were explicitly given (line discount % is not stored).
@@ -704,6 +775,8 @@ export class PurchasesService {
             lineTotal: dec(l.lineTotalPoisha),
             batchNo: l.batchNo,
             expiryDate: l.expiryDate,
+            displayQuantity: l.displayQuantity != null ? String(l.displayQuantity) : null,
+            displayUnit: l.displayUnit,
           })),
         });
       }
@@ -896,6 +969,13 @@ export class PurchasesService {
         allowNegative: settings.allowNegativeStock === true,
         receivedNow: requested,
         previousRecognised: previous.recognised,
+        serialsByItem: new Map((dto.items ?? []).map((i) => [i.purchaseItemId, i.serialNos ?? []])),
+        batchByItem: new Map(
+          (dto.items ?? []).map((i) => [
+            i.purchaseItemId,
+            { batchNo: i.batchNo, expiryDate: i.expiryDate },
+          ]),
+        ),
       });
       await tx.auditLog.create({
         data: {
@@ -982,7 +1062,7 @@ export class PurchasesService {
         const item = byId.get(itemId)!;
         const product = await tx.product.findUnique({
           where: { id: item.productId },
-          select: { trackStock: true },
+          select: { trackStock: true, trackBatchExpiry: true, trackSerial: true },
         });
         if (product?.trackStock) {
           const { after: balanceAfter } = await applyStockDelta(tx, {
@@ -1010,6 +1090,63 @@ export class PurchasesService {
               createdByMembershipId: user.membershipId,
             },
           });
+          if (product.trackBatchExpiry) {
+            // Decrement the originating batch first, then FEFO lots.
+            let remaining = qty;
+            const batches = await tx.stockBatch.findMany({
+              where: {
+                tenantId: user.tenantId,
+                productId: item.productId,
+                variantId: item.variantId,
+                branchId: purchase.branchId ?? null,
+                warehouseId: purchase.warehouseId ?? null,
+                quantity: { gt: 0 },
+              },
+              orderBy: [{ expiryDate: { sort: 'asc', nulls: 'last' } }, { receivedAt: 'asc' }],
+            });
+            const ordered = item.batchNo
+              ? [...batches.filter((b) => b.batchNo === item.batchNo), ...batches.filter((b) => b.batchNo !== item.batchNo)]
+              : batches;
+            for (const batch of ordered) {
+              if (remaining <= 0) break;
+              const take = Math.min(batch.quantity, remaining);
+              await tx.stockBatch.update({
+                where: { id: batch.id },
+                data: { quantity: { decrement: take } },
+              });
+              remaining -= take;
+            }
+            if (remaining > 0) {
+              await receiveBatch(tx, {
+                tenantId: user.tenantId,
+                productId: item.productId,
+                variantId: item.variantId,
+                branchId: purchase.branchId ?? null,
+                warehouseId: purchase.warehouseId ?? null,
+                batchNo: item.batchNo || 'UNKNOWN',
+                quantity: -remaining,
+              });
+            }
+          }
+          if (product.trackSerial) {
+            const units = await tx.serialUnit.findMany({
+              where: {
+                tenantId: user.tenantId,
+                productId: item.productId,
+                variantId: item.variantId,
+                branchId: purchase.branchId ?? null,
+                warehouseId: purchase.warehouseId ?? null,
+                status: 'IN_STOCK',
+              },
+              take: qty,
+            });
+            if (units.length > 0) {
+              await tx.serialUnit.updateMany({
+                where: { id: { in: units.map((u) => u.id) } },
+                data: { status: 'RETURNED', branchId: null, warehouseId: null },
+              });
+            }
+          }
         }
         await tx.purchaseItem.update({
           where: { id: itemId },

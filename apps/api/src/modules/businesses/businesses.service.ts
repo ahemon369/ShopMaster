@@ -4,6 +4,7 @@ import {
   DEFAULT_BUSINESS_SETTINGS,
   LEGACY_SHOP_TYPE_BY_CATEGORY,
   ROLE_LABELS,
+  resolveFeatures,
   type BusinessSettings,
 } from '@shopmaster/shared';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
@@ -47,6 +48,11 @@ function profileOf(tenant: any) {
     city: tenant.city,
     district: tenant.district,
     settings: mergedSettings(tenant.settings),
+    features: resolveFeatures({
+      categoryCode: tenant.businessType?.code,
+      featureFlags: tenant.businessType?.featureFlags,
+      settingsFeatures: mergedSettings(tenant.settings).features,
+    }),
     createdAt: tenant.createdAt,
     updatedAt: tenant.updatedAt,
   };
@@ -148,10 +154,25 @@ export class BusinessesService {
   async current(user: AuthenticatedUser) {
     const tenant = await this.prisma.db.tenant.findUnique({
       where: { id: user.tenantId },
-      include: { businessType: { select: { code: true, name: true } } },
+      include: { businessType: { select: { code: true, name: true, featureFlags: true } } },
     });
     if (!tenant) throw new NotFoundException('Business not found');
     return { ...profileOf(tenant), role: user.role };
+  }
+
+  /** Resolved Phase 11 feature map for the current business. */
+  async currentFeatures(user: AuthenticatedUser) {
+    const tenant = await this.prisma.db.tenant.findUnique({
+      where: { id: user.tenantId },
+      include: { businessType: { select: { code: true, name: true, featureFlags: true } } },
+    });
+    if (!tenant) throw new NotFoundException('Business not found');
+    const profile = profileOf(tenant);
+    return {
+      businessType: profile.businessType,
+      features: profile.features,
+      allowExpiredSale: profile.settings.allowExpiredSale,
+    };
   }
 
   async updateCurrent(user: AuthenticatedUser, dto: UpdateBusinessDto, ipAddress?: string) {
@@ -165,7 +186,14 @@ export class BusinessesService {
       businessTypeId = ids.get(dto.businessTypeCode);
     }
     const settings = dto.settings
-      ? { ...mergedSettings(existing.settings), ...dto.settings }
+      ? {
+          ...mergedSettings(existing.settings),
+          ...dto.settings,
+          features: {
+            ...mergedSettings(existing.settings).features,
+            ...(dto.settings.features ?? {}),
+          },
+        }
       : undefined;
 
     const tenant = await this.prisma.db.tenant.update({
@@ -186,7 +214,7 @@ export class BusinessesService {
         ...(dto.district !== undefined ? { district: dto.district || null } : {}),
         ...(settings ? { settings, currency: settings.currency, timezone: settings.timezone } : {}),
       },
-      include: { businessType: { select: { code: true, name: true } } },
+      include: { businessType: { select: { code: true, name: true, featureFlags: true } } },
     });
     await this.prisma.audit({
       tenantId: user.tenantId,

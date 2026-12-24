@@ -35,7 +35,18 @@ const schema = z.object({
   lowStockAlerts: z.boolean(),
   allowNegativeStock: z.boolean(),
   cashOpeningBalance: z.coerce.number().min(0).max(999999999),
+  allowExpiredSale: z.boolean(),
+  features: z.record(z.string(), z.boolean()),
 });
+
+const FEATURE_LABELS: Record<string, string> = {
+  'pharmacy.batchExpiry': 'Pharmacy — batch & expiry (FEFO)',
+  'clothing.variants': 'Clothing — size/color variant matrix',
+  'grocery.weightUnits': 'Grocery — weight / unit conversion',
+  'restaurant.tables': 'Restaurant — tables & orders',
+  'restaurant.kitchen': 'Restaurant — kitchen board',
+  'electronics.serialWarranty': 'Electronics — serial / IMEI & warranty',
+};
 
 type FormState = z.infer<typeof schema>;
 
@@ -57,6 +68,8 @@ function toForm(profile: BusinessProfile): FormState {
     lowStockAlerts: profile.settings.lowStockAlerts,
     allowNegativeStock: profile.settings.allowNegativeStock ?? false,
     cashOpeningBalance: profile.settings.cashOpeningBalance ?? 0,
+    allowExpiredSale: profile.settings.allowExpiredSale ?? false,
+    features: { ...(profile.features ?? {}) },
   };
 }
 
@@ -80,8 +93,13 @@ export default function SettingsPage() {
   }, [profile.data, form]);
 
   const save = useMutation({
-    mutationFn: (input: FormState) =>
-      api.updateBusiness({
+    mutationFn: (input: FormState) => {
+      const resolved = profile.data?.features ?? {};
+      const overrides = { ...(profile.data?.settings.features ?? {}) };
+      for (const [key, value] of Object.entries(input.features)) {
+        if (resolved[key] !== value) overrides[key] = value;
+      }
+      return api.updateBusiness({
         name: input.name,
         businessTypeCode: input.businessTypeCode,
         logoUrl: input.logoUrl ?? '',
@@ -100,13 +118,18 @@ export default function SettingsPage() {
           lowStockAlerts: input.lowStockAlerts,
           allowNegativeStock: input.allowNegativeStock,
           cashOpeningBalance: input.cashOpeningBalance,
+          allowExpiredSale: input.allowExpiredSale,
+          features: overrides,
         },
-      }),
+      });
+    },
     onSuccess: async (data) => {
       setForm(toForm(data));
       setSaved(true);
       await queryClient.invalidateQueries({ queryKey: ['me'] });
       await queryClient.invalidateQueries({ queryKey: ['businesses'] });
+      await queryClient.invalidateQueries({ queryKey: ['business-features'] });
+      await queryClient.invalidateQueries({ queryKey: ['business-current'] });
     },
     onError: (err) => setError((err as Error).message),
   });
@@ -314,6 +337,48 @@ export default function SettingsPage() {
                 </p>
               </div>
               <p className="text-sm text-muted-foreground">Currency: BDT (৳)</p>
+            </div>
+
+            <div className="space-y-3 border-t pt-6">
+              <h2 className="font-medium">Specialized modules</h2>
+              <p className="text-sm text-muted-foreground">
+                Defaults come from your business category. Toggling here saves an override for
+                this business only; disabled modules are hidden and their APIs return 403.
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {Object.entries(FEATURE_LABELS).map(([key, label]) => (
+                  <label key={key} className="flex items-center gap-2 rounded-lg border p-3 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.features[key])}
+                      onChange={(e) =>
+                        update('features', { ...form.features, [key]: e.target.checked })
+                      }
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+              <div
+                className={`rounded-lg border p-3 ${
+                  form.allowExpiredSale
+                    ? 'border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/40'
+                    : ''
+                }`}
+              >
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={form.allowExpiredSale}
+                    onChange={(e) => update('allowExpiredSale', e.target.checked)}
+                  />
+                  Allow selling expired batches (pharmacy)
+                </label>
+                <p className="mt-1 pl-6 text-sm text-muted-foreground">
+                  Off (recommended): POS blocks expired medicine. On: expired batches can be sold
+                  FEFO like normal stock.
+                </p>
+              </div>
             </div>
 
             {error && (

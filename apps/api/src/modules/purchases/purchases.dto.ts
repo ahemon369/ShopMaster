@@ -174,11 +174,16 @@ export class PurchaseItemInputDto {
   @IsString()
   variantId?: string;
 
-  @ApiProperty({ example: 10, description: 'Ordered quantity' })
-  @IsInt()
-  @Min(1)
-  @Max(1000000)
-  quantity!: number;
+  @ApiPropertyOptional({ example: 10, description: 'Ordered quantity (base units for weight products)' })
+  @IsOptional() @IsInt() @Min(1) @Max(1000000) quantity?: number;
+
+  @ApiPropertyOptional({ example: 2, description: 'Phase 11 weight quantity in display unit (2 = 2 kg)' })
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 4 }) @Min(0.0001) quantityDecimal?: number;
+
+  @ApiPropertyOptional({ example: 'kg' }) @IsOptional() @IsString() @MaxLength(20) displayUnit?: string;
+
+  @ApiPropertyOptional({ type: [String], description: 'Phase 11 serial/IMEI list for receiveImmediately' })
+  @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) serialNos?: string[];
 
   @ApiProperty({
     example: 450.5,
@@ -434,11 +439,20 @@ export class ReceiveItemInputDto {
   @IsString()
   purchaseItemId!: string;
 
-  @ApiProperty({ example: 5 })
+  @ApiProperty({ example: 5, description: 'Base units received (grams/ml for weight products)' })
   @IsInt()
   @Min(1)
   @Max(1000000)
   quantity!: number;
+
+  @ApiPropertyOptional({ description: 'Phase 11 batch override for this receipt' })
+  @IsOptional() @IsString() @MaxLength(80) batchNo?: string;
+
+  @ApiPropertyOptional({ example: '2027-06-30' })
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) expiryDate?: string;
+
+  @ApiPropertyOptional({ type: [String], description: 'Phase 11 serial/IMEI list (serial-tracked)' })
+  @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) serialNos?: string[];
 }
 
 export class ReceivePurchaseDto {

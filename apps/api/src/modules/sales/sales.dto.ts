@@ -44,11 +44,32 @@ export class SaleItemInputDto {
   @IsString()
   variantId?: string;
 
-  @ApiProperty({ example: 2 })
+  @ApiPropertyOptional({ example: 2, description: 'Integer quantity (base units for weight products if quantityDecimal absent)' })
+  @IsOptional()
   @IsInt()
   @Min(1)
+  @Max(1000000)
+  quantity?: number;
+
+  @ApiPropertyOptional({ example: 0.5, description: 'Phase 11 weight quantity in display unit (0.5 = 0.5 kg)' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0.0001)
   @Max(100000)
-  quantity!: number;
+  quantityDecimal?: number;
+
+  @ApiPropertyOptional({ example: 'kg', description: 'Display unit for quantityDecimal (kg/litre/dozen/g/ml/pcs)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  displayUnit?: string;
+
+  @ApiPropertyOptional({ type: [String], description: 'Phase 11 serial/IMEI list (required for trackSerial products)' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  serialNos?: string[];
 
   @ApiPropertyOptional({
     enum: ['RETAIL', 'WHOLESALE'],

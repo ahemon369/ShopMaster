@@ -18,6 +18,16 @@ import {
 
 /** Validated business settings — known keys only (whitelist pipe rejects
  * unknown keys, so Tenant.settings can never become a free-form blob). */
+/** Phase 11 per-feature overrides over category defaults. */
+export class BusinessFeaturesDto {
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() 'pharmacy.batchExpiry'?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() 'clothing.variants'?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() 'grocery.weightUnits'?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() 'restaurant.tables'?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() 'restaurant.kitchen'?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() 'electronics.serialWarranty'?: boolean;
+}
+
 export class BusinessSettingsDto {
   @ApiPropertyOptional({ example: 'BDT', description: 'Only BDT is supported for now' })
   @IsOptional()
@@ -76,6 +86,17 @@ export class BusinessSettingsDto {
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   cashOpeningBalance?: number;
+
+  @ApiPropertyOptional({ type: BusinessFeaturesDto, description: 'Phase 11 feature overrides' })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => BusinessFeaturesDto)
+  features?: BusinessFeaturesDto;
+
+  @ApiPropertyOptional({ example: false, description: 'Phase 11: allow selling expired pharmacy batches' })
+  @IsOptional()
+  @IsBoolean()
+  allowExpiredSale?: boolean;
 }
 
 class BusinessProfileFields {

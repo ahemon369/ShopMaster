@@ -53,6 +53,14 @@ export class BusinessesController {
     return this.businesses.current(user);
   }
 
+  @Get('businesses/current/features')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Resolved specialized-module feature map (Phase 11)' })
+  currentFeatures(@CurrentUser() user: AuthenticatedUser) {
+    return this.businesses.currentFeatures(user);
+  }
+
   @Patch('businesses/current')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermissions('tenant.settings.manage')

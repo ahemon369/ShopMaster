@@ -73,6 +73,12 @@ export const PERMISSIONS = [
   'report.profit.view',
   'report.export',
   'audit.view',
+  // Phase 11 — restaurant module.
+  'restaurant.view',
+  'restaurant.manage',
+  'restaurant.order',
+  'restaurant.kitchen',
+  'restaurant.bill',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -119,6 +125,11 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'report.sales.view',
     'report.export',
     'audit.view',
+    'restaurant.view',
+    'restaurant.manage',
+    'restaurant.order',
+    'restaurant.kitchen',
+    'restaurant.bill',
   ],
   CASHIER: [
     'dashboard.view',
@@ -130,6 +141,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'customer.view',
     'customer.manage',
     'customer.credit.collect',
+    'restaurant.view',
+    'restaurant.order',
+    'restaurant.bill',
   ],
   INVENTORY_OFFICER: [
     'dashboard.view',
@@ -169,7 +183,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'audit.view',
   ],
   // Minimal role (Phase 4): can sign in and see the dashboard shell only.
-  EMPLOYEE: ['dashboard.view'],
+  EMPLOYEE: ['dashboard.view', 'restaurant.view', 'restaurant.kitchen', 'restaurant.order'],
   VIEWER: [
     'dashboard.view',
     'product.view',
@@ -328,6 +342,10 @@ export const DEFAULT_BUSINESS_SETTINGS = {
   // Phase 10: cash in hand before the first recorded cash movement (taka).
   // Cashbook running balance and the financial summary start from this.
   cashOpeningBalance: 0,
+  // Phase 11: per-feature overrides over category defaults; expired
+  // pharmacy batches cannot be sold unless explicitly allowed.
+  features: {},
+  allowExpiredSale: false,
 } as const;
 export interface BusinessSettings {
   currency: string;
@@ -339,6 +357,8 @@ export interface BusinessSettings {
   lowStockAlerts: boolean;
   allowNegativeStock: boolean;
   cashOpeningBalance: number;
+  features: Record<string, boolean>;
+  allowExpiredSale: boolean;
 }
 
 /** Default expense categories seeded per tenant (Phase 10); lazily seeded

@@ -113,6 +113,12 @@ model Tenant {
   customerGroups     CustomerGroup[]
   attendances        Attendance[]
   salaryPayments     SalaryPayment[]
+  // Phase 11 — specialized modules
+  stockBatches       StockBatch[]
+  serialUnits        SerialUnit[]
+  restaurantTables   RestaurantTable[]
+  restaurantOrders   RestaurantOrder[]
+  restaurantOrderItems RestaurantOrderItem[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -234,6 +240,10 @@ model Branch {
   expenses       Expense[]
   employees      Employee[]
   incomeEntries  IncomeEntry[]
+  serialUnits    SerialUnit[]
+  stockBatches   StockBatch[]
+  restaurantTables RestaurantTable[]
+  restaurantOrders RestaurantOrder[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -365,15 +375,22 @@ model Category {
 }
 
 model Unit {
-  id        String   @id @default(cuid())
-  tenantId  String
-  name      String
-  shortCode String
+  id           String   @id @default(cuid())
+  tenantId     String
+  name         String
+  shortCode    String
+  /// Phase 11: custom conversion — 1 of this unit = factorToBase base units
+  /// (e.g. a 5kg bag: baseUnit=kg-unit, factorToBase=5; kg itself is
+  /// 1000 x g via the shared conversion table).
+  baseUnitId   String?
+  factorToBase Decimal? @db.Decimal(14, 4)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  products Product[]
+  tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  baseUnit   Unit?     @relation("UnitConversion", fields: [baseUnitId], references: [id], onDelete: SetNull)
+  derivedUnits Unit[]  @relation("UnitConversion")
+  products   Product[]
 
   @@unique([tenantId, shortCode])
   @@index([tenantId])
@@ -398,6 +415,22 @@ model Product {
   images               Json?
   trackStock           Boolean   @default(true)
   reorderLevel         Int       @default(0)
+  // Phase 11 pharmacy
+  genericName          String?
+  strength             String?
+  dosageForm           String?
+  trackBatchExpiry     Boolean   @default(false)
+  // Phase 11 grocery weight: stock quantity is integer BASE units
+  // (g/ml/pcs); salePricePoisha is per DISPLAY unit (kg/litre/dozen).
+  sellByWeight         Boolean   @default(false)
+  baseUnitCode         String?
+  displayUnitCode      String?
+  // Phase 11 restaurant menu
+  isMenuItem           Boolean   @default(false)
+  menuAvailable        Boolean   @default(true)
+  // Phase 11 electronics
+  trackSerial          Boolean   @default(false)
+  warrantyMonths       Int       @default(0)
   isActive             Boolean   @default(true)
   deletedAt            DateTime?
   createdAt            DateTime  @default(now())
@@ -414,6 +447,9 @@ model Product {
   saleItems       SaleItem[]
   purchaseItems   PurchaseItem[]
   transferItems   StockTransferItem[]
+  stockBatches    StockBatch[]
+  serialUnits     SerialUnit[]
+  restaurantOrderItems RestaurantOrderItem[]
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
@@ -474,6 +510,8 @@ model StockMovement {
   referenceId           String?
   // Scalar (no FK) so ledger history survives membership removal.
   createdByMembershipId String
+  /// Phase 11: batch lot touched (scalar, history survives batch cleanup).
+  batchId               String?
   createdAt             DateTime          @default(now())
 
   tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -674,6 +712,9 @@ model ProductVariant {
   warehouseStocks WarehouseStock[]
   movements       StockMovement[]
   transferItems   StockTransferItem[]
+  stockBatches    StockBatch[]
+  serialUnits     SerialUnit[]
+  restaurantOrderItems RestaurantOrderItem[]
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
@@ -701,6 +742,8 @@ model Warehouse {
   stocks    WarehouseStock[]
   purchases Purchase[]
   movements StockMovement[]
+  stockBatches StockBatch[]
+  serialUnits  SerialUnit[]
 
   @@unique([tenantId, code])
   @@index([tenantId, isActive])
@@ -862,6 +905,18 @@ model SaleItem {
   /// and require the sale.discount permission at checkout.
   priceType        SalePriceType @default(RETAIL)
   returnedQuantity Int           @default(0)
+  /// Phase 11 weight sales: quantity stays integer base units (g/ml);
+  /// displayQuantity/displayUnit snapshot what the customer asked for
+  /// (0.5 kg). unitPrice is per display unit for weight lines.
+  displayQuantity  Decimal?      @db.Decimal(14, 4)
+  displayUnit      String?
+  /// Exact line COGS in poisha (weight lines: round(costPerDisplay x
+  /// displayQty)); dashboard/P&L prefer this over quantity x costPrice.
+  costTotalPoisha  Int?
+  /// Phase 11 FEFO batch allocations [{batchId,batchNo,expiryDate,quantity}]
+  /// and serial numbers sold on this line — return restock provenance.
+  batchAllocations Json?
+  serialNos        Json?
   unitPrice        Decimal       @db.Decimal(14, 2)
   costPrice        Decimal       @default(0) @db.Decimal(14, 2)
   discountAmount   Decimal       @default(0) @db.Decimal(14, 2)
@@ -945,6 +1000,10 @@ model PurchaseItem {
   lineTotal        Decimal   @db.Decimal(14, 2)
   expiryDate       DateTime?
   batchNo          String?
+  /// Phase 11 weight purchases: quantity/receivedQuantity are base units;
+  /// display snapshot is what was ordered (2 kg). unitCost per display unit.
+  displayQuantity  Decimal?  @db.Decimal(14, 4)
+  displayUnit      String?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
@@ -1515,4 +1574,185 @@ model SalaryPayment {
   @@index([tenantId, employeeId, periodMonth])
   @@index([tenantId, periodMonth, status])
   @@index([tenantId, bankAccountId, paidAt])
+}
+
+// ---------------------------------------------------------------------------
+// Phase 11 — specialized business-category modules. All tenant-owned,
+// layered over the shared BranchStock/WarehouseStock + StockMovement
+// ledger and the shared sales service (no parallel stock/sale logic).
+// ---------------------------------------------------------------------------
+
+/// Pharmacy lot layer over branch/warehouse stock totals. For
+/// Product.trackBatchExpiry products, SUM(batch.quantity) per
+/// (location, product, variant) must equal the stock-row quantity;
+/// POS deducts FEFO (earliest expiry first).
+model StockBatch {
+  id           String    @id @default(cuid())
+  tenantId     String
+  productId    String
+  variantId    String?
+  branchId     String?
+  warehouseId  String?
+  batchNo      String
+  expiryDate   DateTime?
+  quantity     Int       @default(0)
+  costPrice    Decimal?  @db.Decimal(14, 2)
+  receivedAt   DateTime  @default(now())
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  product   Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant   ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  branch    Branch?         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  warehouse Warehouse?      @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, productId, expiryDate])
+  @@index([tenantId, branchId, expiryDate])
+  @@index([tenantId, warehouseId, expiryDate])
+  @@index([tenantId, expiryDate])
+}
+
+enum SerialUnitStatus {
+  IN_STOCK
+  SOLD
+  RETURNED
+  DAMAGED
+  CLAIMED
+}
+
+/// Electronics serialized unit (serial no / IMEI). One row per physical
+/// unit; stock quantity still lives in BranchStock — this is provenance
+/// + warranty. serialNo unique per tenant.
+model SerialUnit {
+  id                String           @id @default(cuid())
+  tenantId          String
+  productId         String
+  variantId         String?
+  branchId          String?
+  warehouseId       String?
+  serialNo          String
+  status            SerialUnitStatus @default(IN_STOCK)
+  purchaseId        String?
+  saleId            String?
+  saleItemId        String?
+  warrantyMonths    Int              @default(0)
+  warrantyExpiresAt DateTime?
+  soldAt            DateTime?
+  note              String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  branch  Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  warehouse Warehouse?    @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, serialNo])
+  @@index([tenantId, productId, status])
+  @@index([tenantId, branchId, status])
+  @@index([tenantId, saleId])
+}
+
+enum RestaurantTableStatus {
+  AVAILABLE
+  OCCUPIED
+  RESERVED
+}
+
+model RestaurantTable {
+  id        String                @id @default(cuid())
+  tenantId  String
+  branchId  String
+  name      String
+  code      String
+  seats     Int                   @default(4)
+  status    RestaurantTableStatus @default(AVAILABLE)
+  isActive  Boolean               @default(true)
+  createdAt DateTime              @default(now())
+  updatedAt DateTime              @updatedAt
+
+  tenant Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  orders RestaurantOrder[]
+
+  @@unique([tenantId, branchId, code])
+  @@index([tenantId, branchId, status])
+}
+
+enum RestaurantOrderType {
+  DINE_IN
+  TAKEAWAY
+}
+
+enum RestaurantOrderStatus {
+  OPEN
+  PREPARING
+  READY
+  SERVED
+  BILLED
+  CANCELLED
+}
+
+enum RestaurantOrderItemStatus {
+  PENDING
+  PREPARING
+  READY
+  SERVED
+  CANCELLED
+}
+
+/// Restaurant order (dine-in table or takeaway). Billing converts it to a
+/// real Sale through the shared sales service (saleId set, table freed) —
+/// stock/invoice/payment logic is never duplicated here.
+model RestaurantOrder {
+  id            String                @id @default(cuid())
+  tenantId      String
+  branchId      String
+  tableId       String?
+  type          RestaurantOrderType
+  status        RestaurantOrderStatus @default(OPEN)
+  customerName  String?
+  customerPhone String?
+  customerId    String?
+  note          String?
+  saleId        String?
+  openedByMembershipId String?
+  billedAt      DateTime?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+
+  tenant Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  table  RestaurantTable?      @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  items  RestaurantOrderItem[]
+
+  @@index([tenantId, branchId, status, createdAt])
+  @@index([tenantId, tableId, status])
+  @@index([tenantId, saleId])
+}
+
+model RestaurantOrderItem {
+  id          String                    @id @default(cuid())
+  tenantId    String
+  orderId     String
+  productId   String
+  variantId   String?
+  productName String
+  quantity    Int                       @default(1)
+  unitPrice   Decimal                   @db.Decimal(14, 2)
+  note        String?
+  station     String?
+  status      RestaurantOrderItemStatus @default(PENDING)
+  createdAt   DateTime                  @default(now())
+  updatedAt   DateTime                  @updatedAt
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  order   RestaurantOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product         @relation(fields: [productId], references: [id])
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, orderId, status])
+  @@index([tenantId, status, createdAt])
 }

@@ -48,6 +48,8 @@ import { JwtAuthGuard, PermissionsGuard } from '../../common/auth/guards';
 import { allowNegativeStock } from '../../common/business-settings';
 import { takaOf, toCsv } from '../../common/csv';
 import { applyStockDelta, type StockLocation } from '../../common/stock-ledger';
+import { deductBatchesFefo, receiveBatch, receiveSerials } from '../../common/specialized-stock';
+import { mergedBusinessSettings } from '../../common/business-settings';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -122,6 +124,13 @@ export class StockInOutDto {
   @IsString()
   @MaxLength(128)
   referenceId?: string;
+
+  @ApiPropertyOptional({ description: 'Phase 11 pharmacy batch number (stock-in)' })
+  @IsOptional() @IsString() @MaxLength(80) batchNo?: string;
+  @ApiPropertyOptional({ description: 'Phase 11 batch expiry ISO date' })
+  @IsOptional() @IsString() expiryDate?: string;
+  @ApiPropertyOptional({ type: [String], description: 'Phase 11 serial/IMEI list (stock-in, serial-tracked)' })
+  @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) serialNos?: string[];
 }
 
 export class WarehouseStockInOutDto {
@@ -161,6 +170,13 @@ export class WarehouseStockInOutDto {
   @IsString()
   @MaxLength(128)
   referenceId?: string;
+
+  @ApiPropertyOptional({ description: 'Phase 11 pharmacy batch number (stock-in)' })
+  @IsOptional() @IsString() @MaxLength(80) batchNo?: string;
+  @ApiPropertyOptional({ description: 'Phase 11 batch expiry ISO date' })
+  @IsOptional() @IsString() expiryDate?: string;
+  @ApiPropertyOptional({ type: [String], description: 'Phase 11 serial/IMEI list (stock-in, serial-tracked)' })
+  @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) serialNos?: string[];
 }
 
 export class CreateWarehouseDto {
@@ -408,6 +424,9 @@ interface ProductLite {
   costPricePoisha: number;
   salePricePoisha: number;
   wholesalePricePoisha: number | null;
+  trackBatchExpiry: boolean;
+  trackSerial: boolean;
+  warrantyMonths: number;
 }
 interface VariantLite {
   id: string;
@@ -508,6 +527,9 @@ export class InventoryService {
         costPricePoisha: true,
         salePricePoisha: true,
         wholesalePricePoisha: true,
+        trackBatchExpiry: true,
+        trackSerial: true,
+        warrantyMonths: true,
       },
     });
     if (!product) throw new NotFoundException('Product not found');
@@ -899,6 +921,9 @@ export class InventoryService {
       reason?: string;
       referenceType?: string;
       referenceId?: string;
+      batchNo?: string;
+      expiryDate?: string;
+      serialNos?: string[];
     },
     direction: 'IN' | 'OUT',
   ) {
@@ -921,6 +946,48 @@ export class InventoryService {
         referenceId: dto.referenceId ?? null,
         allowNegative,
       });
+      // Phase 11 lot/serial layer, same transaction as the ledger write.
+      if (direction === 'IN' && product.trackBatchExpiry) {
+        await receiveBatch(tx, {
+          tenantId: user.tenantId,
+          productId: product.id,
+          variantId: variant?.id ?? null,
+          branchId: location.branchId ?? null,
+          warehouseId: location.warehouseId ?? null,
+          batchNo: dto.batchNo?.trim() || 'STOCK-IN',
+          expiryDate: dto.expiryDate ? new Date(dto.expiryDate) : null,
+          quantity: dto.quantity,
+          costPrice: String(product.costPricePoisha / 100),
+        });
+      }
+      if (direction === 'OUT' && product.trackBatchExpiry && location.branchId) {
+        const tenantRow = await tx.tenant.findUnique({
+          where: { id: user.tenantId },
+          select: { settings: true },
+        });
+        await deductBatchesFefo(tx, {
+          tenantId: user.tenantId,
+          productId: product.id,
+          variantId: variant?.id ?? null,
+          branchId: location.branchId,
+          quantity: dto.quantity,
+          branchStockBefore: applied.before,
+          allowExpired: mergedBusinessSettings(tenantRow?.settings).allowExpiredSale === true,
+          label: product.name,
+        });
+      }
+      if (direction === 'IN' && product.trackSerial) {
+        await receiveSerials(tx, {
+          tenantId: user.tenantId,
+          productId: product.id,
+          variantId: variant?.id ?? null,
+          branchId: location.branchId ?? null,
+          warehouseId: location.warehouseId ?? null,
+          serialNos: dto.serialNos ?? [],
+          expectedQuantity: dto.quantity,
+          warrantyMonths: product.warrantyMonths,
+        });
+      }
       await tx.auditLog.create({
         data: {
           tenantId: user.tenantId,

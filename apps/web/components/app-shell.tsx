@@ -22,8 +22,11 @@ import {
   Plus,
   ReceiptText,
   Settings,
+  Pill,
+  ScanBarcode,
   ShoppingCart,
   Store,
+  UtensilsCrossed,
   Truck,
   Sun,
   Users,
@@ -42,7 +45,8 @@ import { useSessionStore } from '@/stores/session';
 const selectClass =
   'flex h-9 max-w-[11rem] rounded-md border border-input bg-background px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-none';
 
-const NAV = [
+type NavItem = { href: string; label: string; icon: typeof LayoutDashboard; feature?: string };
+const NAV: NavItem[] = [
   { href: '/app', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/app/pos', label: 'POS', icon: ShoppingCart },
   { href: '/app/sales', label: 'Sales', icon: ReceiptText },
@@ -53,6 +57,9 @@ const NAV = [
   { href: '/app/products', label: 'Products', icon: Package },
   { href: '/app/inventory', label: 'Inventory', icon: Warehouse },
   { href: '/app/categories', label: 'Categories', icon: FolderTree },
+  { href: '/app/restaurant', label: 'Restaurant', icon: UtensilsCrossed, feature: 'restaurant.tables' },
+  { href: '/app/pharmacy', label: 'Batches & expiry', icon: Pill, feature: 'pharmacy.batchExpiry' },
+  { href: '/app/electronics', label: 'Serials & warranty', icon: ScanBarcode, feature: 'electronics.serialWarranty' },
   { href: '/app/branches', label: 'Branches', icon: Building2 },
   { href: '/app/employees', label: 'Employees', icon: Briefcase },
   { href: '/app/members', label: 'Members', icon: Users },
@@ -101,6 +108,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const businesses = useQuery({
     queryKey: ['businesses'],
     queryFn: api.businesses,
+    enabled: ready,
+  });
+  const features = useQuery({
+    queryKey: ['business-features'],
+    queryFn: api.currentFeatures,
     enabled: ready,
   });
   const unread = useQuery({
@@ -200,7 +212,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </div>
 
       <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Main">
-        {NAV.map((item) => {
+        {NAV.filter((item) => !item.feature || features.data?.features[item.feature]).map((item) => {
           const active =
             item.href === '/app' ? pathname === '/app' : pathname.startsWith(item.href);
           const Icon = item.icon;

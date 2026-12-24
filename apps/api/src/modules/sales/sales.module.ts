@@ -230,5 +230,6 @@ export class CustomerGroupsController {
 @Module({
   controllers: [PosController, SalesController, CustomersController, CustomerGroupsController],
   providers: [SalesService, CustomersService, BranchAccessService],
+  exports: [SalesService],
 })
 export class SalesModule {}

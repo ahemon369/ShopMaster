@@ -77,6 +77,12 @@ export const TENANT_OWNED_MODELS = [
   'CustomerGroup',
   'Attendance',
   'SalaryPayment',
+  // Phase 11 — specialized modules
+  'StockBatch',
+  'SerialUnit',
+  'RestaurantTable',
+  'RestaurantOrder',
+  'RestaurantOrderItem',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

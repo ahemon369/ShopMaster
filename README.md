@@ -847,6 +847,132 @@ attachment upload (URL only until R2 credentials), POS bank-account
 picker in the checkout UI (API supports `bankAccountId`; web pickers
 exist on expense/income/salary/baki-collection forms).
 
+## Phase 11 — specialized business-category modules
+
+All modules are **configurable by business type** and reuse the shared
+inventory + sales services — there is no parallel stock or billing logic.
+Specialized rows (`StockBatch`, `SerialUnit`, `RestaurantTable`,
+`RestaurantOrder`, `RestaurantOrderItem`) carry `tenantId`, are in
+`TENANT_OWNED_MODELS`, and are covered by cross-tenant isolation tests.
+
+**Feature configuration.** Keys (shared `FEATURE_KEYS`):
+`pharmacy.batchExpiry`, `clothing.variants`, `grocery.weightUnits`,
+`restaurant.tables`, `restaurant.kitchen`, `electronics.serialWarranty`.
+Resolution order: category defaults (`CATEGORY_FEATURES`, e.g. PHARMACY →
+batchExpiry, RESTAURANT → tables+kitchen, SUPER_SHOP → batchExpiry +
+weightUnits) → BusinessType `featureFlags` (legacy flag names mapped) →
+tenant override `settings.features {key: boolean}` (validated DTO, merged
+nestedly). `GET /businesses/current/features` returns the resolved map;
+business profile also embeds `features`. Specialized endpoints carry
+`@RequireFeature(...)` + `FeatureGuard`: a business without the feature
+gets **403 `FEATURE_NOT_ENABLED`**. Web nav and product-form sections are
+conditional on the same map; Settings → Specialized modules toggles
+overrides. Generic variant CRUD (Phase 8) stays available to every shop —
+only the clothing bulk/matrix endpoints + UI are feature-gated.
+
+**Pharmacy.** Product gains `genericName` (searchable), `strength`,
+`dosageForm`; manufacturer reuses `Brand`. `Product.trackBatchExpiry`
+turns on the lot layer: `StockBatch` (product/variant, branch XOR
+warehouse, `batchNo`, `expiryDate`, quantity, cost) sits over the normal
+branch/warehouse stock totals — for batch-tracked products at a location,
+Σ batch quantities = location stock (legacy unbatched stock is treated as
+a null-batch remainder). Batches are created/incremented by purchase
+receiving, stock-in (`batchNo`/`expiryDate`) and opening stock
+(`openingBatchNo`/`openingExpiryDate`). POS/stock-out deduct **FEFO**
+(earliest expiry first, no-expiry last, row-locked) inside the sale
+transaction; `SaleItem.batchAllocations` snapshots the lots taken.
+**Expired batches are blocked** (422 when only expired stock remains)
+unless `settings.allowExpiredSale=true` (default false, Settings toggle
+with warning). Returns/voids restock the original lots first; unknown
+remainder goes to an `UNKNOWN` no-expiry batch. `GET /pharmacy/batches`
+(FEFO list) and `GET /pharmacy/expiry-alerts?days=30` (expired + expiring
+counts and value at cost) power `/app/pharmacy`; POS shows generic name
+and nearest-expiry warning. No worker notification job yet — alerts are
+API/page based.
+
+**Clothing.** Phase 8 variants (size/color, own SKU/barcode/prices/stock)
+plus `POST /products/:id/variants/bulk {sizes[], colors[], skuPrefix?,
+salePricePoisha?, costPricePoisha?}` — creates the size×color grid with
+SKU `PREFIX-SIZE-COLOR`, **idempotently skipping** existing combos/SKUs —
+and `GET /products/:id/variant-matrix?branchId=` (sizes, colors, per-cell
+SKU/stock/price). Products page shows the bulk form + stock matrix when
+the feature is on; POS variant picker is unchanged.
+
+**Grocery weight / unit conversion.** Shared conversion table
+(`packages/shared/src/specialized.ts`, unit-tested): kg=1000g,
+litre=1000ml, dozen=12pcs (+ gram/ml/pc aliases); `Unit.baseUnitId` +
+`factorToBase` allow custom units. `Product.sellByWeight` +
+`baseUnitCode` (g/ml/pcs) + `displayUnitCode` (kg/litre/dozen): **stock
+is integer base units** (grams/ml/pieces in the existing quantity
+columns), prices are **per display unit** (per kg). POS/purchase accept
+`quantityDecimal` + `displayUnit` (e.g. `0.5 kg` → 500 base units;
+conversion rounds to the nearest whole base unit). Line total =
+`round(pricePerKgPoisha × kg)` — poisha-exact; `SaleItem.quantity` stays
+base qty with `displayQuantity`/`displayUnit`/`costTotalPoisha` snapshots
+(dashboard/P&L COGS uses `costTotalPoisha` so grams are never multiplied
+by per-kg cost). Purchase `quantityDecimal: 2, unitCost: 40` = 2kg at
+৳40/kg → 2000g, ৳80. Non-weight products are unchanged (integer qty).
+POS qty input is decimal for weight lines and stock shows `1.5 kg (1500 g)`.
+
+**Restaurant.** `RestaurantTable` (unique code per branch, seats,
+AVAILABLE/OCCUPIED/RESERVED), `RestaurantOrder` (DINE_IN with table /
+TAKEAWAY without, OPEN→PREPARING→READY→SERVED→BILLED or CANCELLED,
+customer name/phone, note, `saleId` when billed) and
+`RestaurantOrderItem` (menu product/variant, qty, unit-price snapshot,
+note, kitchen station, PENDING→PREPARING→READY→SERVED/CANCELLED; status
+never moves backward). Menu = products with `isMenuItem` + `menuAvailable`
+(category = menu section). Endpoints: tables CRUD (DELETE deactivates),
+`POST/GET /restaurant/orders`, `POST /restaurant/orders/:id/items`,
+item/order status PATCH (validated transitions; order status derives
+from items), `GET /restaurant/kitchen` (active queue + counts, needs
+`restaurant.kitchen`), and `POST /restaurant/orders/:id/bill {payments,
+customerId?}` which **calls the shared `SalesService.create`** — real
+Sale, sequential invoice, stock deduction, payments/due — then marks the
+order BILLED, frees the table, and is replay-safe (re-bill returns the
+same sale; idempotency key `restaurant-order-<id>`). Occupied tables
+reject a second dine-in order; cancelling frees the table. Permissions
+`restaurant.view/manage/order/kitchen/bill` (Manager: all; Cashier:
+view/order/bill; Employee/waiter+kitchen: view/order/kitchen; billing
+also needs `sale.create`). Web `/app/restaurant`: tables grid, order
+create with menu picker, kitchen board columns with advance buttons,
+active orders with bill & pay; receipt reprints from Sales.
+
+**Electronics.** `Product.trackSerial` + `warrantyMonths` default.
+`SerialUnit` (serial/IMEI unique per tenant, product/variant, branch,
+status IN_STOCK/SOLD/RETURNED/DAMAGED/CLAIMED, purchase/sale provenance,
+warranty snapshot/expiry, soldAt). Serials enter via opening stock
+(`openingSerialNos`), stock-in or purchase receiving (`serialNos[]`,
+count must equal quantity; duplicates → 409). POS items for serial
+products must send `serialNos[]` (exact count, IN_STOCK at that branch,
+else 422); sale marks units SOLD with `warrantyExpiresAt = soldAt +
+warrantyMonths`; sales return/void reactivates them to IN_STOCK
+(provenance kept). Purchase return marks in-stock units RETURNED.
+`GET /electronics/serials?search=&status=` is the warranty lookup
+(product, sale invoice/date, remaining days, under-warranty flag);
+`PATCH /electronics/serials/:id` sets DAMAGED/CLAIMED etc. (a SOLD unit
+cannot be manually returned to stock — use sales return). Web
+`/app/electronics` search + status actions; POS asks serials per line.
+
+**Manual test:** register a Pharmacy → product Paracetamol (generic,
+500mg, batch tracking on, opening batch EARLY expiring soon) → stock-in
+another batch LATE → POS sell across both → Batches page shows FEFO
+deduction → try selling an expired-only batch (blocked) → Expiry alerts
+count it. Grocery: rice sell-by-weight, opening 2000 (g), price ৳60/kg →
+POS 0.5 kg = ৳30, stock 1.5 kg. Restaurant: add table + menu burger →
+dine-in order ×2 → kitchen advance to READY → Bill & pay ৳500 → invoice
+in Sales, table AVAILABLE. Electronics: phone track-serial, opening
+serials → POS without serial fails → with IMEI succeeds → Serials page
+shows SOLD + warranty days. Clothing: bulk S,M × Red,Blue twice →
+second run creates 0. Settings: toggle a module off → nav item hides and
+its API returns 403.
+
+Deferred: batch-aware transfers/adjustments and warehouse batch
+stock-out (branch FEFO is complete; warehouse batches are received and
+listed), serial-aware transfers/stock-out, expiry notification worker
+job, kitchen display auto-refresh beyond polling, table reservations UI
+(status exists), weight pricing at variant level, restaurant split
+billing / service charge, warranty claim workflow beyond CLAIMED status.
+
 ## Status
 
 Phase 0 (foundation scaffold) complete and verified 2026-12-24: install,
@@ -894,3 +1020,10 @@ ledger, employee profiles with salary privacy, attendance, salary/
 payroll with expense+payment posting, activity logs. Migration
 `20261224080000_phase10_accounting_crm_employees` applied locally;
 95 tests green (86 prior + 9 Phase 10 integration).
+
+Phase 11 (specialized modules) implemented and verified locally
+2026-12-24: feature-flag resolution + guard, pharmacy batch/FEFO/expiry,
+clothing bulk matrix, grocery weight conversion, restaurant
+tables/orders/kitchen/billing via shared sales service, electronics
+serial/IMEI + warranty. Migration
+`20261224090000_phase11_specialized_modules` applied locally.

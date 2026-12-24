@@ -806,6 +806,110 @@ export const api = {
       { method: 'GET' },
       true,
     ),
+  // ------------------------------------- Phase 11 specialized modules
+  currentFeatures: () =>
+    request<{ businessType: { code: string; name: string } | null; features: Record<string, boolean>; allowExpiredSale: boolean }>(
+      '/businesses/current/features',
+      { method: 'GET' },
+      true,
+    ),
+  pharmacyBatches: (branchId?: string) =>
+    request<{ items: StockBatch[] }>(
+      `/pharmacy/batches${branchId ? `?branchId=${branchId}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  expiryAlerts: (days = 30, branchId?: string) =>
+    request<ExpiryAlerts>(
+      `/pharmacy/expiry-alerts?days=${days}${branchId ? `&branchId=${branchId}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  bulkVariants: (
+    productId: string,
+    input: { sizes: string[]; colors: string[]; skuPrefix?: string; salePricePoisha?: number },
+  ) =>
+    request<{ createdCount: number; skipped: number }>(
+      `/products/${productId}/variants/bulk`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  variantMatrix: (productId: string, branchId?: string) =>
+    request<VariantMatrix>(
+      `/products/${productId}/variant-matrix${branchId ? `?branchId=${branchId}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  serials: (search?: string, status?: string) => {
+    const qs = new URLSearchParams();
+    if (search) qs.set('search', search);
+    if (status) qs.set('status', status);
+    return request<{ items: SerialUnit[] }>(`/electronics/serials?${qs}`, { method: 'GET' }, true);
+  },
+  updateSerial: (id: string, input: { status?: string; note?: string }) =>
+    request<SerialUnit>(`/electronics/serials/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  restaurantTables: (branchId?: string) =>
+    request<{ items: RestaurantTable[] }>(
+      `/restaurant/tables${branchId ? `?branchId=${branchId}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  createRestaurantTable: (input: { branchId: string; name: string; code: string; seats?: number }) =>
+    request<RestaurantTable>('/restaurant/tables', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateRestaurantTable: (id: string, input: { name?: string; seats?: number; status?: string; isActive?: boolean }) =>
+    request<RestaurantTable>(`/restaurant/tables/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  restaurantOrders: (branchId?: string, status?: string) => {
+    const qs = new URLSearchParams();
+    if (branchId) qs.set('branchId', branchId);
+    if (status) qs.set('status', status);
+    return request<{ items: RestaurantOrder[] }>(`/restaurant/orders?${qs}`, { method: 'GET' }, true);
+  },
+  createRestaurantOrder: (input: {
+    branchId: string;
+    type: 'DINE_IN' | 'TAKEAWAY';
+    tableId?: string;
+    customerName?: string;
+    items: { productId: string; variantId?: string; quantity: number; note?: string; station?: string }[];
+  }) => request<RestaurantOrder>('/restaurant/orders', { method: 'POST', body: JSON.stringify(input) }, true),
+  addRestaurantOrderItems: (
+    id: string,
+    items: { productId: string; variantId?: string; quantity: number; note?: string }[],
+  ) =>
+    request<RestaurantOrder>(
+      `/restaurant/orders/${id}/items`,
+      { method: 'POST', body: JSON.stringify({ items }) },
+      true,
+    ),
+  restaurantKitchen: (branchId?: string) =>
+    request<{ items: RestaurantOrder[]; counts: Record<string, number> }>(
+      `/restaurant/kitchen${branchId ? `?branchId=${branchId}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  updateRestaurantItemStatus: (orderId: string, itemId: string, status: string) =>
+    request<RestaurantOrder>(
+      `/restaurant/orders/${orderId}/items/${itemId}/status`,
+      { method: 'PATCH', body: JSON.stringify({ status }) },
+      true,
+    ),
+  updateRestaurantOrderStatus: (id: string, status: string) =>
+    request<RestaurantOrder>(
+      `/restaurant/orders/${id}/status`,
+      { method: 'PATCH', body: JSON.stringify({ status }) },
+      true,
+    ),
+  billRestaurantOrder: (
+    id: string,
+    input: { payments: { method: string; amount: number; reference?: string }[]; customerId?: string },
+  ) =>
+    request<{ order: RestaurantOrder; sale: SaleDetail; replayed: boolean }>(
+      `/restaurant/orders/${id}/bill`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  menuProducts: () =>
+    request<{ items: Product[]; total: number }>('/products?menuOnly=true&pageSize=100', { method: 'GET' }, true),
+
 };
 
 export type DashboardPreset = 'today' | 'yesterday' | 'last7' | 'last30' | 'custom';
@@ -977,6 +1081,17 @@ export interface Product {
   images?: string[] | null;
   trackStock: boolean;
   reorderLevel: number;
+  genericName?: string | null;
+  strength?: string | null;
+  dosageForm?: string | null;
+  trackBatchExpiry?: boolean;
+  sellByWeight?: boolean;
+  baseUnitCode?: string | null;
+  displayUnitCode?: string | null;
+  isMenuItem?: boolean;
+  menuAvailable?: boolean;
+  trackSerial?: boolean;
+  warrantyMonths?: number;
   isActive: boolean;
   category: { id: string; name: string } | null;
   brand?: { id: string; name: string } | null;
@@ -998,6 +1113,20 @@ export interface CreateProductInput {
   reorderLevel: number;
   branchId?: string;
   openingQuantity?: number;
+  genericName?: string;
+  strength?: string;
+  dosageForm?: string;
+  trackBatchExpiry?: boolean;
+  sellByWeight?: boolean;
+  baseUnitCode?: string;
+  displayUnitCode?: string;
+  isMenuItem?: boolean;
+  menuAvailable?: boolean;
+  trackSerial?: boolean;
+  warrantyMonths?: number;
+  openingBatchNo?: string;
+  openingExpiryDate?: string;
+  openingSerialNos?: string[];
 }
 
 export interface InventoryItem {
@@ -1057,6 +1186,8 @@ export interface BusinessSettings {
   allowNegativeStock?: boolean;
   /** Phase 10: cash in drawer before ShopMaster tracking (taka). */
   cashOpeningBalance?: number;
+  features?: Record<string, boolean>;
+  allowExpiredSale?: boolean;
 }
 
 export interface BusinessProfile {
@@ -1073,6 +1204,7 @@ export interface BusinessProfile {
   city: string | null;
   district: string | null;
   settings: BusinessSettings;
+  features?: Record<string, boolean>;
   role?: string;
 }
 
@@ -1170,6 +1302,19 @@ export interface PosProduct {
   imageUrl?: string | null;
   images?: string[] | null;
   trackStock: boolean;
+  genericName?: string | null;
+  strength?: string | null;
+  dosageForm?: string | null;
+  trackBatchExpiry?: boolean;
+  nearestExpiry?: string | null;
+  nearestBatchNo?: string | null;
+  sellByWeight?: boolean;
+  baseUnitCode?: string | null;
+  displayUnitCode?: string | null;
+  isMenuItem?: boolean;
+  menuAvailable?: boolean;
+  trackSerial?: boolean;
+  warrantyMonths?: number;
   reorderLevel: number;
   stockQuantity: number | null;
   exactMatch: boolean;
@@ -1182,7 +1327,10 @@ export interface CreateSaleInput {
   items: {
     productId: string;
     variantId?: string;
-    quantity: number;
+    quantity?: number;
+    quantityDecimal?: number;
+    displayUnit?: string;
+    serialNos?: string[];
     discountPercent?: number;
     priceType?: 'RETAIL' | 'WHOLESALE';
   }[];
@@ -2017,4 +2165,91 @@ export interface MyEmployee {
   currentMonth: string;
   attendance: EmployeeAttendance;
   salaryHistory: SalaryEntry[];
+}
+
+// ------------------------------------------------ Phase 11 specialized types
+export interface StockBatch {
+  id: string;
+  productId: string;
+  variantId: string | null;
+  branchId: string | null;
+  warehouseId: string | null;
+  batchNo: string;
+  expiryDate: string | null;
+  quantity: number;
+  costPrice: string | null;
+  expired: boolean;
+  daysToExpiry: number | null;
+  product: { id: string; name: string; genericName: string | null; strength: string | null; dosageForm: string | null; brand: { name: string } | null };
+  branch: { id: string; name: string } | null;
+  warehouse: { id: string; name: string } | null;
+}
+export interface ExpiryAlerts {
+  days: number;
+  expiredCount: number;
+  expiringCount: number;
+  totalValueAtCost: string;
+  items: (StockBatch & { valueAtCost: string })[];
+}
+export interface VariantMatrix {
+  product: { id: string; name: string };
+  branchId: string | null;
+  sizes: string[];
+  colors: string[];
+  variants: {
+    id: string; name: string; sku: string | null; size: string | null; color: string | null;
+    quantity: number; salePricePoisha: number | null; isActive: boolean;
+  }[];
+}
+export interface SerialUnit {
+  id: string;
+  productId: string;
+  branchId: string | null;
+  serialNo: string;
+  status: string;
+  warrantyMonths: number;
+  warrantyExpiresAt: string | null;
+  soldAt: string | null;
+  note: string | null;
+  product: { id: string; name: string; warrantyMonths: number };
+  branch: { id: string; name: string } | null;
+  sale: { id: string; invoiceNo: string; soldAt: string } | null;
+  warrantyRemainingDays: number | null;
+  underWarranty: boolean;
+}
+export interface RestaurantTable {
+  id: string;
+  branchId: string;
+  name: string;
+  code: string;
+  seats: number;
+  status: 'AVAILABLE' | 'OCCUPIED' | 'RESERVED';
+  isActive: boolean;
+}
+export interface RestaurantOrderItem {
+  id: string;
+  productId: string;
+  variantId: string | null;
+  productName: string;
+  quantity: number;
+  unitPrice: string;
+  note: string | null;
+  station: string | null;
+  status: string;
+  createdAt: string;
+}
+export interface RestaurantOrder {
+  id: string;
+  branchId: string;
+  tableId: string | null;
+  type: 'DINE_IN' | 'TAKEAWAY';
+  status: string;
+  customerName: string | null;
+  customerPhone: string | null;
+  note: string | null;
+  saleId: string | null;
+  total: string;
+  createdAt: string;
+  table: RestaurantTable | null;
+  items: RestaurantOrderItem[];
 }

@@ -9,6 +9,7 @@ import { Prisma } from '@shopmaster/db';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { applyStockDelta } from '../../common/stock-ledger';
+import { receiveBatch, receiveSerials } from '../../common/specialized-stock';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
   CreateBrandDto,
@@ -245,6 +246,8 @@ export class CatalogService {
           tenantId: user.tenantId,
           name: dto.name.trim(),
           shortCode: dto.shortCode.trim().toLowerCase(),
+          baseUnitId: dto.baseUnitId ?? null,
+          factorToBase: dto.factorToBase != null ? String(dto.factorToBase) : null,
         },
       });
     } catch (err) {
@@ -262,12 +265,14 @@ export class CatalogService {
       ...(query.includeInactive ? {} : { isActive: true }),
       ...(query.categoryId ? { categoryId: query.categoryId } : {}),
       ...(query.brandId ? { brandId: query.brandId } : {}),
+      ...(query.menuOnly ? { isMenuItem: true, menuAvailable: true } : {}),
       ...(search
         ? {
             OR: [
               { name: { contains: search, mode: 'insensitive' as const } },
               { sku: { contains: search, mode: 'insensitive' as const } },
               { barcode: { contains: search, mode: 'insensitive' as const } },
+              { genericName: { contains: search, mode: 'insensitive' as const } },
               {
                 variants: {
                   some: {
@@ -369,6 +374,17 @@ export class CatalogService {
             images: images ?? (imageUrl ? [imageUrl] : undefined),
             trackStock: dto.trackStock ?? true,
             reorderLevel: dto.reorderLevel ?? 0,
+            genericName: dto.genericName?.trim() || null,
+            strength: dto.strength?.trim() || null,
+            dosageForm: dto.dosageForm?.trim() || null,
+            trackBatchExpiry: dto.trackBatchExpiry ?? false,
+            sellByWeight: dto.sellByWeight ?? false,
+            baseUnitCode: dto.baseUnitCode?.trim().toLowerCase() || null,
+            displayUnitCode: dto.displayUnitCode?.trim().toLowerCase() || null,
+            isMenuItem: dto.isMenuItem ?? false,
+            menuAvailable: dto.menuAvailable ?? true,
+            trackSerial: dto.trackSerial ?? false,
+            warrantyMonths: dto.warrantyMonths ?? 0,
           },
           include: productInclude,
         });
@@ -394,6 +410,27 @@ export class CatalogService {
               createdByMembershipId: user.membershipId,
             },
           });
+          if (created.trackBatchExpiry) {
+            await receiveBatch(tx, {
+              tenantId: user.tenantId,
+              productId: created.id,
+              branchId: dto.branchId,
+              batchNo: dto.openingBatchNo?.trim() || 'OPENING',
+              expiryDate: dto.openingExpiryDate ? new Date(dto.openingExpiryDate) : null,
+              quantity: opening,
+              costPrice: String((dto.costPricePoisha ?? 0) / 100),
+            });
+          }
+          if (created.trackSerial) {
+            await receiveSerials(tx, {
+              tenantId: user.tenantId,
+              productId: created.id,
+              branchId: dto.branchId,
+              serialNos: dto.openingSerialNos ?? [],
+              expectedQuantity: opening,
+              warrantyMonths: created.warrantyMonths,
+            });
+          }
         }
         await tx.auditLog.create({
           data: {
@@ -446,6 +483,17 @@ export class CatalogService {
           ...(dto.images !== undefined ? { images: images ?? Prisma.JsonNull } : {}),
           ...(dto.trackStock !== undefined ? { trackStock: dto.trackStock } : {}),
           ...(dto.reorderLevel !== undefined ? { reorderLevel: dto.reorderLevel } : {}),
+          ...(dto.genericName !== undefined ? { genericName: dto.genericName?.trim() || null } : {}),
+          ...(dto.strength !== undefined ? { strength: dto.strength?.trim() || null } : {}),
+          ...(dto.dosageForm !== undefined ? { dosageForm: dto.dosageForm?.trim() || null } : {}),
+          ...(dto.trackBatchExpiry !== undefined ? { trackBatchExpiry: dto.trackBatchExpiry } : {}),
+          ...(dto.sellByWeight !== undefined ? { sellByWeight: dto.sellByWeight } : {}),
+          ...(dto.baseUnitCode !== undefined ? { baseUnitCode: dto.baseUnitCode?.trim().toLowerCase() || null } : {}),
+          ...(dto.displayUnitCode !== undefined ? { displayUnitCode: dto.displayUnitCode?.trim().toLowerCase() || null } : {}),
+          ...(dto.isMenuItem !== undefined ? { isMenuItem: dto.isMenuItem } : {}),
+          ...(dto.menuAvailable !== undefined ? { menuAvailable: dto.menuAvailable } : {}),
+          ...(dto.trackSerial !== undefined ? { trackSerial: dto.trackSerial } : {}),
+          ...(dto.warrantyMonths !== undefined ? { warrantyMonths: dto.warrantyMonths } : {}),
           ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
         },
       });

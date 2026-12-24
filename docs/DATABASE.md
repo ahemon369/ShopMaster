@@ -682,3 +682,33 @@ in README Phase 10. `Attendance` is unique per `(employeeId, date)`
 reference their generated `Expense` + `Payment`; voiding flips all to
 VOID/reversal rather than deleting. `Employee.membershipId` is unique
 (one login ↔ one employee profile) and must belong to the same tenant.
+
+## Phase 11 — specialized module notes
+
+Migration `20261224090000_phase11_specialized_modules` adds tables
+`StockBatch`, `SerialUnit`, `RestaurantTable`, `RestaurantOrder`,
+`RestaurantOrderItem`; enums `SerialStatus`, `RestaurantTableStatus`,
+`RestaurantOrderType`, `RestaurantOrderStatus`,
+`RestaurantOrderItemStatus`; columns
+`Product.genericName/strength/dosageForm/trackBatchExpiry/sellByWeight/
+baseUnitCode/displayUnitCode/isMenuItem/menuAvailable/trackSerial/
+warrantyMonths`, `Unit.baseUnitId/factorToBase` (custom conversion),
+`SaleItem.displayQuantity/displayUnit/costTotalPoisha/batchAllocations/
+serialNos`, `PurchaseItem.displayQuantity/displayUnit`,
+`StockMovement.batchId` (provenance); and the five `restaurant.*`
+permissions with role grants for existing tenants.
+
+Invariants: for a batch-tracked product at a branch, Σ `StockBatch.quantity`
+equals `BranchStock.quantity` for that product/variant (unbatched legacy
+stock is the null-batch remainder; FEFO deduction and returns maintain
+the lots inside the sale transaction). Weight products store stock and
+`SaleItem.quantity` in integer base units (g/ml/pcs) with the display
+quantity/unit and exact `costTotalPoisha` snapshotted — COGS reporting
+prefers `costTotalPoisha`. `SerialUnit.serialNo` is unique per tenant;
+a unit is SOLD only with `saleId/saleItemId/soldAt/warrantyExpiresAt`
+set, and returns flip it back to IN_STOCK keeping provenance.
+`RestaurantOrder.saleId` is set exactly when status becomes BILLED and
+points at the shared-service Sale (invoice/stock/payments live there,
+never duplicated); table code is unique per `(tenantId, branchId)`.
+Feature resolution (category → BusinessType flags → tenant
+`settings.features` override) is application-level; no feature table.

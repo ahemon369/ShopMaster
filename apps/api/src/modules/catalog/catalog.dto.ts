@@ -5,6 +5,7 @@ import {
   IsArray,
   IsBoolean,
   IsInt,
+  IsNumber,
   IsObject,
   IsOptional,
   IsString,
@@ -70,6 +71,12 @@ export class CreateUnitDto {
   @MinLength(1)
   @MaxLength(20)
   shortCode!: string;
+
+  @ApiPropertyOptional({ description: 'Phase 11: base unit id for conversion' })
+  @IsOptional() @IsString() baseUnitId?: string;
+
+  @ApiPropertyOptional({ example: 5, description: '1 of this unit = factorToBase base units' })
+  @IsOptional() @IsNumber() @Min(0.0001) factorToBase?: number;
 }
 
 export class CreateProductDto {
@@ -153,6 +160,23 @@ export class CreateProductDto {
   @IsInt()
   @Min(0)
   reorderLevel?: number;
+
+  // Phase 11 specialized fields (feature-gated UI; API stores them for any
+  // tenant so enabling a module later needs no data migration).
+  @ApiPropertyOptional({ description: 'Pharmacy generic name' }) @IsOptional() @IsString() @MaxLength(200) genericName?: string;
+  @ApiPropertyOptional({ example: '500mg' }) @IsOptional() @IsString() @MaxLength(60) strength?: string;
+  @ApiPropertyOptional({ example: 'Tablet' }) @IsOptional() @IsString() @MaxLength(60) dosageForm?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() trackBatchExpiry?: boolean;
+  @ApiPropertyOptional({ description: 'Grocery: stock in base units, price per display unit' }) @IsOptional() @IsBoolean() sellByWeight?: boolean;
+  @ApiPropertyOptional({ example: 'g' }) @IsOptional() @IsString() @MaxLength(20) baseUnitCode?: string;
+  @ApiPropertyOptional({ example: 'kg' }) @IsOptional() @IsString() @MaxLength(20) displayUnitCode?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() isMenuItem?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() menuAvailable?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() trackSerial?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(240) warrantyMonths?: number;
+  @ApiPropertyOptional({ description: 'Opening batch number (pharmacy)' }) @IsOptional() @IsString() @MaxLength(80) openingBatchNo?: string;
+  @ApiPropertyOptional({ description: 'Opening batch expiry ISO date' }) @IsOptional() @IsString() openingExpiryDate?: string;
+  @ApiPropertyOptional({ type: [String], description: 'Opening serial/IMEI list (electronics)' }) @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) openingSerialNos?: string[];
 
   @ApiPropertyOptional({ description: 'Branch for opening stock (with openingQuantity)' })
   @IsOptional()
@@ -250,6 +274,19 @@ export class UpdateProductDto {
   @Min(0)
   reorderLevel?: number;
 
+
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(200) genericName?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(60) strength?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(60) dosageForm?: string | null;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() trackBatchExpiry?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() sellByWeight?: boolean;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(20) baseUnitCode?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(20) displayUnitCode?: string | null;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() isMenuItem?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() menuAvailable?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() trackSerial?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(240) warrantyMonths?: number;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsBoolean()
@@ -257,6 +294,9 @@ export class UpdateProductDto {
 }
 
 export class ListProductsQueryDto {
+  @ApiPropertyOptional({ description: 'Phase 11: only restaurant menu items' })
+  @IsOptional() @Transform(({ value }) => value === true || value === 'true') @IsBoolean() menuOnly?: boolean;
+
   @ApiPropertyOptional({ description: 'Search name / SKU / barcode' })
   @IsOptional()
   @IsString()

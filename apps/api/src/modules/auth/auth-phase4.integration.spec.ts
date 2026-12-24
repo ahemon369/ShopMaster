@@ -127,7 +127,10 @@ describeLocal('Phase 4 auth completion (integration)', () => {
       where: { tenantId, name: 'EMPLOYEE' },
       include: { permissions: { include: { permission: true } } },
     });
-    expect(role.permissions.map((p) => p.permission.key)).toEqual(['dashboard.view']);
+    // Phase 11: EMPLOYEE doubles as waiter/kitchen (restaurant view/order/kitchen).
+    expect(role.permissions.map((p) => p.permission.key).sort()).toEqual(
+      ['dashboard.view', 'restaurant.kitchen', 'restaurant.order', 'restaurant.view'].sort(),
+    );
 
     const empUser = await prisma.user.create({
       data: {
@@ -142,7 +145,9 @@ describeLocal('Phase 4 auth completion (integration)', () => {
     });
     const login = await http().post('/api/v1/auth/login').send(employee).expect(200);
     expect(login.body.role).toBe('EMPLOYEE');
-    expect(login.body.permissions).toEqual(['dashboard.view']);
+    expect([...login.body.permissions].sort()).toEqual(
+      ['dashboard.view', 'restaurant.kitchen', 'restaurant.order', 'restaurant.view'].sort(),
+    );
     await http()
       .get('/api/v1/members')
       .set('Authorization', `Bearer ${login.body.accessToken}`)

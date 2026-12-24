@@ -306,7 +306,7 @@ export class DashboardService {
         _sum: { amount: true },
       }),
       this.prisma.db.$queryRaw<{ cogs: Prisma.Decimal | null }[]>`
-        SELECT COALESCE(SUM(si."quantity" * si."costPrice"), 0) AS cogs
+        SELECT COALESCE(SUM(COALESCE(si."costTotalPoisha" / 100.0, si."quantity" * si."costPrice")), 0) AS cogs
         FROM "SaleItem" si
         JOIN "Sale" s ON s."id" = si."saleId"
         WHERE si."tenantId" = ${user.tenantId}

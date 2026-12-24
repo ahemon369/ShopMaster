@@ -60,6 +60,12 @@ export default function ProductsPage() {
   });
   const units = useQuery({ queryKey: ['units'], queryFn: api.units, enabled: ready });
   const brands = useQuery({ queryKey: ['brands'], queryFn: api.brands, enabled: ready });
+  const featureFlags = useQuery({
+    queryKey: ['business-features'],
+    queryFn: api.currentFeatures,
+    enabled: ready,
+  });
+  const feat = featureFlags.data?.features ?? {};
   const products = useQuery({
     queryKey: ['products', search, categoryFilter, brandFilter],
     queryFn: () =>
@@ -171,6 +177,9 @@ export default function ProductsPage() {
       return;
     }
     const v = parsed.data;
+    const text = (key: string) => String(form.get(key) ?? '').trim() || undefined;
+    const checked = (key: string) => form.get(key) === 'on';
+    const serialText = text('openingSerialNos');
     createProduct.mutate(
       {
         name: v.name,
@@ -184,6 +193,23 @@ export default function ProductsPage() {
         ...(v.wholesalePrice ? { wholesalePricePoisha: parseTakaToPoisha(v.wholesalePrice) } : {}),
         ...(v.imageUrl ? { imageUrl: v.imageUrl, images: [v.imageUrl] } : {}),
         reorderLevel: v.reorderLevel,
+        // Phase 11 specialized fields (shown per business feature).
+        genericName: text('genericName'),
+        strength: text('strength'),
+        dosageForm: text('dosageForm'),
+        trackBatchExpiry: checked('trackBatchExpiry') || undefined,
+        openingBatchNo: text('openingBatchNo'),
+        openingExpiryDate: text('openingExpiryDate'),
+        sellByWeight: checked('sellByWeight') || undefined,
+        baseUnitCode: text('baseUnitCode'),
+        displayUnitCode: text('displayUnitCode'),
+        isMenuItem: checked('isMenuItem') || undefined,
+        menuAvailable: checked('isMenuItem') ? checked('menuAvailable') : undefined,
+        trackSerial: checked('trackSerial') || undefined,
+        warrantyMonths: text('warrantyMonths') ? Number(text('warrantyMonths')) : undefined,
+        openingSerialNos: serialText
+          ? serialText.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean)
+          : undefined,
         ...(v.openingQuantity > 0
           ? { branchId: selectedBranch, openingQuantity: v.openingQuantity }
           : {}),
@@ -323,6 +349,105 @@ export default function ProductsPage() {
               defaultValue={0}
             />
           </div>
+
+          {(feat['pharmacy.batchExpiry'] ||
+            feat['grocery.weightUnits'] ||
+            feat['restaurant.tables'] ||
+            feat['electronics.serialWarranty']) && (
+            <fieldset className="grid gap-4 rounded-lg border p-4 sm:col-span-2 lg:col-span-4 sm:grid-cols-2 lg:grid-cols-4">
+              <legend className="px-1 text-sm font-medium">Specialized (your business type)</legend>
+              {feat['pharmacy.batchExpiry'] && (
+                <>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="genericName">Generic name</Label>
+                    <Input id="genericName" name="genericName" placeholder="Paracetamol" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="strength">Strength</Label>
+                    <Input id="strength" name="strength" placeholder="500mg" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="dosageForm">Dosage form</Label>
+                    <Input id="dosageForm" name="dosageForm" placeholder="Tablet / Syrup" />
+                  </div>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" name="trackBatchExpiry" defaultChecked className="h-4 w-4" />
+                    Track batch &amp; expiry (FEFO)
+                  </label>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="openingBatchNo">Opening batch no</Label>
+                    <Input id="openingBatchNo" name="openingBatchNo" placeholder="B-2026-01" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="openingExpiryDate">Opening expiry</Label>
+                    <Input id="openingExpiryDate" name="openingExpiryDate" type="date" />
+                  </div>
+                </>
+              )}
+              {feat['grocery.weightUnits'] && (
+                <>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" name="sellByWeight" className="h-4 w-4" />
+                    Sell by weight / volume (price = per display unit, stock in base units)
+                  </label>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="baseUnitCode">Base unit (stock)</Label>
+                    <select id="baseUnitCode" name="baseUnitCode" className={selectClass} defaultValue="g">
+                      <option value="g">gram (g)</option>
+                      <option value="ml">millilitre (ml)</option>
+                      <option value="pcs">piece (pcs)</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="displayUnitCode">Display / price unit</Label>
+                    <select id="displayUnitCode" name="displayUnitCode" className={selectClass} defaultValue="kg">
+                      <option value="kg">kg</option>
+                      <option value="litre">litre</option>
+                      <option value="dozen">dozen</option>
+                      <option value="pcs">pcs</option>
+                    </select>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Opening stock is in base units (e.g. 2000 = 2kg). POS accepts 0.5 kg etc.
+                  </p>
+                </>
+              )}
+              {feat['restaurant.tables'] && (
+                <>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" name="isMenuItem" className="h-4 w-4" />
+                    Menu item (shows in restaurant orders)
+                  </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" name="menuAvailable" defaultChecked className="h-4 w-4" />
+                    Available today
+                  </label>
+                </>
+              )}
+              {feat['electronics.serialWarranty'] && (
+                <>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" name="trackSerial" className="h-4 w-4" />
+                    Track serial / IMEI (required at POS)
+                  </label>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="warrantyMonths">Warranty (months)</Label>
+                    <Input id="warrantyMonths" name="warrantyMonths" type="number" min={0} max={120} defaultValue={12} />
+                  </div>
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label htmlFor="openingSerialNos">Opening serials (one per line, count = opening stock)</Label>
+                    <textarea
+                      id="openingSerialNos"
+                      name="openingSerialNos"
+                      rows={2}
+                      className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                      placeholder="356938035643809"
+                    />
+                  </div>
+                </>
+              )}
+            </fieldset>
+          )}
           <div className="flex items-end">
             <Button type="submit" disabled={createProduct.isPending} className="w-full sm:w-auto">
               {createProduct.isPending ? 'Adding…' : 'Add product'}
@@ -595,7 +720,7 @@ export default function ProductsPage() {
                     {expandedVariants === p.id && (
                       <tr className="border-b bg-muted/30 last:border-0">
                         <td colSpan={5} className="px-3 py-4">
-                          <VariantEditor productId={p.id} productName={p.name} />
+                          <VariantEditor productId={p.id} productName={p.name} clothing={Boolean(feat['clothing.variants'])} branchId={selectedBranch || undefined} />
                         </td>
                       </tr>
                     )}
@@ -627,7 +752,7 @@ export default function ProductsPage() {
 /** Per-product variant editor (Phase 8): size/color variants with their own
  * SKU/barcode/prices. Blank prices are omitted so the variant inherits the
  * product price server-side. */
-function VariantEditor({ productId, productName }: { productId: string; productName: string }) {
+function VariantEditor({ productId, productName, clothing, branchId }: { productId: string; productName: string; clothing?: boolean; branchId?: string }) {
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const variants = useQuery({
@@ -663,6 +788,39 @@ function VariantEditor({ productId, productName }: { productId: string; productN
     onSuccess: invalidate,
     onError: fail,
   });
+
+  const matrix = useQuery({
+    queryKey: ['products', productId, 'variant-matrix', branchId],
+    queryFn: () => api.variantMatrix(productId, branchId),
+    enabled: Boolean(clothing),
+  });
+  const bulkCreate = useMutation({
+    mutationFn: (input: { sizes: string[]; colors: string[]; skuPrefix?: string }) =>
+      api.bulkVariants(productId, input),
+    onSuccess: () => {
+      setError(null);
+      invalidate();
+      void queryClient.invalidateQueries({ queryKey: ['products', productId, 'variant-matrix'] });
+    },
+    onError: fail,
+  });
+  function onBulk(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const list = (key: string) =>
+      String(form.get(key) ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    const sizes = list('bulkSizes');
+    const colors = list('bulkColors');
+    if (sizes.length === 0 || colors.length === 0) {
+      setError('Give comma-separated sizes and colors, e.g. S,M,L and Red,Blue');
+      return;
+    }
+    bulkCreate.mutate({
+      sizes,
+      colors,
+      skuPrefix: String(form.get('bulkSkuPrefix') ?? '').trim() || undefined,
+    });
+  }
 
   function priceOrUndefined(value: FormDataEntryValue | null): number | undefined {
     const text = String(value ?? '').trim();
@@ -771,6 +929,75 @@ function VariantEditor({ productId, productName }: { productId: string; productN
           </li>
         ))}
       </ul>
+
+      {clothing && (
+        <div className="mt-4 space-y-3 rounded-lg border p-3">
+          <h4 className="text-sm font-medium">Size × color matrix (clothing)</h4>
+          <form onSubmit={onBulk} className="grid gap-3 sm:grid-cols-4">
+            <div className="space-y-1.5">
+              <Label htmlFor={`bulk-sizes-${productId}`}>Sizes (comma)</Label>
+              <Input id={`bulk-sizes-${productId}`} name="bulkSizes" placeholder="S,M,L,XL" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`bulk-colors-${productId}`}>Colors (comma)</Label>
+              <Input id={`bulk-colors-${productId}`} name="bulkColors" placeholder="Red,Blue,Black" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`bulk-prefix-${productId}`}>SKU prefix</Label>
+              <Input id={`bulk-prefix-${productId}`} name="bulkSkuPrefix" placeholder="TEE" />
+            </div>
+            <div className="flex items-end">
+              <Button type="submit" size="sm" disabled={bulkCreate.isPending}>
+                {bulkCreate.isPending ? 'Creating…' : 'Create all combos'}
+              </Button>
+            </div>
+          </form>
+          {bulkCreate.data && (
+            <p className="text-xs text-muted-foreground">
+              Created {bulkCreate.data.createdCount}, skipped {bulkCreate.data.skipped} existing.
+            </p>
+          )}
+          {matrix.data && matrix.data.variants.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="text-sm">
+                <thead>
+                  <tr>
+                    <th className="p-2 text-left text-xs text-muted-foreground">Size \\ Color</th>
+                    {matrix.data.colors.map((color) => (
+                      <th key={color} className="p-2 text-left text-xs text-muted-foreground">{color}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {matrix.data.sizes.map((size) => (
+                    <tr key={size}>
+                      <th className="p-2 text-left text-xs text-muted-foreground">{size}</th>
+                      {matrix.data!.colors.map((color) => {
+                        const cell = matrix.data!.variants.find(
+                          (v) => v.size === size && v.color === color,
+                        );
+                        return (
+                          <td key={color} className="p-2">
+                            {cell ? (
+                              <span>
+                                <span className="font-medium">{cell.quantity}</span>
+                                <span className="block text-xs text-muted-foreground">{cell.sku ?? ''}</span>
+                              </span>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="text-xs text-muted-foreground">Numbers = stock at selected branch.</p>
+            </div>
+          )}
+        </div>
+      )}
       <form onSubmit={onAdd} className="mt-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <div className="space-y-1.5">
           <Label htmlFor={`variant-name-${productId}`}>Variant name</Label>

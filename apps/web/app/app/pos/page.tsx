@@ -25,9 +25,34 @@ interface CartLine {
   imageUrl?: string | null;
   stockQuantity: number | null;
   trackStock: boolean;
+  /** Display quantity: decimal kg/litre for weight products, integer otherwise. */
   quantity: number;
   discountPercent: string;
+  sellByWeight?: boolean;
+  displayUnit?: string;
+  baseUnit?: string;
+  trackSerial?: boolean;
+  serialNos?: string;
+  nearestExpiry?: string | null;
+  nearestBatchNo?: string | null;
+  genericName?: string | null;
 }
+
+const baseFactor = (displayUnit?: string) =>
+  displayUnit === 'kg' || displayUnit === 'litre' || displayUnit === 'liter' || displayUnit === 'l'
+    ? 1000
+    : displayUnit === 'dozen'
+      ? 12
+      : 1;
+const stockLabel = (line: {
+  stockQuantity: number | null;
+  sellByWeight?: boolean;
+  displayUnit?: string;
+  baseUnit?: string;
+}) =>
+  line.sellByWeight && line.stockQuantity !== null
+    ? `${(line.stockQuantity / baseFactor(line.displayUnit)).toFixed(3).replace(/\.?0+$/, '')} ${line.displayUnit ?? ''} (${line.stockQuantity} ${line.baseUnit ?? ''})`
+    : `${line.stockQuantity ?? 0}`;
 
 const METHODS = [
   { key: 'CASH', label: 'Cash' },
@@ -128,9 +153,9 @@ export default function PosPage() {
 
   const totals = useMemo(() => {
     const price = (l: CartLine) => (priceType === 'WHOLESALE' ? l.wholesalePoisha : l.retailPoisha);
-    const subtotal = cart.reduce((s, l) => s + price(l) * l.quantity, 0);
+    const subtotal = cart.reduce((s, l) => s + Math.round(price(l) * l.quantity), 0);
     const lineDiscount = cart.reduce(
-      (s, l) => s + pct(price(l) * l.quantity, Number(l.discountPercent) || 0),
+      (s, l) => s + pct(Math.round(price(l) * l.quantity), Number(l.discountPercent) || 0),
       0,
     );
     const invoiceDisc = Math.min(toPoisha(invoiceDiscount), subtotal - lineDiscount);
@@ -167,7 +192,7 @@ export default function PosPage() {
     setCart((prev) => {
       const existing = prev.find((l) => l.key === key);
       if (existing) {
-        return prev.map((l) => (l.key === key ? { ...l, quantity: l.quantity + 1 } : l));
+        return prev.map((l) => (l.key === key ? { ...l, quantity: +(l.quantity + (l.sellByWeight ? 0.25 : 1)).toFixed(3) } : l));
       }
       return [
         ...prev,
@@ -184,6 +209,14 @@ export default function PosPage() {
           trackStock: product.trackStock,
           quantity: 1,
           discountPercent: '',
+          sellByWeight: product.sellByWeight,
+          displayUnit: product.displayUnitCode ?? undefined,
+          baseUnit: product.baseUnitCode ?? undefined,
+          trackSerial: product.trackSerial,
+          serialNos: '',
+          nearestExpiry: product.nearestExpiry,
+          nearestBatchNo: product.nearestBatchNo,
+          genericName: product.genericName,
         },
       ];
     });
@@ -266,7 +299,17 @@ export default function PosPage() {
         items: cart.map((l) => ({
           productId: l.productId,
           variantId: l.variantId,
-          quantity: l.quantity,
+          ...(l.sellByWeight
+            ? { quantityDecimal: l.quantity, displayUnit: l.displayUnit }
+            : { quantity: l.quantity }),
+          ...(l.trackSerial
+            ? {
+                serialNos: (l.serialNos ?? '')
+                  .split(/[\n,]+/)
+                  .map((x) => x.trim())
+                  .filter(Boolean),
+              }
+            : {}),
           discountPercent: Number(l.discountPercent) || undefined,
           priceType,
         })),
@@ -427,9 +470,15 @@ export default function PosPage() {
                         <span className="block truncate font-medium">{product.name}</span>
                         <span className="block text-xs text-muted-foreground">
                           {product.sku ?? product.barcode ?? ''} · {product.unitShortCode}
+                          {product.genericName ? ` · ${product.genericName}` : ''}
                           {product.trackStock
-                            ? ` · stock ${product.stockQuantity ?? 0}`
+                            ? ` · stock ${stockLabel({ stockQuantity: product.stockQuantity, sellByWeight: product.sellByWeight, displayUnit: product.displayUnitCode ?? undefined, baseUnit: product.baseUnitCode ?? undefined })}`
                             : ' · no stock tracking'}
+                          {product.sellByWeight ? ` · price per ${product.displayUnitCode ?? 'kg'}` : ''}
+                          {product.trackSerial ? ' · serial required' : ''}
+                          {product.nearestExpiry
+                            ? ` · nearest expiry ${product.nearestExpiry.slice(0, 10)}${product.nearestBatchNo ? ` (${product.nearestBatchNo})` : ''}`
+                            : ''}
                         </span>
                       </span>
                       <span className="font-semibold">
@@ -482,10 +531,13 @@ export default function PosPage() {
                   const overStock =
                     line.trackStock &&
                     line.stockQuantity !== null &&
-                    line.quantity > line.stockQuantity;
-                  const lineTotal =
-                    unitPrice(line) * line.quantity -
-                    pct(unitPrice(line) * line.quantity, Number(line.discountPercent) || 0);
+                    line.quantity * (line.sellByWeight ? baseFactor(line.displayUnit) : 1) >
+                      line.stockQuantity;
+                  const gross = Math.round(unitPrice(line) * line.quantity);
+                  const lineTotal = gross - pct(gross, Number(line.discountPercent) || 0);
+                  const expirySoon =
+                    line.nearestExpiry &&
+                    new Date(line.nearestExpiry).getTime() - Date.now() < 30 * 86_400_000;
                   return (
                     <li key={line.key} className="flex flex-wrap items-center gap-2 py-2 text-sm">
                       {line.imageUrl && (
@@ -500,10 +552,15 @@ export default function PosPage() {
                         <span
                           className={`block text-xs ${overStock ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}
                         >
-                          {formatBDT(unitPrice(line))} / {line.unitShortCode}
+                          {formatBDT(unitPrice(line))} /{' '}
+                          {line.sellByWeight ? (line.displayUnit ?? 'kg') : line.unitShortCode}
                           {priceType === 'WHOLESALE' ? ' · wholesale' : ''}
-                          {line.trackStock ? ` · stock ${line.stockQuantity ?? 0}` : ''}
+                          {line.trackStock ? ` · stock ${stockLabel(line)}` : ''}
                           {overStock ? ' · exceeds stock!' : ''}
+                          {line.genericName ? ` · ${line.genericName}` : ''}
+                          {line.nearestExpiry
+                            ? ` · expiry ${line.nearestExpiry.slice(0, 10)}${expirySoon ? ' — expiring soon!' : ''}`
+                            : ''}
                         </span>
                       </span>
                       <span className="flex items-center gap-1">
@@ -516,7 +573,7 @@ export default function PosPage() {
                             setCart((prev) =>
                               prev.map((l) =>
                                 l.key === line.key
-                                  ? { ...l, quantity: Math.max(1, l.quantity - 1) }
+                                  ? { ...l, quantity: Math.max(line.sellByWeight ? 0.001 : 1, +(l.quantity - (line.sellByWeight ? 0.25 : 1)).toFixed(3)) }
                                   : l,
                               ),
                             )
@@ -526,11 +583,15 @@ export default function PosPage() {
                         </Button>
                         <Input
                           value={line.quantity}
-                          inputMode="numeric"
-                          aria-label={`Quantity for ${line.name}`}
-                          className="h-8 w-16 text-center"
+                          inputMode="decimal"
+                          step={line.sellByWeight ? '0.001' : '1'}
+                          aria-label={`Quantity for ${line.name}${line.sellByWeight ? ` in ${line.displayUnit ?? 'kg'}` : ''}`}
+                          className="h-8 w-20 text-center"
                           onChange={(e) => {
-                            const qty = Math.max(1, Math.floor(Number(e.target.value) || 1));
+                            const raw = Number(e.target.value);
+                            const qty = line.sellByWeight
+                              ? Math.max(0.001, Number.isFinite(raw) && raw > 0 ? raw : 0.001)
+                              : Math.max(1, Math.floor(raw || 1));
                             setCart((prev) =>
                               prev.map((l) => (l.key === line.key ? { ...l, quantity: qty } : l)),
                             );
@@ -544,7 +605,7 @@ export default function PosPage() {
                           onClick={() =>
                             setCart((prev) =>
                               prev.map((l) =>
-                                l.key === line.key ? { ...l, quantity: l.quantity + 1 } : l,
+                                l.key === line.key ? { ...l, quantity: +(l.quantity + (l.sellByWeight ? 0.25 : 1)).toFixed(3) } : l,
                               ),
                             )
                           }
@@ -579,6 +640,24 @@ export default function PosPage() {
                       >
                         <Trash2 className="h-4 w-4" aria-hidden />
                       </Button>
+                      {line.trackSerial && (
+                        <label className="flex w-full items-center gap-2 text-xs text-muted-foreground">
+                          Serial / IMEI (one per unit, comma separated) *
+                          <Input
+                            value={line.serialNos ?? ''}
+                            aria-label={`Serial numbers for ${line.name}`}
+                            className="h-8 flex-1"
+                            placeholder="356938035643809"
+                            onChange={(e) =>
+                              setCart((prev) =>
+                                prev.map((l) =>
+                                  l.key === line.key ? { ...l, serialNos: e.target.value } : l,
+                                ),
+                              )
+                            }
+                          />
+                        </label>
+                      )}
                     </li>
                   );
                 })}

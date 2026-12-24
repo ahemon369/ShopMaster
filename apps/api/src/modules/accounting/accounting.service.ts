@@ -1244,7 +1244,7 @@ export class AccountingService {
           _count: { _all: true },
         }),
         this.prisma.db.$queryRaw<{ cogs: string | null }[]>`
-          SELECT COALESCE(SUM(si."quantity" * si."costPrice"), 0)::text AS cogs
+          SELECT COALESCE(SUM(COALESCE(si."costTotalPoisha" / 100.0, si."quantity" * si."costPrice")), 0)::text AS cogs
           FROM "SaleItem" si JOIN "Sale" s ON s."id" = si."saleId"
           WHERE si."tenantId" = ${user.tenantId}
             AND s."status" IN ('COMPLETED', 'PARTIALLY_RETURNED')
