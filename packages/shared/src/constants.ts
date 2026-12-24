@@ -140,3 +140,15 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'report.sales.view',
   ],
 };
+
+/** Default units seeded for every tenant at registration (Phase 2).
+ * Existing tenants get them via lazy seed on first catalog access. */
+export const DEFAULT_UNITS = [
+  { name: 'Pieces', shortCode: 'pcs' },
+  { name: 'Kilogram', shortCode: 'kg' },
+  { name: 'Gram', shortCode: 'g' },
+  { name: 'Litre', shortCode: 'litre' },
+  { name: 'Millilitre', shortCode: 'ml' },
+  { name: 'Packet', shortCode: 'packet' },
+  { name: 'Dozen', shortCode: 'dozen' },
+] as const;

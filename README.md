@@ -139,6 +139,49 @@ duplicate email, two-tenant isolation, login, refresh rotation + reuse
 revocation, RBAC deny + branch scoping for a cashier, logout, audit events.
 Created test tenants/users are cleaned up afterwards.
 
+## Phase 2 — catalog & inventory
+
+Models: `Category` (optional parent), `Unit` (defaults pcs/kg/g/litre/ml/
+packet/dozen seeded at registration; pre-Phase-2 tenants get them via lazy
+seed on first catalog access), `Product`, `BranchStock` (cached quantity per
+branch), `StockMovement` (**append-only ledger** — never updated/deleted;
+corrections are new `ADJUSTMENT_IN`/`ADJUSTMENT_OUT` rows). Invariant:
+`BranchStock.quantity == SUM(movement deltas) == last balanceAfter`, enforced
+by row-locked transactions and covered by an integration test. Prices are
+integer **poisha** (`costPricePoisha`, `salePricePoisha`); the web UI takes
+taka input and converts with `parseTakaToPoisha`.
+
+| Method | Path                            | Permission         | Notes                                                            |
+| ------ | ------------------------------- | ------------------ | ---------------------------------------------------------------- |
+| GET    | `/api/v1/categories`            | `product.view`     | Active categories                                                |
+| POST   | `/api/v1/categories`            | `product.create`   | Unique name per tenant; optional `parentId`                      |
+| PATCH  | `/api/v1/categories/:id`        | `product.update`   |                                                                  |
+| DELETE | `/api/v1/categories/:id`        | `product.delete`   | Soft archive                                                     |
+| GET    | `/api/v1/units`                 | `product.view`     | Default units seeded                                             |
+| POST   | `/api/v1/units`                 | `product.create`   | Unique `shortCode` per tenant                                    |
+| GET    | `/api/v1/products`              | `product.view`     | `search` (name/SKU/barcode), `categoryId`, `page`, `pageSize`    |
+| GET    | `/api/v1/products/:id`          | `product.view`     | Includes per-branch stock                                        |
+| POST   | `/api/v1/products`              | `product.create`   | Optional `branchId`+`openingQuantity` writes `OPENING` movement  |
+| PATCH  | `/api/v1/products/:id`          | `product.update`   | SKU/barcode unique per tenant (409 on clash)                     |
+| DELETE | `/api/v1/products/:id`          | `product.delete`   | Soft archive; ledger preserved                                   |
+| GET    | `/api/v1/inventory?branchId=`   | `inventory.view`   | Defaults to main branch; `lowStock` flag per row                 |
+| GET    | `/api/v1/inventory/low-stock`   | `inventory.view`   | Quantity ≤ `reorderLevel`                                        |
+| POST   | `/api/v1/inventory/adjustments` | `inventory.adjust` | Signed `quantityDelta` + required `reason`; negative stock → 422 |
+| GET    | `/api/v1/inventory/movements`   | `inventory.view`   | Ledger, paginated, filter `productId`/`branchId`                 |
+
+Web: `/app/products` (search, branch stock, low-stock badge, add product with
+taka prices, inline stock adjustment), `/app/categories`.
+
+Manual test: login → **Products & stock** → add a category (Categories page),
+then a product with opening stock → adjust stock with a reason → quantity and
+low-stock badge update. Via API: register, `GET /units`, `POST /categories`,
+`POST /products` with `openingQuantity`, `POST /inventory/adjustments`,
+`GET /inventory`, `GET /inventory/movements` (Swagger: `/api/docs`).
+
+Deferred from the full Phase 2 plan: variants, brands, VAT fields, CSV
+import, product images (needs R2), stock transfers, batch/expiry — they land
+in later iterations without changing the ledger contract.
+
 ## Status
 
 Phase 0 (foundation scaffold) complete and verified 2026-12-24: install,

@@ -59,6 +59,11 @@ model Tenant {
   branches     Branch[]
   refreshTokens RefreshToken[]
   auditLogs    AuditLog[]
+  categories   Category[]
+  units        Unit[]
+  products     Product[]
+  branchStocks BranchStock[]
+  stockMovements StockMovement[]
 
   @@index([status])
 }
@@ -153,6 +158,8 @@ model Branch {
 
   tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   memberships MembershipBranch[]
+  stocks      BranchStock[]
+  stockMovements StockMovement[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -212,4 +219,132 @@ model AuditLog {
 
   @@index([tenantId, createdAt])
   @@index([actorUserId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2 — catalog & inventory
+// ---------------------------------------------------------------------------
+
+enum StockMovementType {
+  OPENING
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+  // Reserved for later phases (purchasing / POS / returns):
+  PURCHASE
+  SALE
+  RETURN_IN
+  RETURN_OUT
+  TRANSFER_IN
+  TRANSFER_OUT
+}
+
+model Category {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  parentId  String?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant   Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children Category[] @relation("CategoryTree")
+  products Product[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId, isActive, sortOrder])
+  @@index([tenantId, parentId])
+}
+
+model Unit {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  shortCode String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([tenantId, shortCode])
+  @@index([tenantId])
+}
+
+model Product {
+  id              String   @id @default(cuid())
+  tenantId        String
+  categoryId      String?
+  unitId          String
+  name            String
+  sku             String?
+  barcode         String?
+  description     String?
+  costPricePoisha Int      @default(0)
+  salePricePoisha Int      @default(0)
+  trackStock      Boolean  @default(true)
+  reorderLevel    Int      @default(0)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category  Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  unit      Unit            @relation(fields: [unitId], references: [id])
+  stocks    BranchStock[]
+  movements StockMovement[]
+
+  @@unique([tenantId, sku])
+  @@unique([tenantId, barcode])
+  @@index([tenantId, isActive, name])
+  @@index([tenantId, categoryId])
+}
+
+/// Current quantity per branch. Derived cache of the ledger: quantity must
+/// always equal SUM(StockMovement.quantityDelta) for branch+product.
+model BranchStock {
+  id        String   @id @default(cuid())
+  tenantId  String
+  branchId  String
+  productId String
+  quantity  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch  Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([branchId, productId])
+  @@index([tenantId, branchId])
+  @@index([tenantId, productId])
+}
+
+/// Append-only stock ledger. Rows are never updated or deleted by the API;
+/// corrections are new ADJUSTMENT_* rows. balanceAfter is the BranchStock
+/// quantity immediately after this movement.
+model StockMovement {
+  id                    String            @id @default(cuid())
+  tenantId              String
+  branchId              String
+  productId             String
+  type                  StockMovementType
+  quantityDelta         Int
+  balanceAfter          Int
+  reason                String?
+  referenceType         String?
+  referenceId           String?
+  // Scalar (no FK) so ledger history survives membership removal.
+  createdByMembershipId String
+  createdAt             DateTime          @default(now())
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch  Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, branchId, productId, createdAt])
+  @@index([tenantId, productId, createdAt])
+  @@index([tenantId, createdAt])
 }

@@ -37,6 +37,11 @@ export const TENANT_OWNED_MODELS = [
   'Branch',
   'RefreshToken',
   'AuditLog',
+  'Category',
+  'Unit',
+  'Product',
+  'BranchStock',
+  'StockMovement',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

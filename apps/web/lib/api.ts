@@ -92,4 +92,99 @@ export const api = {
   me: () => request<MeResponse>('/auth/me', { method: 'GET' }, true),
 
   branches: () => request<MeResponse['branches']>('/branches', { method: 'GET' }, true),
+
+  // ---------------------------------------------------------- Phase 2 catalog
+  categories: () => request<Category[]>('/categories', { method: 'GET' }, true),
+  createCategory: (input: { name: string; parentId?: string }) =>
+    request<Category>('/categories', { method: 'POST', body: JSON.stringify(input) }, true),
+  archiveCategory: (id: string) => request(`/categories/${id}`, { method: 'DELETE' }, true),
+
+  units: () => request<Unit[]>('/units', { method: 'GET' }, true),
+
+  products: (params: { search?: string; categoryId?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.search) qs.set('search', params.search);
+    if (params.categoryId) qs.set('categoryId', params.categoryId);
+    qs.set('pageSize', '100');
+    return request<{ items: Product[]; total: number }>(
+      `/products?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  createProduct: (input: CreateProductInput) =>
+    request<Product>('/products', { method: 'POST', body: JSON.stringify(input) }, true),
+  archiveProduct: (id: string) => request(`/products/${id}`, { method: 'DELETE' }, true),
+
+  inventory: (branchId?: string) =>
+    request<InventoryResponse>(
+      `/inventory${branchId ? `?branchId=${branchId}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  adjustStock: (input: {
+    branchId: string;
+    productId: string;
+    quantityDelta: number;
+    reason: string;
+  }) => request('/inventory/adjustments', { method: 'POST', body: JSON.stringify(input) }, true),
 };
+
+export interface Category {
+  id: string;
+  name: string;
+  parentId: string | null;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface Unit {
+  id: string;
+  name: string;
+  shortCode: string;
+}
+
+export interface Product {
+  id: string;
+  name: string;
+  sku: string | null;
+  barcode: string | null;
+  categoryId: string | null;
+  unitId: string;
+  costPricePoisha: number;
+  salePricePoisha: number;
+  trackStock: boolean;
+  reorderLevel: number;
+  isActive: boolean;
+  category: { id: string; name: string } | null;
+  unit: { id: string; name: string; shortCode: string };
+}
+
+export interface CreateProductInput {
+  name: string;
+  categoryId?: string;
+  unitId: string;
+  sku?: string;
+  barcode?: string;
+  costPricePoisha: number;
+  salePricePoisha: number;
+  reorderLevel: number;
+  branchId?: string;
+  openingQuantity?: number;
+}
+
+export interface InventoryItem {
+  productId: string;
+  name: string;
+  sku: string | null;
+  unitShortCode: string;
+  reorderLevel: number;
+  branchId: string;
+  quantity: number;
+  lowStock: boolean;
+}
+
+export interface InventoryResponse {
+  branch: { id: string; name: string; code: string };
+  items: InventoryItem[];
+}

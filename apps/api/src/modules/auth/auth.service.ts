@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import {
   DEFAULT_ROLES,
   DEFAULT_ROLE_PERMISSIONS,
+  DEFAULT_UNITS,
   PERMISSIONS,
   type Permission,
 } from '@shopmaster/shared';
@@ -109,6 +110,16 @@ export class AuthService {
           })),
         });
       }
+
+      // Default catalog units (Phase 2); pre-Phase-2 tenants get these via
+      // lazy seed on first catalog access (CatalogService.ensureDefaultUnits).
+      await tx.unit.createMany({
+        data: DEFAULT_UNITS.map((u) => ({
+          tenantId: tenant.id,
+          name: u.name,
+          shortCode: u.shortCode,
+        })),
+      });
 
       await tx.branch.create({
         data: {

@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Building2, LogOut, Store, UserRound } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -100,6 +101,26 @@ export default function AppShellPage() {
         </div>
       </header>
 
+      <nav className="border-b bg-muted/40">
+        <div className="mx-auto flex w-full max-w-6xl gap-1 px-4 py-2 sm:px-6">
+          <span className="rounded-md bg-background px-3 py-1.5 text-sm font-medium shadow-sm">
+            Overview
+          </span>
+          <Link
+            href="/app/products"
+            className="rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-background hover:text-foreground"
+          >
+            Products &amp; stock
+          </Link>
+          <Link
+            href="/app/categories"
+            className="rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-background hover:text-foreground"
+          >
+            Categories
+          </Link>
+        </div>
+      </nav>
+
       <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8 sm:px-6">
         <section className="grid gap-4 sm:grid-cols-3">
           <div className="rounded-lg border bg-card p-5">
@@ -145,8 +166,8 @@ export default function AppShellPage() {
             ))}
           </ul>
           <p className="mt-4 text-sm text-muted-foreground">
-            Products, POS, inventory and reports arrive in the next phases. Your account, roles and
-            branch access are ready.
+            Catalog and inventory are live: add products and manage stock from Products & stock. POS
+            and reports arrive in the next phases.
           </p>
         </section>
       </main>
