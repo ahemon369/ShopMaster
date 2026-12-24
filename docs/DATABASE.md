@@ -521,7 +521,7 @@ Seed (`packages/db/prisma/seed.ts`, upserts by unique `code`):
 
 Migration history: `20261224000000_init` (tenancy/auth/RBAC),
 `20261224045138_phase2_catalog_inventory`,
-`20261224050137_phase3_complete_schema` (17 new tables, `deletedAt`/
+`20261224050137_phase3_complete_schema` (18 new tables, `deletedAt`/
 `brandId`/`businessTypeId` columns, 49 FKs, per-tenant uniques/indexes).
 
 ## Deferred / not in schema yet
