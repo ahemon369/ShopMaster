@@ -1,0 +1,30 @@
+{
+  "dependencies": {
+    "@prisma/client": "^6.19.0"
+  },
+  "devDependencies": {
+    "prisma": "^6.19.0",
+    "typescript": "^5.9.0"
+  },
+  "exports": {
+    ".": {
+      "default": "./dist/index.js",
+      "types": "./src/index.ts"
+    }
+  },
+  "main": "dist/index.js",
+  "name": "@shopmaster/db",
+  "private": true,
+  "scripts": {
+    "build": "prisma generate && tsc -p tsconfig.build.json",
+    "db:deploy": "prisma migrate deploy",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:studio": "prisma studio",
+    "db:validate": "prisma validate",
+    "test": "echo \"@shopmaster/db: no tests yet (isolation suite lands in Phase 1)\"",
+    "typecheck": "prisma generate && tsc --noEmit"
+  },
+  "types": "src/index.ts",
+  "version": "0.1.0"
+}

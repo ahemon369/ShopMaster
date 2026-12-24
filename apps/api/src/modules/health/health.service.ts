@@ -1,0 +1,69 @@
+import { Injectable } from '@nestjs/common';
+import { createRedisConnection, loadEnv } from '@shopmaster/config';
+
+export type DependencyStatus = 'ok' | 'error' | 'not_configured';
+
+export interface ReadinessStatus {
+  status: 'ok' | 'degraded';
+  database: DependencyStatus;
+  redis: DependencyStatus;
+  timestamp: string;
+}
+
+const CHECK_TIMEOUT_MS = 3_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms),
+    ),
+  ]);
+}
+
+/**
+ * Readiness probe for Railway healthchecks: verifies real DB and Redis
+ * connectivity when configured, without failing liveness. Connection
+ * strings are never included in responses or logs.
+ */
+@Injectable()
+export class HealthService {
+  async readiness(): Promise<ReadinessStatus> {
+    const env = loadEnv();
+    const [database, redis] = await Promise.all([
+      this.checkDatabase(env.DATABASE_URL),
+      this.checkRedis(env.REDIS_URL),
+    ]);
+    const degraded = database === 'error' || redis === 'error';
+    return {
+      status: degraded ? 'degraded' : 'ok',
+      database,
+      redis,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  private async checkDatabase(databaseUrl?: string): Promise<DependencyStatus> {
+    if (!databaseUrl) return 'not_configured';
+    try {
+      const { prisma } = await import('@shopmaster/db');
+      await withTimeout(prisma.$queryRaw`SELECT 1`, CHECK_TIMEOUT_MS);
+      return 'ok';
+    } catch {
+      return 'error';
+    }
+  }
+
+  private async checkRedis(redisUrl?: string): Promise<DependencyStatus> {
+    if (!redisUrl) return 'not_configured';
+    const connection = createRedisConnection(redisUrl, 'health');
+    try {
+      const pong = await withTimeout(connection.ping(), CHECK_TIMEOUT_MS);
+      return pong === 'PONG' ? 'ok' : 'error';
+    } catch {
+      return 'error';
+    } finally {
+      connection.disconnect();
+    }
+  }
+}

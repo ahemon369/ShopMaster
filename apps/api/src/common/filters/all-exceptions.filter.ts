@@ -1,0 +1,68 @@
+import {
+  ArgumentsHost,
+  Catch,
+  ExceptionFilter,
+  HttpException,
+  HttpStatus,
+  Logger,
+} from '@nestjs/common';
+import type { Request, Response } from 'express';
+
+/**
+ * Consistent API error envelope for every failure:
+ *   { error: { code, message, details?, path, timestamp } }
+ * Internal errors are logged with stack traces but never leaked to clients.
+ */
+@Catch()
+export class AllExceptionsFilter implements ExceptionFilter {
+  private readonly logger = new Logger(AllExceptionsFilter.name);
+
+  catch(exception: unknown, host: ArgumentsHost): void {
+    const ctx = host.switchToHttp();
+    const request = ctx.getRequest<Request>();
+    const response = ctx.getResponse<Response>();
+
+    let status = HttpStatus.INTERNAL_SERVER_ERROR;
+    let code = 'INTERNAL_ERROR';
+    let message = 'Internal server error';
+    let details: unknown;
+
+    if (exception instanceof HttpException) {
+      status = exception.getStatus();
+      const body = exception.getResponse();
+      if (typeof body === 'string') {
+        message = body;
+      } else if (body && typeof body === 'object') {
+        const record = body as Record<string, unknown>;
+        const rawMessage = record.message;
+        if (Array.isArray(rawMessage)) {
+          // class-validator failures arrive as an array of messages.
+          message = 'Validation failed';
+          details = rawMessage;
+          code = 'VALIDATION_ERROR';
+        } else if (typeof rawMessage === 'string') {
+          message = rawMessage;
+        }
+        if (typeof record.error === 'string' && code === 'INTERNAL_ERROR') {
+          code = record.error.toUpperCase().replace(/\s+/g, '_');
+        }
+      }
+      if (code === 'INTERNAL_ERROR') code = HttpStatus[status] ?? 'HTTP_ERROR';
+    } else {
+      this.logger.error(
+        `Unhandled exception on ${request.method} ${request.url}`,
+        exception instanceof Error ? exception.stack : String(exception),
+      );
+    }
+
+    response.status(status).json({
+      error: {
+        code,
+        message,
+        ...(details !== undefined ? { details } : {}),
+        path: request.url,
+        timestamp: new Date().toISOString(),
+      },
+    });
+  }
+}

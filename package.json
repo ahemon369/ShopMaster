@@ -1,0 +1,39 @@
+{
+  "description": "ShopMaster \u2014 multi-tenant SaaS for managing shops in Bangladesh",
+  "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "@types/node": "^22.10.0",
+    "eslint": "^9.17.0",
+    "prettier": "^3.4.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=22.9",
+    "pnpm": ">=10"
+  },
+  "name": "shopmaster",
+  "packageManager": "pnpm@10.34.10",
+  "private": true,
+  "scripts": {
+    "build": "pnpm -r build",
+    "build:packages": "pnpm --filter @shopmaster/shared --filter @shopmaster/config --filter @shopmaster/db build",
+    "db:deploy": "pnpm --filter @shopmaster/db db:deploy",
+    "db:generate": "pnpm --filter @shopmaster/db db:generate",
+    "db:migrate": "pnpm --filter @shopmaster/db db:migrate",
+    "db:studio": "pnpm --filter @shopmaster/db db:studio",
+    "dev": "pnpm build:packages && pnpm -r --parallel --filter @shopmaster/web --filter @shopmaster/api dev",
+    "dev:api": "pnpm --filter @shopmaster/api dev",
+    "dev:web": "pnpm --filter @shopmaster/web dev",
+    "dev:worker": "pnpm --filter @shopmaster/worker dev",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "test": "pnpm -r test",
+    "test:e2e": "playwright test",
+    "typecheck": "pnpm -r typecheck",
+    "build:web": "pnpm --filter @shopmaster/shared build && pnpm --filter @shopmaster/web build",
+    "verify:infra": "node --env-file-if-exists=.env apps/worker/scripts/verify-infra.mjs"
+  },
+  "version": "0.1.0"
+}

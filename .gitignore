@@ -1,0 +1,30 @@
+# Dependencies & build output
+node_modules/
+dist/
+.next/
+out/
+coverage/
+playwright-report/
+test-results/
+.turbo/
+*.tsbuildinfo
+
+# Environment & secrets — never commit real credentials.
+# Only the documented *.env.example templates are tracked.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+credentials.json
+service-account*.json
+
+# Local platform state
+.vercel/
+.railway/
+.wrangler/
+
+# Misc
+*.log
+.DS_Store

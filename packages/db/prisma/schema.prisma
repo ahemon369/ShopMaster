@@ -1,0 +1,215 @@
+// ShopMaster database schema — Phase 0 slice: tenancy, identity, RBAC, audit.
+// Domain models (catalog, inventory, sales, ...) land in their phases.
+// Rules (plan §4): every tenant-owned table has tenantId, composite uniques
+// include tenantId, indexes on tenant tables lead with tenantId, money is
+// integer poisha, timestamps are UTC.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  // Pooled connection (Neon "-pooler" host) for the running app.
+  url = env("DATABASE_URL")
+  // Direct (non-pooled) connection for migrations/introspection.
+  // Locally, set DIRECT_URL identical to DATABASE_URL.
+  directUrl = env("DIRECT_URL")
+}
+
+enum ShopType {
+  GENERAL
+  GROCERY
+  PHARMACY
+  FASHION
+  ELECTRONICS
+  HARDWARE
+  COSMETICS
+  OTHER
+}
+
+enum TenantStatus {
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  SUSPENDED
+  CANCELLED
+}
+
+enum MembershipStatus {
+  INVITED
+  ACTIVE
+  DISABLED
+}
+
+/// A shop business (the SaaS customer). One tenant has many branches/users.
+model Tenant {
+  id        String       @id @default(cuid())
+  name      String
+  slug      String       @unique
+  shopType  ShopType     @default(GENERAL)
+  status    TenantStatus @default(TRIAL)
+  timezone  String       @default("Asia/Dhaka")
+  currency  String       @default("BDT")
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  memberships  Membership[]
+  roles        Role[]
+  branches     Branch[]
+  refreshTokens RefreshToken[]
+  auditLogs    AuditLog[]
+
+  @@index([status])
+}
+
+/// A login identity. One user can belong to multiple tenants via Membership.
+model User {
+  id              String    @id @default(cuid())
+  email           String    @unique
+  phone           String?   @unique
+  passwordHash    String
+  fullName        String
+  isPlatformAdmin Boolean   @default(false)
+  lastLoginAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  memberships   Membership[]
+  refreshTokens RefreshToken[]
+  auditLogs     AuditLog[]
+}
+
+/// Tenant-scoped role (seeded from DEFAULT_ROLES at provisioning, then editable).
+model Role {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  slug      String
+  isSystem  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberships Membership[]
+  permissions RolePermission[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId])
+}
+
+/// Global permission catalog, seeded from @shopmaster/shared PERMISSIONS.
+model Permission {
+  id          String  @id @default(cuid())
+  key         String  @unique
+  description String?
+
+  roles RolePermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+}
+
+/// A user's membership of one tenant, with exactly one role.
+model Membership {
+  id        String           @id @default(cuid())
+  tenantId  String
+  userId    String
+  roleId    String
+  status    MembershipStatus @default(ACTIVE)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  tenant   Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user     User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role     Role               @relation(fields: [roleId], references: [id])
+  branches MembershipBranch[]
+
+  @@unique([tenantId, userId])
+  @@index([tenantId, status])
+  @@index([userId])
+}
+
+/// An outlet/warehouse of a tenant. Stock and sales are branch-scoped.
+model Branch {
+  id        String    @id @default(cuid())
+  tenantId  String
+  name      String
+  code      String
+  address   String?
+  phone     String?
+  isMain    Boolean   @default(false)
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberships MembershipBranch[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, deletedAt])
+}
+
+/// Which branches a membership may operate in (empty = all, for owner/admin).
+model MembershipBranch {
+  membershipId String
+  branchId     String
+
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  branch     Branch     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@id([membershipId, branchId])
+  @@index([branchId])
+}
+
+/// Rotating refresh tokens: only the hash is stored; familyId enables
+/// reuse detection (presenting a rotated token revokes the whole family).
+model RefreshToken {
+  id           String    @id @default(cuid())
+  userId       String
+  tenantId     String?
+  tokenHash    String    @unique
+  familyId     String
+  deviceLabel  String?
+  ipAddress    String?
+  userAgent    String?
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  replacedById String?
+  createdAt    DateTime  @default(now())
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([familyId])
+  @@index([tenantId])
+}
+
+/// Append-only audit trail for sensitive actions. tenantId is null for
+/// platform-level actions.
+model AuditLog {
+  id          String   @id @default(cuid())
+  tenantId    String?
+  actorUserId String?
+  action      String
+  entityType  String?
+  entityId    String?
+  metadata    Json?
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  actor  User?   @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@index([actorUserId, createdAt])
+}

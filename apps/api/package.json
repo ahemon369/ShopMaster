@@ -1,0 +1,53 @@
+{
+  "dependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "@nestjs/swagger": "^11.0.0",
+    "@shopmaster/config": "workspace:*",
+    "@shopmaster/db": "workspace:*",
+    "@shopmaster/shared": "workspace:*",
+    "class-transformer": "^0.5.1",
+    "class-validator": "0.14.2",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.0",
+    "@nestjs/testing": "^11.0.0",
+    "@types/express": "^5.0.0",
+    "@types/jest": "^29.5.14",
+    "@types/node": "^22.10.0",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.2.5",
+    "typescript": "^5.9.0"
+  },
+  "jest": {
+    "moduleFileExtensions": [
+      "js",
+      "json",
+      "ts"
+    ],
+    "rootDir": "src",
+    "testEnvironment": "node",
+    "testRegex": ".*\\.spec\\.ts$",
+    "transform": {
+      "^.+\\.ts$": "ts-jest"
+    },
+    "moduleNameMapper": {
+      "^@shopmaster/config$": "<rootDir>/../../../packages/config/src/index.ts",
+      "^@shopmaster/shared$": "<rootDir>/../../../packages/shared/src/index.ts",
+      "^@shopmaster/db$": "<rootDir>/../../../packages/db/src/index.ts"
+    }
+  },
+  "name": "@shopmaster/api",
+  "private": true,
+  "scripts": {
+    "build": "nest build",
+    "dev": "nest start --watch",
+    "start": "node dist/main.js",
+    "test": "jest --runInBand",
+    "typecheck": "tsc --noEmit"
+  },
+  "version": "0.1.0"
+}
