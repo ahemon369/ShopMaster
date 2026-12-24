@@ -45,6 +45,14 @@ const envSchema = z
     SMTP_USER: z.string().optional(),
     SMTP_PASS: z.string().optional(),
     SMTP_FROM: z.string().default('ShopMaster <no-reply@shopmaster.example>'),
+    // HTTPS email API (Resend). Preferred where outbound SMTP ports are
+    // blocked (Railway trial/Hobby blocks 25/465/587 — proven 2026-12-25
+    // staging: smtp.gmail.com:587 connection timeout). When set, mail
+    // goes via https://api.resend.com instead of SMTP. MAIL_FROM
+    // overrides SMTP_FROM as the sender (e.g. onboarding@resend.dev
+    // until a custom domain is verified in Resend).
+    RESEND_API_KEY: z.string().optional(),
+    MAIL_FROM: z.string().optional(),
     // Auth rate limiting (Redis fixed window, fail-open — see RateLimitService).
     AUTH_LOGIN_MAX_FAILURES: z.coerce.number().int().positive().default(5),
     AUTH_LOGIN_WINDOW_SECONDS: z.coerce.number().int().positive().default(900),
