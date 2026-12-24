@@ -3,7 +3,7 @@ import { create } from 'zustand';
 /**
  * Session state (client state only — server data lives in TanStack Query).
  * The access token is kept in memory only, never localStorage (plan §7).
- * Auth wiring lands in Phase 1.
+ * Phase 1: set on login/register/refresh, cleared on logout.
  */
 interface SessionState {
   accessToken: string | null;

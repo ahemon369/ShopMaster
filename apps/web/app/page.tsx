@@ -1,5 +1,6 @@
 import { formatBDT } from '@shopmaster/shared';
 import { Store } from 'lucide-react';
+import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 
 export default function HomePage() {
@@ -15,13 +16,15 @@ export default function HomePage() {
         internet returns.
       </p>
       <p className="text-sm text-muted-foreground">
-        Foundation scaffold (Phase 0). Example money formatting:{' '}
+        Example money formatting:{' '}
         <span className="font-medium text-foreground">{formatBDT(123456)}</span>
       </p>
       <div className="flex gap-3">
-        <Button disabled>Get started (Phase 1)</Button>
-        <Button variant="outline" disabled>
-          See pricing
+        <Button asChild>
+          <Link href="/register">Create your shop</Link>
+        </Button>
+        <Button variant="outline" asChild>
+          <Link href="/login">Login</Link>
         </Button>
       </div>
     </main>

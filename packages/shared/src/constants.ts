@@ -63,3 +63,80 @@ export type Permission = (typeof PERMISSIONS)[number];
 
 export const DEFAULT_TIMEZONE = 'Asia/Dhaka';
 export const DEFAULT_CURRENCY = 'BDT';
+
+/**
+ * Default permission grants per seeded role. OWNER/ADMIN get the full
+ * catalog; tenants may edit role permissions after provisioning.
+ */
+export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]> = {
+  OWNER: PERMISSIONS,
+  ADMIN: PERMISSIONS,
+  MANAGER: [
+    'branch.manage',
+    'product.view',
+    'product.create',
+    'product.update',
+    'inventory.view',
+    'inventory.adjust',
+    'inventory.transfer',
+    'purchase.view',
+    'purchase.create',
+    'purchase.receive',
+    'supplier.manage',
+    'sale.create',
+    'sale.view',
+    'sale.refund',
+    'sale.discount',
+    'customer.view',
+    'customer.manage',
+    'customer.credit.collect',
+    'expense.view',
+    'expense.create',
+    'report.sales.view',
+    'report.export',
+    'audit.view',
+  ],
+  CASHIER: [
+    'product.view',
+    'inventory.view',
+    'sale.create',
+    'sale.view',
+    'customer.view',
+    'customer.manage',
+    'customer.credit.collect',
+  ],
+  INVENTORY_OFFICER: [
+    'product.view',
+    'product.create',
+    'product.update',
+    'inventory.view',
+    'inventory.adjust',
+    'inventory.transfer',
+    'purchase.view',
+    'purchase.receive',
+    'supplier.manage',
+  ],
+  ACCOUNTANT: [
+    'product.view',
+    'inventory.view',
+    'purchase.view',
+    'sale.view',
+    'customer.view',
+    'customer.credit.collect',
+    'expense.view',
+    'expense.create',
+    'report.sales.view',
+    'report.profit.view',
+    'report.export',
+    'audit.view',
+  ],
+  VIEWER: [
+    'product.view',
+    'inventory.view',
+    'purchase.view',
+    'sale.view',
+    'customer.view',
+    'expense.view',
+    'report.sales.view',
+  ],
+};

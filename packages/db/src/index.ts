@@ -3,10 +3,20 @@ import { PrismaClient } from '@prisma/client';
 export * from '@prisma/client';
 
 /**
- * Single PrismaClient per process. The tenant-scoping client extension and
- * PostgreSQL RLS session handling are added in Phase 1 (see
- * docs/IMPLEMENTATION_PLAN.md §4) — until then this client must not be used
- * for tenant data access outside provisioning/tests.
+ * Single PrismaClient per process.
+ *
+ * Tenant isolation (Phase 1): application code must access tenant-owned
+ * models through `tenantScopedClient(tenantId)`, where tenantId comes ONLY
+ * from the verified JWT — never from client input. The extension force-
+ * injects `tenantId` into where/data for tenant-owned models, so a missing
+ * filter in a service cannot leak another tenant's rows.
+ *
+ * TODO(phase-1.5/RLS): PostgreSQL Row-Level Security as defense-in-depth is
+ * deferred — it needs a non-owner DB role + `SET LOCAL app.tenant_id` per
+ * transaction, which interacts with Neon pooling (transaction-mode pooler
+ * required) and would break local dev until roles are provisioned in every
+ * environment. Tracked in docs/IMPLEMENTATION_PLAN.md §4; isolation is
+ * covered meanwhile by this extension + merge-blocking cross-tenant tests.
  */
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
@@ -19,3 +29,70 @@ export const prisma: PrismaClient =
 if (process.env.NODE_ENV !== 'production') {
   globalForPrisma.prisma = prisma;
 }
+
+/** Models carrying a tenantId column. Add every new tenant-owned model here. */
+export const TENANT_OWNED_MODELS = [
+  'Role',
+  'Membership',
+  'Branch',
+  'RefreshToken',
+  'AuditLog',
+] as const;
+
+const WHERE_OPERATIONS = new Set([
+  'findMany',
+  'findFirst',
+  'findFirstOrThrow',
+  'count',
+  'aggregate',
+  'groupBy',
+  'updateMany',
+  'deleteMany',
+]);
+
+/**
+ * Returns a Prisma client extension that scopes every operation on
+ * tenant-owned models to `tenantId`:
+ * - reads/writes with a `where` get `tenantId` merged in (overriding any
+ *   caller-supplied value),
+ * - `create`/`createMany`/`upsert` get `tenantId` stamped into `data`,
+ * - `findUnique`/`update`/`delete` by bare id are rejected for tenant
+ *   models — use findFirst/updateMany with the scoped where instead, so an
+ *   id from another tenant can never be addressed directly.
+ */
+export function tenantScopedClient(tenantId: string) {
+  if (!tenantId) throw new Error('tenantScopedClient requires a tenantId');
+  return prisma.$extends({
+    name: 'tenant-scope',
+    query: {
+      $allModels: {
+        async $allOperations({ model, operation, args, query }) {
+          if (!(TENANT_OWNED_MODELS as readonly string[]).includes(model)) {
+            return query(args);
+          }
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const a: Record<string, any> = (args ?? {}) as Record<string, any>;
+          if (WHERE_OPERATIONS.has(operation)) {
+            a.where = { ...(a.where ?? {}), tenantId };
+          } else if (operation === 'create') {
+            a.data = { ...(a.data ?? {}), tenantId };
+          } else if (operation === 'createMany') {
+            const rows = Array.isArray(a.data) ? a.data : [a.data];
+            a.data = rows.map((row: Record<string, unknown>) => ({ ...row, tenantId }));
+          } else if (operation === 'upsert') {
+            a.where = { ...(a.where ?? {}), tenantId };
+            a.create = { ...(a.create ?? {}), tenantId };
+          } else if (['findUnique', 'findUniqueOrThrow', 'update', 'delete'].includes(operation)) {
+            throw new Error(
+              `${model}.${operation} is not allowed on tenant-owned models; ` +
+                'use a tenant-scoped findFirst/updateMany/deleteMany instead.',
+            );
+          }
+          return query(a as typeof args);
+        },
+      },
+    },
+  });
+}
+
+export type TenantScopedClient = ReturnType<typeof tenantScopedClient>;

@@ -15,7 +15,10 @@ async function bootstrap(): Promise<void> {
   app.setGlobalPrefix('api');
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
 
-  app.enableCors({ origin: env.WEB_ORIGIN, credentials: true });
+  app.enableCors({
+    origin: env.WEB_ORIGIN.split(',').map((o) => o.trim()),
+    credentials: true,
+  });
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

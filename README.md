@@ -92,6 +92,53 @@ tests and build against ephemeral Postgres + Redis on every push/PR.
   `libquery_engine-debian-openssl-3.0.x.so.node` into the `prisma` package
   folder too. Normal developer machines / CI do not need this.
 
+## Phase 1 — auth, tenancy, RBAC
+
+Endpoints (Swagger: http://localhost:4000/api/docs):
+
+| Method | Path                    | Auth                     | Notes                                                                                 |
+| ------ | ----------------------- | ------------------------ | ------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/auth/register` | public                   | Creates tenant + owner + default branch + seeded roles/permissions in one transaction |
+| POST   | `/api/v1/auth/login`    | public                   | Passport local; returns 15-min access JWT, sets httpOnly refresh cookie               |
+| POST   | `/api/v1/auth/refresh`  | refresh cookie           | Rotates refresh token; reuse of a rotated token revokes the whole family              |
+| POST   | `/api/v1/auth/logout`   | Bearer                   | Revokes refresh token, clears cookie                                                  |
+| GET    | `/api/v1/auth/me`       | Bearer                   | User, tenant, role, permissions, branches                                             |
+| GET    | `/api/v1/branches`      | Bearer                   | My tenant's branches (branch-assignment scoped)                                       |
+| POST   | `/api/v1/branches`      | Bearer + `branch.manage` | Create branch                                                                         |
+| GET    | `/api/v1/members`       | Bearer + `user.manage`   | List tenant members                                                                   |
+
+Rules: tenant context comes **only** from the JWT; tenant-owned models are
+accessed through the tenant-scoped Prisma client (`tenantScopedClient` in
+`packages/db`), which force-injects `tenantId` and rejects bare-id
+findUnique/update/delete. Access tokens live in web memory only (Zustand);
+the refresh token is an httpOnly cookie, stored hashed (SHA-256) in DB.
+Passwords are bcrypt-hashed (12 rounds). PostgreSQL RLS is deferred with a
+documented TODO in `packages/db/src/index.ts` (needs a non-owner DB role +
+pooler strategy per environment); isolation is enforced by the scoped
+client + cross-tenant integration tests meanwhile.
+
+Web: `/register`, `/login`, protected `/app` shell (refresh-on-load via cookie).
+
+Manual test:
+
+```bash
+# register a shop (saves refresh cookie to cookies.txt)
+curl -s -c cookies.txt -X POST http://localhost:4000/api/v1/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"shopName":"Rahim General Store","shopType":"GROCERY","ownerName":"Abdur Rahim","email":"owner@rahim.example","password":"a-strong-password"}'
+# use the returned accessToken:
+curl -s http://localhost:4000/api/v1/auth/me -H "Authorization: Bearer <accessToken>"
+curl -s http://localhost:4000/api/v1/branches -H "Authorization: Bearer <accessToken>"
+# rotate refresh token:
+curl -s -b cookies.txt -c cookies.txt -X POST http://localhost:4000/api/v1/auth/refresh
+```
+
+Integration tests (`apps/api/src/modules/auth/auth.integration.spec.ts`) run
+against the local DB when a root `.env` exists (skipped in CI): register,
+duplicate email, two-tenant isolation, login, refresh rotation + reuse
+revocation, RBAC deny + branch scoping for a cashier, logout, audit events.
+Created test tenants/users are cleaned up afterwards.
+
 ## Status
 
 Phase 0 (foundation scaffold) complete and verified 2026-12-24: install,
@@ -123,3 +170,9 @@ there): migration applied, `verify:infra --write-test` green including a
 real BullMQ job completed by the worker, `/api/v1/health/ready` reporting
 database+redis `ok`, web serving HTTP 200. Canonical local setup remains
 `docker compose up -d` on a developer machine.
+
+Phase 1 (tenancy, auth, RBAC) implemented and verified locally 2026-12-24:
+tenant provisioning transaction, Passport local+JWT, refresh rotation with
+reuse detection, RBAC + branch scoping, tenant-scoped Prisma client, audit
+log, branches/members endpoints, web login/register/app shell. Lint,
+typecheck, tests (incl. cross-tenant isolation) and production build green.
