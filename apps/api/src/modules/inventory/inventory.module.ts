@@ -185,7 +185,7 @@ export class InventoryService {
     const branch = await this.resolveBranch(user, dto.branchId);
     const product = await this.tenant(user).product.findFirst({
       where: { id: dto.productId },
-      select: { id: true, name: true, trackStock: true, isActive: true },
+      select: { id: true, name: true, trackStock: true, isActive: true, reorderLevel: true },
     });
     if (!product) throw new NotFoundException('Product not found');
     if (!product.trackStock) {
@@ -230,6 +230,21 @@ export class InventoryService {
           createdByMembershipId: user.membershipId,
         },
       });
+      // Phase 6: real low-stock event -> in-app notification (only when
+      // crossing down through the reorder level, so no spam on every adjust).
+      if (current > product.reorderLevel && balanceAfter <= product.reorderLevel) {
+        await tx.notification.create({
+          data: {
+            tenantId: user.tenantId,
+            type: 'LOW_STOCK',
+            title: `Low stock: ${product.name}`,
+            body: `${product.name} is down to ${balanceAfter} at this branch (reorder level ${product.reorderLevel}).`,
+            channel: 'IN_APP',
+            status: 'UNREAD',
+            metadata: { productId: product.id, branchId: branch.id, quantity: balanceAfter },
+          },
+        });
+      }
       await tx.auditLog.create({
         data: {
           tenantId: user.tenantId,

@@ -1,32 +1,73 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { LogOut, Plus, Store } from 'lucide-react';
+import {
+  Bell,
+  Building2,
+  Check,
+  ChevronDown,
+  ChevronsLeft,
+  ChevronsRight,
+  FolderTree,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  MonitorSmartphone,
+  Moon,
+  Package,
+  Plus,
+  Settings,
+  Store,
+  Sun,
+  Users,
+  X,
+} from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ROLE_LABELS } from '@shopmaster/shared';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
 const selectClass =
-  'flex h-9 rounded-md border border-input bg-background px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+  'flex h-9 max-w-[11rem] rounded-md border border-input bg-background px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-none';
 
 const NAV = [
-  { href: '/app', label: 'Overview' },
-  { href: '/app/products', label: 'Products & stock' },
-  { href: '/app/categories', label: 'Categories' },
-  { href: '/app/branches', label: 'Branches' },
-  { href: '/app/members', label: 'Members' },
-  { href: '/app/settings', label: 'Settings' },
-  { href: '/app/sessions', label: 'Sessions' },
+  { href: '/app', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/app/products', label: 'Products & stock', icon: Package },
+  { href: '/app/categories', label: 'Categories', icon: FolderTree },
+  { href: '/app/branches', label: 'Branches', icon: Building2 },
+  { href: '/app/members', label: 'Members', icon: Users },
+  { href: '/app/settings', label: 'Settings', icon: Settings },
+  { href: '/app/sessions', label: 'Sessions', icon: MonitorSmartphone },
 ];
 
+function useTheme() {
+  const [dark, setDark] = useState(false);
+  useEffect(() => {
+    setDark(document.documentElement.classList.contains('dark'));
+  }, []);
+  const toggle = () => {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.classList.toggle('dark', next);
+    try {
+      window.localStorage.setItem('shopmaster.theme', next ? 'dark' : 'light');
+    } catch {
+      // storage unavailable — theme still applies for this session
+    }
+  };
+  return { dark, toggle };
+}
+
 /**
- * Shared protected shell (Phase 5): business switcher (server verifies
- * membership and issues a new access token), branch switcher (selection
- * only — API re-validates branch assignment), nav and logout.
+ * Premium SaaS shell (Phase 6): collapsible sidebar (drawer on mobile),
+ * topbar with business switcher (server verifies membership and issues a
+ * new access token), branch selector (selection only — API re-validates),
+ * notifications bell backed by the real notifications API, profile menu,
+ * and light/dark mode persisted to localStorage.
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const ready = useProtected();
@@ -35,12 +76,27 @@ export function AppShell({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const branchId = useSessionStore((s) => s.branchId);
   const setBranch = useSessionStore((s) => s.setBranch);
+  const { dark, toggle: toggleTheme } = useTheme();
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [panel, setPanel] = useState<'notifications' | 'profile' | null>(null);
 
   const me = useQuery({ queryKey: ['me'], queryFn: api.me, enabled: ready });
   const businesses = useQuery({
     queryKey: ['businesses'],
     queryFn: api.businesses,
     enabled: ready,
+  });
+  const unread = useQuery({
+    queryKey: ['notifications', 'unread-count'],
+    queryFn: api.unreadNotificationCount,
+    enabled: ready,
+    refetchInterval: 60_000,
+  });
+  const notifications = useQuery({
+    queryKey: ['notifications', 'list'],
+    queryFn: () => api.notifications(1, 20),
+    enabled: ready && panel === 'notifications',
   });
 
   const switchBusiness = useMutation({
@@ -58,6 +114,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   const resend = useMutation({
     mutationFn: () => api.resendVerification(me.data!.user.email),
   });
+  const markRead = useMutation({
+    mutationFn: api.markNotificationRead,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] }),
+  });
+  const markAllRead = useMutation({
+    mutationFn: api.markAllNotificationsRead,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] }),
+  });
+
+  useEffect(() => {
+    setMobileOpen(false);
+    setPanel(null);
+  }, [pathname]);
 
   if (!ready || me.isLoading) {
     return (
@@ -76,135 +145,368 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   const { user, tenant, role, branches } = me.data;
-  const selectedBranch = branches.find((b) => b.id === branchId)?.id ?? branches[0]?.id ?? '';
+  const roleLabel = ROLE_LABELS[role] ?? role;
+  const unreadCount = unread.data?.unreadCount ?? 0;
+  const initials = user.fullName
+    .split(/\s+/)
+    .map((part) => part[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase();
 
-  return (
-    <div className="min-h-screen">
-      <header className="border-b">
-        <div className="mx-auto flex min-h-16 w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
-          <div className="flex items-center gap-3">
-            {tenant.logoUrl ? (
-              <img src={tenant.logoUrl} alt="" className="h-9 w-9 rounded-md object-cover" />
-            ) : (
-              <Store className="h-7 w-7 text-primary" aria-hidden />
-            )}
-            <div className="leading-tight">
-              <p className="font-semibold">{tenant.name}</p>
-              <p className="text-xs text-muted-foreground">
-                {tenant.businessType?.name ?? tenant.shopType} · {tenant.status} · {role}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="sr-only" htmlFor="business-switcher">
-              Switch business
-            </label>
-            <select
-              id="business-switcher"
-              className={selectClass}
-              value={tenant.id}
-              disabled={switchBusiness.isPending || !businesses.data}
-              onChange={(e) => {
-                if (e.target.value !== tenant.id) switchBusiness.mutate(e.target.value);
-              }}
-            >
-              {(businesses.data ?? []).map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.roleLabel})
-                </option>
-              ))}
-              {!businesses.data && <option value={tenant.id}>{tenant.name}</option>}
-            </select>
-            <Button asChild variant="outline" size="sm">
-              <Link href="/onboarding">
-                <Plus className="mr-1 h-4 w-4" aria-hidden /> Create business
-              </Link>
-            </Button>
-
-            <label className="sr-only" htmlFor="branch-switcher">
-              Switch branch
-            </label>
-            <select
-              id="branch-switcher"
-              className={selectClass}
-              value={selectedBranch}
-              onChange={(e) => setBranch(e.target.value)}
-            >
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                  {b.isMain ? ' (main)' : ''}
-                </option>
-              ))}
-            </select>
-
-            <div className="hidden text-right leading-tight lg:block">
-              <p className="text-sm font-medium">{user.fullName}</p>
-              <p className="text-xs text-muted-foreground">{user.email}</p>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => logout.mutate()}
-              disabled={logout.isPending}
-            >
-              <LogOut className="mr-2 h-4 w-4" aria-hidden />
-              Logout
-            </Button>
-          </div>
-        </div>
-        {switchBusiness.isError && (
-          <p
-            role="alert"
-            className="mx-auto w-full max-w-6xl px-4 pb-2 text-sm text-destructive sm:px-6"
-          >
-            {(switchBusiness.error as Error).message}
-          </p>
+  const sidebar = (
+    <div className="flex h-full flex-col">
+      <div className="flex h-16 items-center gap-3 border-b px-4">
+        {tenant.logoUrl ? (
+          <img src={tenant.logoUrl} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" />
+        ) : (
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <Store className="h-5 w-5" aria-hidden />
+          </span>
         )}
-      </header>
+        {!collapsed && (
+          <div className="min-w-0 leading-tight">
+            <p className="truncate font-semibold">{tenant.name}</p>
+            <p className="truncate text-xs text-muted-foreground">
+              {tenant.businessType?.name ?? tenant.shopType}
+            </p>
+          </div>
+        )}
+        <button
+          type="button"
+          aria-label="Close menu"
+          className="ml-auto rounded-md p-1.5 text-muted-foreground hover:bg-accent lg:hidden"
+          onClick={() => setMobileOpen(false)}
+        >
+          <X className="h-5 w-5" aria-hidden />
+        </button>
+      </div>
 
-      <nav className="border-b bg-muted/40">
-        <div className="mx-auto flex w-full max-w-6xl flex-wrap gap-1 px-4 py-2 sm:px-6">
-          {NAV.map((item) => (
+      <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Main">
+        {NAV.map((item) => {
+          const active =
+            item.href === '/app' ? pathname === '/app' : pathname.startsWith(item.href);
+          const Icon = item.icon;
+          return (
             <Link
               key={item.href}
               href={item.href}
-              className={
-                pathname === item.href
-                  ? 'rounded-md bg-background px-3 py-1.5 text-sm font-medium shadow-sm'
-                  : 'rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-background hover:text-foreground'
-              }
+              title={collapsed ? item.label : undefined}
+              className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+                active
+                  ? 'bg-primary/10 font-medium text-primary'
+                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+              } ${collapsed ? 'justify-center px-0' : ''}`}
             >
-              {item.label}
+              <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden />
+              {!collapsed && <span className="truncate">{item.label}</span>}
             </Link>
-          ))}
-        </div>
+          );
+        })}
       </nav>
 
-      <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8 sm:px-6">
-        {!user.emailVerified && (
-          <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40">
-            <p className="text-sm">
-              <span className="font-medium">Verify your email.</span> We sent a link to {user.email}
-              . Verification keeps account recovery secure.
-            </p>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => resend.mutate()}
-              disabled={resend.isPending || resend.isSuccess}
+      <div className="space-y-2 border-t p-3">
+        <Button asChild variant="outline" size="sm" className="w-full">
+          <Link href="/onboarding" title="Create business">
+            <Plus className="h-4 w-4 shrink-0" aria-hidden />
+            {!collapsed && <span className="ml-1">Create business</span>}
+          </Link>
+        </Button>
+        <button
+          type="button"
+          onClick={() => setCollapsed((v) => !v)}
+          className="hidden w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground lg:flex"
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        >
+          {collapsed ? (
+            <ChevronsRight className="h-4 w-4" aria-hidden />
+          ) : (
+            <>
+              <ChevronsLeft className="h-4 w-4" aria-hidden /> Collapse
+            </>
+          )}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-muted/30">
+      {/* Desktop sidebar */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 hidden border-r bg-sidebar text-sidebar-foreground transition-[width] lg:block ${
+          collapsed ? 'w-[4.5rem]' : 'w-64'
+        }`}
+      >
+        {sidebar}
+      </aside>
+      {/* Mobile drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          <button
+            type="button"
+            aria-label="Close menu"
+            className="absolute inset-0 bg-black/50"
+            onClick={() => setMobileOpen(false)}
+          />
+          <aside className="absolute inset-y-0 left-0 w-72 bg-sidebar text-sidebar-foreground shadow-xl">
+            {sidebar}
+          </aside>
+        </div>
+      )}
+
+      <div className={collapsed ? 'lg:pl-[4.5rem]' : 'lg:pl-64'}>
+        <header className="sticky top-0 z-30 border-b bg-background/85 backdrop-blur">
+          <div className="flex min-h-16 flex-wrap items-center gap-2 px-4 py-2 sm:px-6">
+            <button
+              type="button"
+              aria-label="Open menu"
+              className="rounded-md p-2 text-muted-foreground hover:bg-accent lg:hidden"
+              onClick={() => setMobileOpen(true)}
             >
-              {resend.isSuccess
-                ? 'Link sent'
-                : resend.isPending
-                  ? 'Sending…'
-                  : 'Resend verification'}
-            </Button>
-          </section>
-        )}
-        {children}
-      </main>
+              <Menu className="h-5 w-5" aria-hidden />
+            </button>
+            <div className="leading-tight lg:hidden">
+              <p className="font-semibold">{tenant.name}</p>
+              <p className="text-xs text-muted-foreground">{roleLabel}</p>
+            </div>
+
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <label className="sr-only" htmlFor="business-switcher">
+                Switch business
+              </label>
+              <select
+                id="business-switcher"
+                className={selectClass}
+                value={tenant.id}
+                disabled={switchBusiness.isPending || !businesses.data}
+                onChange={(e) => {
+                  if (e.target.value !== tenant.id) switchBusiness.mutate(e.target.value);
+                }}
+              >
+                {(businesses.data ?? []).map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.roleLabel})
+                  </option>
+                ))}
+                {!businesses.data && <option value={tenant.id}>{tenant.name}</option>}
+              </select>
+
+              <label className="sr-only" htmlFor="branch-switcher">
+                Switch branch
+              </label>
+              <select
+                id="branch-switcher"
+                className={selectClass}
+                value={branchId ?? ''}
+                onChange={(e) => setBranch(e.target.value || null)}
+              >
+                <option value="">All branches</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                    {b.isMain ? ' (main)' : ''}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+                className="rounded-md border border-input bg-background p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                {dark ? <Sun className="h-4 w-4" aria-hidden /> : <Moon className="h-4 w-4" aria-hidden />}
+              </button>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label={`Notifications${unreadCount ? ` (${unreadCount} unread)` : ''}`}
+                  onClick={() => setPanel(panel === 'notifications' ? null : 'notifications')}
+                  className="relative rounded-md border border-input bg-background p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  <Bell className="h-4 w-4" aria-hidden />
+                  {unreadCount > 0 && (
+                    <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-[11px] font-semibold text-destructive-foreground">
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  )}
+                </button>
+                {panel === 'notifications' && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Close notifications"
+                      className="fixed inset-0 z-40 cursor-default"
+                      onClick={() => setPanel(null)}
+                    />
+                    <div className="absolute right-0 z-50 mt-2 w-[min(22rem,90vw)] rounded-xl border bg-card shadow-lg">
+                      <div className="flex items-center justify-between border-b px-4 py-3">
+                        <p className="text-sm font-semibold">Notifications</p>
+                        {unreadCount > 0 && (
+                          <button
+                            type="button"
+                            className="text-xs font-medium text-primary hover:underline"
+                            onClick={() => markAllRead.mutate()}
+                            disabled={markAllRead.isPending}
+                          >
+                            Mark all read
+                          </button>
+                        )}
+                      </div>
+                      <div className="max-h-96 overflow-y-auto">
+                        {notifications.isLoading && (
+                          <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+                            Loading…
+                          </p>
+                        )}
+                        {notifications.isError && (
+                          <div className="px-4 py-6 text-center text-sm">
+                            <p className="text-destructive">Could not load notifications.</p>
+                            <button
+                              type="button"
+                              className="mt-2 font-medium text-primary hover:underline"
+                              onClick={() => notifications.refetch()}
+                            >
+                              Retry
+                            </button>
+                          </div>
+                        )}
+                        {notifications.data && notifications.data.items.length === 0 && (
+                          <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+                            No notifications yet. Low-stock and other shop events will appear here.
+                          </p>
+                        )}
+                        {notifications.data?.items.map((n) => (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => n.status === 'UNREAD' && markRead.mutate(n.id)}
+                            className={`block w-full border-b px-4 py-3 text-left last:border-b-0 hover:bg-accent/60 ${
+                              n.status === 'UNREAD' ? 'bg-primary/5' : ''
+                            }`}
+                          >
+                            <span className="flex items-start gap-2">
+                              {n.status === 'UNREAD' && (
+                                <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary" />
+                              )}
+                              <span className="min-w-0">
+                                <span className="block truncate text-sm font-medium">{n.title}</span>
+                                {n.body && (
+                                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                                    {n.body}
+                                  </span>
+                                )}
+                                <span className="mt-1 block text-[11px] text-muted-foreground">
+                                  {new Date(n.createdAt).toLocaleString('en-GB', {
+                                    timeZone: 'Asia/Dhaka',
+                                  })}
+                                </span>
+                              </span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label="User profile menu"
+                  onClick={() => setPanel(panel === 'profile' ? null : 'profile')}
+                  className="flex items-center gap-2 rounded-md border border-input bg-background py-1.5 pl-1.5 pr-2 hover:bg-accent"
+                >
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
+                    {initials || '?'}
+                  </span>
+                  <span className="hidden text-left leading-tight md:block">
+                    <span className="block max-w-[10rem] truncate text-sm font-medium">
+                      {user.fullName}
+                    </span>
+                    <span className="block text-xs text-muted-foreground">{roleLabel}</span>
+                  </span>
+                  <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden />
+                </button>
+                {panel === 'profile' && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Close profile menu"
+                      className="fixed inset-0 z-40 cursor-default"
+                      onClick={() => setPanel(null)}
+                    />
+                    <div className="absolute right-0 z-50 mt-2 w-64 rounded-xl border bg-card shadow-lg">
+                      <div className="border-b px-4 py-3">
+                        <p className="truncate text-sm font-semibold">{user.fullName}</p>
+                        <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                        <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                          <Check className="h-3 w-3" aria-hidden /> {roleLabel} · {tenant.name}
+                        </p>
+                      </div>
+                      <div className="p-2 text-sm">
+                        <Link
+                          href="/app/settings"
+                          className="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-accent"
+                        >
+                          <Settings className="h-4 w-4" aria-hidden /> Business settings
+                        </Link>
+                        <Link
+                          href="/app/sessions"
+                          className="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-accent"
+                        >
+                          <MonitorSmartphone className="h-4 w-4" aria-hidden /> Sessions & devices
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => logout.mutate()}
+                          disabled={logout.isPending}
+                          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-destructive hover:bg-destructive/10"
+                        >
+                          <LogOut className="h-4 w-4" aria-hidden /> Logout
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+          {switchBusiness.isError && (
+            <p role="alert" className="px-4 pb-2 text-sm text-destructive sm:px-6">
+              {(switchBusiness.error as Error).message}
+            </p>
+          )}
+        </header>
+
+        <main className="mx-auto w-full max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+          {!user.emailVerified && (
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40">
+              <p className="text-sm">
+                <span className="font-medium">Verify your email.</span> We sent a link to{' '}
+                {user.email}. Verification keeps account recovery secure.
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => resend.mutate()}
+                disabled={resend.isPending || resend.isSuccess}
+              >
+                {resend.isSuccess
+                  ? 'Link sent'
+                  : resend.isPending
+                    ? 'Sending…'
+                    : 'Resend verification'}
+              </Button>
+            </section>
+          )}
+          {children}
+        </main>
+      </div>
     </div>
   );
 }

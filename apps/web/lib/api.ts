@@ -248,7 +248,186 @@ export const api = {
       { method: 'POST', body: '{}' },
       true,
     ),
+
+  // ---------------------------------------------------- Phase 6 dashboard
+  dashboardSummary: (params: DashboardParams) =>
+    request<DashboardSummary>(`/dashboard/summary?${dashboardQs(params)}`, { method: 'GET' }, true),
+  salesAnalytics: (params: DashboardParams) =>
+    request<SalesAnalytics>(
+      `/dashboard/sales-analytics?${dashboardQs(params)}`,
+      { method: 'GET' },
+      true,
+    ),
+  topProducts: (params: DashboardParams & { limit?: number }) =>
+    request<TopProducts>(
+      `/dashboard/top-products?${dashboardQs(params)}&limit=${params.limit ?? 5}`,
+      { method: 'GET' },
+      true,
+    ),
+  paymentStatistics: (params: DashboardParams) =>
+    request<PaymentStatistics>(
+      `/dashboard/payment-statistics?${dashboardQs(params)}`,
+      { method: 'GET' },
+      true,
+    ),
+  recentTransactions: (params: DashboardParams & { limit?: number }) =>
+    request<RecentTransactions>(
+      `/dashboard/recent-transactions?${dashboardQs(params)}&limit=${params.limit ?? 10}`,
+      { method: 'GET' },
+      true,
+    ),
+  dashboardLowStock: (branchId?: string | null, limit = 10) =>
+    request<DashboardLowStock>(
+      `/dashboard/low-stock?limit=${limit}${branchId ? `&branchId=${branchId}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  notifications: (page = 1, pageSize = 20) =>
+    request<NotificationsResponse>(
+      `/notifications?page=${page}&pageSize=${pageSize}`,
+      { method: 'GET' },
+      true,
+    ),
+  unreadNotificationCount: () =>
+    request<{ unreadCount: number }>('/notifications/unread-count', { method: 'GET' }, true),
+  markNotificationRead: (id: string) =>
+    request<{ ok: true }>(`/notifications/${id}/read`, { method: 'PATCH', body: '{}' }, true),
+  markAllNotificationsRead: () =>
+    request<{ ok: true; updated: number }>(
+      '/notifications/read-all',
+      { method: 'POST', body: '{}' },
+      true,
+    ),
 };
+
+export type DashboardPreset = 'today' | 'yesterday' | 'last7' | 'last30' | 'custom';
+
+export interface DashboardParams {
+  preset: DashboardPreset;
+  from?: string;
+  to?: string;
+  branchId?: string | null;
+}
+
+function dashboardQs(params: DashboardParams): string {
+  const qs = new URLSearchParams({ preset: params.preset });
+  if (params.preset === 'custom' && params.from && params.to) {
+    qs.set('from', params.from);
+    qs.set('to', params.to);
+  }
+  if (params.branchId) qs.set('branchId', params.branchId);
+  return qs.toString();
+}
+
+export interface DashboardRange {
+  preset: DashboardPreset;
+  from: string;
+  to: string;
+  timezone: string;
+  startUtc: string;
+  endUtc: string;
+  branchId: string | null;
+}
+
+/** Money fields are taka strings with 2dp, e.g. "1234.50" (see README Phase 6). */
+export interface DashboardSummary {
+  range: DashboardRange;
+  metrics: {
+    totalSales: string;
+    totalRevenue: string;
+    collectedAmount: string;
+    totalExpenses: string;
+    cogs: string;
+    netProfit: string;
+    totalOrders: number;
+    totalProducts: number;
+    lowStockCount: number;
+  };
+  deltas: {
+    totalSales: number | null;
+    totalRevenue: number | null;
+    totalExpenses: number | null;
+    netProfit: number | null;
+    totalOrders: number | null;
+  };
+}
+
+export interface SalesAnalytics {
+  range: DashboardRange;
+  bucket: 'day' | 'week';
+  points: {
+    date: string;
+    salesTotal: string;
+    revenueTotal: string;
+    orders: number;
+    expenses: string;
+  }[];
+}
+
+export interface TopProducts {
+  range: DashboardRange;
+  items: {
+    productId: string;
+    name: string;
+    sku: string | null;
+    unitShortCode: string | null;
+    quantitySold: number;
+    revenue: string;
+  }[];
+}
+
+export interface PaymentStatistics {
+  range: DashboardRange;
+  totalIn: string;
+  totalOut: string;
+  outCount: number;
+  items: { method: string; amount: string; count: number; sharePercent: number }[];
+}
+
+export interface RecentTransactions {
+  range: DashboardRange;
+  items: {
+    id: string;
+    type: 'SALE' | 'PAYMENT_IN' | 'PAYMENT_OUT' | 'EXPENSE';
+    label: string;
+    amount: string;
+    at: string;
+    branch: { id: string; name: string } | null;
+    meta: string | null;
+  }[];
+}
+
+export interface DashboardLowStock {
+  branchId: string | null;
+  count: number;
+  items: {
+    productId: string;
+    name: string;
+    sku: string | null;
+    reorderLevel: number;
+    quantity: number;
+    branch: { id: string; name: string };
+  }[];
+}
+
+export interface AppNotification {
+  id: string;
+  type: string;
+  title: string;
+  body: string | null;
+  status: string;
+  metadata: Record<string, unknown> | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface NotificationsResponse {
+  items: AppNotification[];
+  total: number;
+  unreadCount: number;
+  page: number;
+  pageSize: number;
+}
 
 export interface SessionInfo {
   familyId: string;

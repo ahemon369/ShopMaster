@@ -331,6 +331,72 @@ email delivery verification (needs SMTP credentials); custom role creation
 (roles are seeded per tenant, permissions editable in DB); tenant
 subdomains.
 
+## Phase 6 — dashboard with real analytics
+
+Premium SaaS shell (collapsible sidebar, mobile drawer, topbar with business
+switcher + branch selector incl. "All branches", notifications bell, profile
+menu, light/dark mode persisted in `localStorage` key `shopmaster.theme`,
+applied pre-paint to avoid flash) and a dashboard at `/app` whose **every
+widget is a live PostgreSQL aggregate** — there are no hardcoded/demo
+statistics; a new shop shows honest zeros and empty states. Each widget has
+loading, error-with-retry and empty states. Date filters: Today, Yesterday,
+Last 7 days, Last 30 days, Custom range (max 366 days).
+
+Endpoints (all `dashboard.view`, tenant from JWT, optional `branchId`
+validated against branch assignment; query `preset=today|yesterday|last7|last30|custom&from=YYYY-MM-DD&to=YYYY-MM-DD&branchId=`):
+
+- `GET /dashboard/summary` — KPI metrics + % deltas vs the immediately
+  preceding period of equal length (`null` when the previous value is 0).
+- `GET /dashboard/sales-analytics` — zero-filled daily series (sales,
+  revenue, orders, expenses); ranges over 62 days bucket into consecutive
+  7-day buckets labelled by bucket start.
+- `GET /dashboard/top-products?limit=5` — by quantity sold, with revenue.
+- `GET /dashboard/payment-statistics` — payments received grouped by method
+  (cash/bKash/Nagad/Rocket/card/bank/credit) with share %, plus total paid out.
+- `GET /dashboard/recent-transactions?limit=10` — merged sales + payments +
+  expenses, newest first.
+- `GET /dashboard/low-stock?limit=10` — tracked products at/below reorder
+  level per allowed branch (missing stock row counts as 0).
+- `GET /notifications`, `GET /notifications/unread-count`,
+  `PATCH /notifications/:id/read`, `POST /notifications/read-all` — in-app
+  notifications, tenant-wide or targeted at the caller. Real events only:
+  a stock adjustment that crosses a product down through its reorder level
+  creates a `LOW_STOCK` notification; nothing is generated speculatively.
+
+**Metric definitions.** Counted sales: `COMPLETED` or `PARTIALLY_RETURNED`,
+not soft-deleted (draft/cancelled/fully-returned excluded everywhere).
+
+| Metric | Definition |
+| --- | --- |
+| Total Sales | `SUM(Sale.subtotal)` — gross, before discount |
+| Total Revenue | `SUM(Sale.totalAmount)` — net of discount, incl. tax |
+| Collected | `SUM(Payment.amount)` where direction `IN` |
+| Total Expenses | `SUM(Expense.amount)` (branch-less overhead counts in all-branches view, excluded when one branch is singled out) |
+| Net Profit | Total Revenue − COGS − Total Expenses, COGS = `SUM(SaleItem.quantity × costPrice)` |
+| Total Orders | Count of counted sales |
+| Total Products | Active products (not date-filtered) |
+
+**Dates & money.** Ranges are Asia/Dhaka business days converted to UTC
+instants (a sale at 00:30 Dhaka counts that Dhaka day). Money in dashboard
+responses is a taka string with 2dp (`"1234.50"`); counts are numbers.
+Payments have no branch column, so branch-filtered payment figures attribute
+through the linked sale.
+
+`dashboard.view` is now granted by default to Manager, Cashier, Inventory
+Manager, Accountant and Viewer as well as Owner/Admin/Employee (data
+migration `20261224060000_phase6_dashboard_permission_grants` backfills
+existing tenants' system roles; no schema change).
+
+Manual test: login → Dashboard shows zeros for a fresh shop → add products
+with opening stock (low-stock alert appears when at/below reorder level;
+adjusting stock down through the level creates a bell notification) →
+switch date presets/custom range and branch selector → toggle dark mode in
+the topbar → resize to mobile for the drawer menu. Swagger: `/api/docs`
+(dashboard, notifications tags).
+
+Deferred: POS/sale creation UI (sales rows arrive with the POS phase;
+dashboard already aggregates them), notification preferences, chart export.
+
 ## Status
 
 Phase 0 (foundation scaffold) complete and verified 2026-12-24: install,

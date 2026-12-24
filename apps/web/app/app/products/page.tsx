@@ -2,10 +2,10 @@
 
 import { formatBDT, parseTakaToPoisha } from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, PackagePlus, Search } from 'lucide-react';
-import Link from 'next/link';
+import { PackagePlus, Search } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { z } from 'zod';
+import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -151,27 +151,11 @@ export default function ProductsPage() {
   }
 
   return (
-    <div className="min-h-screen">
-      <header className="border-b">
-        <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <Button variant="ghost" size="sm" asChild>
-              <Link href="/app">
-                <ArrowLeft className="mr-1 h-4 w-4" aria-hidden /> Overview
-              </Link>
-            </Button>
-            <h1 className="text-lg font-semibold">Products &amp; stock</h1>
-          </div>
-          <Link
-            href="/app/categories"
-            className="text-sm text-muted-foreground hover:text-foreground"
-          >
-            Categories
-          </Link>
-        </div>
-      </header>
-
-      <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8 sm:px-6">
+    <AppShell>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Products &amp; stock</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Catalog, branch stock and adjustments. Stock changes are written to the append-only ledger.</p>
+      </div>
         {formError && (
           <p className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
             {formError}
@@ -399,7 +383,6 @@ export default function ProductsPage() {
             )}
           </div>
         </section>
-      </main>
-    </div>
+    </AppShell>
   );
 }

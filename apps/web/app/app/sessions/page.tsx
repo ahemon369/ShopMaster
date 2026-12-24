@@ -1,8 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MonitorSmartphone } from 'lucide-react';
-import Link from 'next/link';
+import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
 import { useProtected } from '@/lib/use-protected';
@@ -36,19 +35,11 @@ export default function SessionsPage() {
   }
 
   return (
-    <div className="min-h-screen">
-      <header className="border-b">
-        <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <MonitorSmartphone className="h-7 w-7 text-primary" aria-hidden />
-            <p className="font-semibold">Sessions &amp; devices</p>
-          </div>
-          <Link href="/app" className="text-sm text-primary underline-offset-4 hover:underline">
-            Back to overview
-          </Link>
-        </div>
-      </header>
-      <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8 sm:px-6">
+    <AppShell>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Sessions &amp; devices</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Each login is a session. Revoking signs that device out immediately.</p>
+      </div>
         <section className="rounded-lg border bg-card p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -114,7 +105,6 @@ export default function SessionsPage() {
             <p className="mt-4 text-sm text-muted-foreground">No active sessions found.</p>
           )}
         </section>
-      </main>
-    </div>
+    </AppShell>
   );
 }

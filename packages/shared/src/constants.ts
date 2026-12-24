@@ -74,6 +74,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
   OWNER: PERMISSIONS,
   ADMIN: PERMISSIONS,
   MANAGER: [
+    'dashboard.view',
     'branch.manage',
     'product.view',
     'product.create',
@@ -99,6 +100,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'audit.view',
   ],
   CASHIER: [
+    'dashboard.view',
     'product.view',
     'inventory.view',
     'sale.create',
@@ -108,6 +110,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'customer.credit.collect',
   ],
   INVENTORY_OFFICER: [
+    'dashboard.view',
     'product.view',
     'product.create',
     'product.update',
@@ -119,6 +122,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'supplier.manage',
   ],
   ACCOUNTANT: [
+    'dashboard.view',
     'product.view',
     'inventory.view',
     'purchase.view',
@@ -135,6 +139,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
   // Minimal role (Phase 4): can sign in and see the dashboard shell only.
   EMPLOYEE: ['dashboard.view'],
   VIEWER: [
+    'dashboard.view',
     'product.view',
     'inventory.view',
     'purchase.view',
