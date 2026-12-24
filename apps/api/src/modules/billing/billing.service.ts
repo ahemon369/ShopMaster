@@ -14,6 +14,7 @@ import {
 import { randomBytes } from 'node:crypto';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { currentSubscription, usageCounts } from '../../common/plan-limits';
+import { ttlCached } from '../../common/ttl-cache';
 import { NotificationService } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { GatewaysService, gatewayNotConfigured, type VerifiedPayment } from './gateways';
@@ -106,12 +107,15 @@ export class BillingService {
   }
 
   async listPlans() {
-    await this.ensurePlans();
-    const rows = await this.prisma.db.subscriptionPlan.findMany({
-      where: { isActive: true },
-      orderBy: { sortOrder: 'asc' },
+    // Phase 15: public reference data cached 60s (plan edits invalidate).
+    return ttlCached('plans', 60_000, async () => {
+      await this.ensurePlans();
+      const rows = await this.prisma.db.subscriptionPlan.findMany({
+        where: { isActive: true },
+        orderBy: { sortOrder: 'asc' },
+      });
+      return rows.map(serializePlan);
     });
-    return rows.map(serializePlan);
   }
 
   /** Latest subscription; legacy tenants without one get a trial lazily. */

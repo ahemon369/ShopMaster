@@ -1325,3 +1325,18 @@ resolution, provisional offline receipt (no fake invoice number).
 Migration `20261224120000_phase14_offline_pos` applied locally;
 164 tests green (126 prior + 9 backend offline integration + 29 web
 offline/cached-session unit tests).
+
+Phase 15 (security & quality review) completed 2026-12-24: full audit in
+[`docs/SECURITY_REVIEW.md`](docs/SECURITY_REVIEW.md) — **not yet
+production-ready** (cloud deploy, gateway sandbox verification, SMTP,
+backups/monitoring, dependency audit and pen test still outstanding).
+Fixes: Redis fail-fast clients (outage no longer hangs requests),
+API+web security headers/CSP, CSV formula-injection sanitization,
+production env hardening (weak/placeholder JWT secrets refuse boot),
+global + expensive-endpoint throttling, CSRF Origin check on refresh,
+body-size limits with proper 413s, Swagger off in production,
+timing-safe gateway hash compare, audit-metadata secret redaction,
+binary-upload rejection, price bounds, public reference-data caching,
+hot-path index migration `20261224130000_phase15_security_perf_indexes`.
+New 12-test security integration suite (IDOR matrix, headers, CORS,
+CSRF, validation, CSV/XSS, payload, throttle); 177 tests green.

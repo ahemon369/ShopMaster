@@ -18,8 +18,27 @@ export function redisOptions(): RedisOptions {
   };
 }
 
-export function createRedisConnection(redisUrl: string, label: string): IORedis {
-  const connection = new IORedis(redisUrl, redisOptions());
+export function createRedisConnection(
+  redisUrl: string,
+  label: string,
+  options: { failFast?: boolean } = {},
+): IORedis {
+  // Phase 15: failFast clients (rate limiting, health) must error quickly
+  // when Redis is down so callers' fail-open handling actually engages.
+  // The BullMQ defaults (offline queue + unlimited retries) would hang
+  // request handlers indefinitely during a Redis outage — observed live.
+  const connection = new IORedis(
+    redisUrl,
+    options.failFast
+      ? {
+          ...redisOptions(),
+          enableOfflineQueue: false,
+          maxRetriesPerRequest: 1,
+          connectTimeout: 1_000,
+          commandTimeout: 1_000,
+        }
+      : redisOptions(),
+  );
   connection.on('error', (err: Error) => {
     // Log and keep running: ioredis reconnects with backoff. Never log the URL.
     console.error(`[redis:${label}] connection error: ${err.message}`);

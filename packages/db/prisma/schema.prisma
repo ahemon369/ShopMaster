@@ -216,6 +216,7 @@ model Membership {
   @@unique([tenantId, userId])
   @@index([tenantId, status])
   @@index([userId])
+  @@index([roleId])
 }
 
 /// An outlet/warehouse of a tenant. Stock and sales are branch-scoped.
@@ -333,6 +334,8 @@ model AuditLog {
 
   @@index([tenantId, createdAt])
   @@index([actorUserId, createdAt])
+  @@index([tenantId, entityType, entityId, createdAt])
+  @@index([tenantId, action, createdAt])
 }
 
 // ---------------------------------------------------------------------------
@@ -529,6 +532,7 @@ model StockMovement {
   @@index([tenantId, productId, createdAt])
   @@index([tenantId, variantId, createdAt])
   @@index([tenantId, createdAt])
+  @@index([tenantId, referenceType, referenceId])
 }
 
 // ---------------------------------------------------------------------------
@@ -913,8 +917,9 @@ model Sale {
   @@index([tenantId, status, soldAt])
   @@index([tenantId, customerId, soldAt])
   @@index([tenantId, deviceId])
-  @@index([tenantId, paymentStatus])
+  @@index([tenantId, paymentStatus, soldAt])
   @@index([tenantId, deletedAt])
+  @@index([tenantId, cashierMembershipId, soldAt])
 }
 
 enum SalePriceType {
@@ -1288,6 +1293,8 @@ model BillingPayment {
   @@index([tenantId, status, createdAt])
   @@index([gateway, status, createdAt])
   @@index([subscriptionId])
+  @@index([invoiceId])
+  @@index([gatewayTxnId])
 }
 
 model Notification {
@@ -1322,6 +1329,7 @@ model Notification {
   @@index([tenantId, userId, status, createdAt])
   @@index([tenantId, type, createdAt])
   @@index([tenantId, severity, status, createdAt])
+  @@index([tenantId, entityType, entityId])
 }
 
 /// Phase 13 per-type notification preferences. userId null = tenant

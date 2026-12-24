@@ -122,18 +122,21 @@ export class CreateProductDto {
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(2000000000)
   costPricePoisha?: number;
 
   @ApiPropertyOptional({ description: 'Integer poisha (৳1 = 100)', example: 48000 })
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(2000000000)
   salePricePoisha?: number;
 
   @ApiPropertyOptional({ description: 'Wholesale price, integer poisha (Phase 8)' })
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(2000000000)
   wholesalePricePoisha?: number;
 
   @ApiPropertyOptional({ description: 'Primary image http(s) URL (Phase 8)' })
@@ -235,18 +238,21 @@ export class UpdateProductDto {
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(2000000000)
   costPricePoisha?: number;
 
   @ApiPropertyOptional({ description: 'Integer poisha' })
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(2000000000)
   salePricePoisha?: number;
 
   @ApiPropertyOptional({ nullable: true, description: 'Wholesale price poisha; null clears' })
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(2000000000)
   wholesalePricePoisha?: number | null;
 
   @ApiPropertyOptional({ nullable: true, description: 'Primary image http(s) URL; null clears' })
@@ -404,18 +410,21 @@ export class CreateVariantDto {
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(2000000000)
   salePricePoisha?: number;
 
   @ApiPropertyOptional({ description: 'Cost price override, integer poisha' })
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(2000000000)
   costPricePoisha?: number;
 
   @ApiPropertyOptional({ description: 'Wholesale price override, integer poisha' })
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(2000000000)
   wholesalePricePoisha?: number;
 
   @ApiPropertyOptional({ default: 0 })
@@ -471,18 +480,21 @@ export class UpdateVariantDto {
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(2000000000)
   salePricePoisha?: number | null;
 
   @ApiPropertyOptional({ nullable: true, description: 'null clears the override' })
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(2000000000)
   costPricePoisha?: number | null;
 
   @ApiPropertyOptional({ nullable: true, description: 'null clears the override' })
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(2000000000)
   wholesalePricePoisha?: number | null;
 
   @ApiPropertyOptional()

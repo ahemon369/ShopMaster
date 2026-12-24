@@ -56,8 +56,19 @@ export class HealthService {
 
   private async checkRedis(redisUrl?: string): Promise<DependencyStatus> {
     if (!redisUrl) return 'not_configured';
-    const connection = createRedisConnection(redisUrl, 'health');
+    const connection = createRedisConnection(redisUrl, 'health', { failFast: true });
     try {
+      // failFast disables the offline queue, so wait for the socket to be
+      // ready before pinging (bounded by the same timeout).
+      if (connection.status !== 'ready') {
+        await withTimeout(
+          new Promise<void>((resolve, reject) => {
+            connection.once('ready', () => resolve());
+            connection.once('error', (err: Error) => reject(err));
+          }),
+          CHECK_TIMEOUT_MS,
+        );
+      }
       const pong = await withTimeout(connection.ping(), CHECK_TIMEOUT_MS);
       return pong === 'PONG' ? 'ok' : 'error';
     } catch {

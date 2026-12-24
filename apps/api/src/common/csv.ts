@@ -67,7 +67,13 @@ export function parseCsv(text: string): string[][] {
 
 export function csvEscape(value: unknown): string {
   if (value === null || value === undefined) return '';
-  const s = String(value);
+  let s = String(value);
+  // CSV formula injection (Phase 15): spreadsheet apps execute cells
+  // starting with = + - @ (or tab/CR before them). Neutralize string
+  // cells only — real numbers (incl. negatives) stay numeric.
+  if (typeof value === 'string' && /^[\t\r ]*[=+\-@]/.test(s)) {
+    s = `'${s}`;
+  }
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   Param,
@@ -16,6 +17,7 @@ import type { Request, Response } from 'express';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { CurrentUser } from '../../common/auth/decorators';
 import { JwtAuthGuard, OptionalJwtAuthGuard, SuperAdminGuard } from '../../common/auth/guards';
+import { assertAllowedOrigin } from '../../common/security';
 import {
   AcceptInvitationDto,
   ForgotPasswordDto,
@@ -96,6 +98,12 @@ export class AuthController {
     description: 'Reuse of an already-rotated token revokes the whole token family.',
   })
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    // Phase 15 CSRF: cookie-authenticated endpoint — browser Origin (when
+    // present) must be an allowed web origin. SameSite=Lax is the first
+    // line; this also stops same-site subdomain abuse.
+    if (!assertAllowedOrigin(req, loadEnv().WEB_ORIGIN)) {
+      throw new ForbiddenException('Cross-origin refresh rejected');
+    }
     const result = await this.auth.refresh(readCookie(req, REFRESH_COOKIE), {
       ipAddress: req.ip,
       userAgent: req.headers['user-agent'],

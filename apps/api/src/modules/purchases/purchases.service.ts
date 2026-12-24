@@ -514,8 +514,13 @@ export class PurchasesService {
       if (qty <= 0) continue;
       const product = await tx.product.findUnique({
         where: { id: item.productId },
-        select: { trackStock: true, trackBatchExpiry: true, trackSerial: true, warrantyMonths: true },
+        select: { tenantId: true, trackStock: true, trackBatchExpiry: true, trackSerial: true, warrantyMonths: true },
       });
+      // Phase 15 defense-in-depth: item was tenant-validated at PO
+      // creation, but never trust a stored FK across tenants.
+      if (product && product.tenantId !== user.tenantId) {
+        throw new NotFoundException('Product not found');
+      }
       if (product?.trackStock) {
         const { after } = await applyStockDelta(tx, {
           tenantId: user.tenantId,
@@ -1064,8 +1069,11 @@ export class PurchasesService {
         const item = byId.get(itemId)!;
         const product = await tx.product.findUnique({
           where: { id: item.productId },
-          select: { trackStock: true, trackBatchExpiry: true, trackSerial: true },
+          select: { tenantId: true, trackStock: true, trackBatchExpiry: true, trackSerial: true },
         });
+        if (product && product.tenantId !== user.tenantId) {
+          throw new NotFoundException('Product not found');
+        }
         if (product?.trackStock) {
           const { after: balanceAfter } = await applyStockDelta(tx, {
             tenantId: user.tenantId,

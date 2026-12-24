@@ -27,7 +27,26 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let message = 'Internal server error';
     let details: unknown;
 
-    if (exception instanceof HttpException) {
+    // Phase 15: body-parser errors (payload too large / malformed JSON)
+    // are client errors, not 500s.
+    const rawStatus =
+      exception && typeof exception === 'object'
+        ? ((exception as { status?: number; statusCode?: number }).status ??
+          (exception as { statusCode?: number }).statusCode)
+        : undefined;
+    const rawType =
+      exception && typeof exception === 'object'
+        ? (exception as { type?: string }).type
+        : undefined;
+    if (rawStatus === 413 || rawType === 'entity.too.large') {
+      status = HttpStatus.PAYLOAD_TOO_LARGE;
+      code = 'PAYLOAD_TOO_LARGE';
+      message = 'Request payload too large';
+    } else if (rawType === 'entity.parse.failed' || exception instanceof SyntaxError) {
+      status = HttpStatus.BAD_REQUEST;
+      code = 'MALFORMED_JSON';
+      message = 'Malformed JSON body';
+    } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const body = exception.getResponse();
       if (typeof body === 'string') {

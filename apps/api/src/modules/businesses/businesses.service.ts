@@ -10,6 +10,7 @@ import {
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { ensureBusinessTypes, provisionBusiness } from '../../common/provisioning';
 import { tenantFeatures } from '../../common/features';
+import { ttlCached } from '../../common/ttl-cache';
 import { PrismaService } from '../prisma/prisma.service';
 import type { CreateBusinessDto, UpdateBusinessDto } from './businesses.dto';
 
@@ -65,6 +66,12 @@ export class BusinessesService {
 
   /** Public category list for onboarding (canonical 11, shared order). */
   async listBusinessTypes() {
+    // Phase 15: public reference data — 60s in-process cache so an
+    // unauthenticated endpoint does not run seed writes per request.
+    return ttlCached('business-types', 60_000, () => this.loadBusinessTypes());
+  }
+
+  private async loadBusinessTypes() {
     const ids = await ensureBusinessTypes(this.prisma.db);
     const rows = await this.prisma.db.businessType.findMany({
       where: { id: { in: [...ids.values()] }, isActive: true },

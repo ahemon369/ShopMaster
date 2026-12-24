@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { GlobalThrottleGuard } from './common/throttle.guard';
 import { BillingModule } from './modules/billing/billing.module';
 import { AccountingModule } from './modules/accounting/accounting.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -41,5 +43,6 @@ import { SpecializedModule } from './modules/specialized/specialized.module';
     NotificationsModule,
     ReportsModule,
   ],
+  providers: [{ provide: APP_GUARD, useClass: GlobalThrottleGuard }],
 })
 export class AppModule {}

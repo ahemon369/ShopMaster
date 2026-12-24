@@ -2,6 +2,7 @@ import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { loadEnv } from '@shopmaster/config';
 import {
   createHash,
+  timingSafeEqual,
   createSign,
   privateDecrypt,
   publicEncrypt,
@@ -99,7 +100,10 @@ export function verifySslCommerzHash(
   const expected = createHash('md5')
     .update(sorted + createHash('md5').update(storePassword).digest('hex'))
     .digest('hex');
-  return expected === verifySign;
+  // Phase 15: constant-time comparison of the callback signature.
+  const a = Buffer.from(expected);
+  const b = Buffer.from(verifySign);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function pem(key: string, kind: 'PUBLIC' | 'PRIVATE'): string {

@@ -6,6 +6,7 @@ import { loadEnv } from '@shopmaster/config';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
+import { applyHttpSecurity } from './common/security';
 
 async function bootstrap(): Promise<void> {
   const env = loadEnv();
@@ -14,6 +15,12 @@ async function bootstrap(): Promise<void> {
   // API versioning: /api/v1/... (URI versioning, default version 1).
   app.setGlobalPrefix('api');
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
+
+  // Phase 15: headers, body limits, trust-proxy (see common/security.ts).
+  applyHttpSecurity(app, {
+    trustProxyHops: env.TRUST_PROXY_HOPS,
+    production: env.NODE_ENV === 'production',
+  });
 
   app.enableCors({
     origin: env.WEB_ORIGIN.split(',').map((o) => o.trim()),
@@ -40,8 +47,11 @@ async function bootstrap(): Promise<void> {
     .setVersion('1.0')
     .addBearerAuth()
     .build();
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('api/docs', app, document);
+  // Phase 15: do not publish the full API map in production by default.
+  if (env.NODE_ENV !== 'production' || process.env.ENABLE_SWAGGER === 'true') {
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('api/docs', app, document);
+  }
 
   await app.listen(env.PORT);
   Logger.log(`ShopMaster API listening on http://localhost:${env.PORT}/api/v1`, 'Bootstrap');

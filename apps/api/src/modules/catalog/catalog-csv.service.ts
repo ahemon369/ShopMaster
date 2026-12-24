@@ -135,6 +135,12 @@ export class ProductCsvService {
     if (!file?.buffer?.length) {
       throw new BadRequestException('Multipart file field "file" with a CSV is required');
     }
+    // Phase 15 upload hardening: reject binary payloads masquerading as CSV
+    // (NUL bytes never occur in UTF-8 CSV text). Size (10MB) and row caps
+    // are enforced by the interceptor / MAX_IMPORT_ROWS.
+    if (file.buffer.includes(0)) {
+      throw new BadRequestException('Uploaded file is not a text CSV');
+    }
     const parsed = parseCsv(file.buffer.toString('utf8'));
     if (parsed.length === 0) throw new BadRequestException('CSV file is empty');
     const headers = parsed[0]!.map((h) => h.trim().toLowerCase());

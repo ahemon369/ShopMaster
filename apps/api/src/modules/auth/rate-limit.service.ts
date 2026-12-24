@@ -35,7 +35,7 @@ export class RateLimitService implements OnModuleDestroy {
       }
       return null;
     }
-    this.redis ??= createRedisConnection(url, 'rate-limit');
+    this.redis ??= createRedisConnection(url, 'rate-limit', { failFast: true });
     return this.redis;
   }
 
@@ -94,6 +94,36 @@ export class RateLimitService implements OnModuleDestroy {
       await redis.del(this.loginKey(ip, email));
     } catch {
       /* fail-open */
+    }
+  }
+
+  /**
+   * Phase 15 generic fixed-window limiter used by the global throttle
+   * guard. Env knobs read per call: API_RATE_LIMIT_MAX (default 3000/min
+   * per IP — an abuse ceiling, not a UX limit) and
+   * API_EXPENSIVE_RATE_LIMIT_MAX (default 120/min for export/import/
+   * reports/snapshot/run-checks/callback paths).
+   */
+  async assertWindowLimit(bucket: string, ip: string | undefined): Promise<void> {
+    const redis = this.client();
+    if (!redis) return;
+    const expensive = bucket === 'expensive';
+    const max = this.knob(
+      expensive ? 'API_EXPENSIVE_RATE_LIMIT_MAX' : 'API_RATE_LIMIT_MAX',
+      expensive ? 120 : 3000,
+    );
+    const windowSeconds = this.knob('API_RATE_LIMIT_WINDOW_SECONDS', 60);
+    try {
+      const key = `rl:api:${bucket}:${ip ?? 'unknown'}`;
+      const count = await redis.incr(key);
+      if (count === 1) await redis.expire(key, windowSeconds);
+      if (count > max) {
+        const ttl = await redis.ttl(key);
+        throw this.tooMany(ttl > 0 ? ttl : windowSeconds);
+      }
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      this.logger.warn(`api rate limit check failed (fail-open): ${(err as Error).message}`);
     }
   }
 

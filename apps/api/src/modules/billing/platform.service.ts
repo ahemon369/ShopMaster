@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { normalizeLimits } from '@shopmaster/shared';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { usageCounts } from '../../common/plan-limits';
+import { invalidateTtlCache } from '../../common/ttl-cache';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   BillingService,
@@ -419,6 +420,7 @@ export class PlatformService {
           `Cannot create plan: ${e?.code === 'P2002' ? 'code already exists' : e?.message}`,
         );
       });
+    invalidateTtlCache('plans');
     await this.audit(admin, 'platform.plan_created', 'SubscriptionPlan', row.id, undefined, {
       code: row.code,
     });
@@ -432,6 +434,7 @@ export class PlatformService {
       .update({ where: { id }, data })
       .catch(() => null);
     if (!row) throw new NotFoundException('Plan not found');
+    invalidateTtlCache('plans');
     await this.audit(admin, 'platform.plan_updated', 'SubscriptionPlan', id, undefined, {
       fields: Object.keys(dto),
     });
@@ -442,6 +445,7 @@ export class PlatformService {
       .update({ where: { id }, data: { isActive: false } })
       .catch(() => null);
     if (!row) throw new NotFoundException('Plan not found');
+    invalidateTtlCache('plans');
     await this.audit(admin, 'platform.plan_deactivated', 'SubscriptionPlan', id);
     return serializePlan(row);
   }
