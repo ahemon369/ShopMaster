@@ -18,9 +18,11 @@
   "scripts": {
     "build": "pnpm -r build",
     "build:packages": "pnpm --filter @shopmaster/shared --filter @shopmaster/config --filter @shopmaster/db build",
+    "build:web": "pnpm --filter @shopmaster/shared build && pnpm --filter @shopmaster/web build",
     "db:deploy": "pnpm --filter @shopmaster/db db:deploy",
     "db:generate": "pnpm --filter @shopmaster/db db:generate",
     "db:migrate": "pnpm --filter @shopmaster/db db:migrate",
+    "db:seed": "pnpm --filter @shopmaster/db db:seed",
     "db:studio": "pnpm --filter @shopmaster/db db:studio",
     "dev": "pnpm build:packages && pnpm -r --parallel --filter @shopmaster/web --filter @shopmaster/api dev",
     "dev:api": "pnpm --filter @shopmaster/api dev",
@@ -32,7 +34,6 @@
     "test": "pnpm -r test",
     "test:e2e": "playwright test",
     "typecheck": "pnpm -r typecheck",
-    "build:web": "pnpm --filter @shopmaster/shared build && pnpm --filter @shopmaster/web build",
     "verify:infra": "node --env-file-if-exists=.env apps/worker/scripts/verify-infra.mjs"
   },
   "version": "0.1.0"

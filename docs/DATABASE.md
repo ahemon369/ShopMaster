@@ -1,0 +1,534 @@
+# ShopMaster Database Design
+
+PostgreSQL + Prisma ORM. Schema source of truth:
+[`packages/db/prisma/schema.prisma`](../packages/db/prisma/schema.prisma);
+migrations in `packages/db/prisma/migrations/`. This document covers the
+complete domain schema (Phase 3, migration
+`20261224050137_phase3_complete_schema`) built on top of the Phase 0–2
+tenancy/auth/catalog tables **without renaming or breaking them**.
+
+## Name mapping (requested model → actual Prisma model)
+
+Existing Phase 0–2 names are preserved because API code, tests and the
+tenant-scoped client already depend on them. Nothing was renamed.
+
+| Requested        | Prisma model       | Notes                                            |
+| ---------------- | ------------------ | ------------------------------------------------ |
+| User             | `User`             | Global login identity (not tenant-owned)         |
+| Business         | `Tenant`           | The shop business; SaaS tenant root              |
+| BusinessType     | `BusinessType`     | Platform lookup, seeded; `Tenant.businessTypeId` |
+| Branch           | `Branch`           | Outlet; stock/sales are branch-scoped            |
+| Membership       | `Membership`       | User ↔ Tenant with one Role                      |
+| Role             | `Role`             | Tenant-scoped, seeded per tenant                 |
+| Permission       | `Permission`       | Global catalog (+ `RolePermission` join)         |
+| Product          | `Product`          | Prices in integer poisha (see Money)             |
+| ProductCategory  | `Category`         | Optional parent tree                             |
+| ProductVariant   | `ProductVariant`   | Size/colour/pack; optional price overrides       |
+| Brand            | `Brand`            | Tenant-scoped                                    |
+| Unit             | `Unit`             | pcs/kg/litre/… seeded per tenant                 |
+| Warehouse        | `Warehouse`        | Optional branch link; bulk stock                 |
+| StockTransaction | `StockMovement`    | Append-only ledger (+ `BranchStock` cache)       |
+| Customer         | `Customer`         | Baki/credit balance fields                       |
+| Supplier         | `Supplier`         | Payable balance fields                           |
+| Sale             | `Sale`             | Offline-POS `idempotencyKey`                     |
+| SaleItem         | `SaleItem`         | Price/cost snapshots                             |
+| Purchase         | `Purchase`         | Supplier purchase / goods receipt                |
+| PurchaseItem     | `PurchaseItem`     | Batch/expiry fields for pharmacy                 |
+| Payment          | `Payment`          | IN/OUT, cash/bKash/Nagad/Rocket/card/bank/credit |
+| Expense          | `Expense`          | Categorised shop expenses                        |
+| Employee         | `Employee`         | Staff record, optional login `User` link         |
+| Subscription     | `Subscription`     | Tenant's SaaS subscription                       |
+| SubscriptionPlan | `SubscriptionPlan` | Platform catalog, seeded (no `tenantId`)         |
+| Invoice          | `Invoice`          | Sale invoice or subscription billing invoice     |
+| Notification     | `Notification`     | In-app/email/SMS/push                            |
+| AuditLog         | `AuditLog`         | Append-only; `tenantId` null = platform action   |
+
+Supporting models not in the request list: `RolePermission`,
+`MembershipBranch` (branch assignment), `RefreshToken` (auth),
+`BranchStock` (per-branch quantity cache), `WarehouseStock`
+(per-warehouse quantity cache).
+
+## ER diagram
+
+Key attributes only (full columns in `schema.prisma`). `Tenant` = Business,
+`Category` = ProductCategory, `StockMovement` = StockTransaction.
+
+```mermaid
+erDiagram
+    BusinessType ||--o{ Tenant : "classifies"
+    Tenant ||--o{ Branch : "has"
+    Tenant ||--o{ Membership : "has"
+    Tenant ||--o{ Role : "has"
+    User ||--o{ Membership : "joins via"
+    Role ||--o{ Membership : "assigned to"
+    Role ||--o{ RolePermission : "grants"
+    Permission ||--o{ RolePermission : "granted by"
+    Membership ||--o{ MembershipBranch : "scoped to"
+    Branch ||--o{ MembershipBranch : "allows"
+    User ||--o{ RefreshToken : "owns"
+    Tenant ||--o{ AuditLog : "audited in"
+    User ||--o{ AuditLog : "acts in"
+
+    Tenant ||--o{ Category : "has"
+    Category ||--o{ Category : "parent of"
+    Category ||--o{ Product : "contains"
+    Tenant ||--o{ Brand : "has"
+    Brand ||--o{ Product : "brands"
+    Tenant ||--o{ Unit : "has"
+    Unit ||--o{ Product : "measures"
+    Tenant ||--o{ Product : "has"
+    Product ||--o{ ProductVariant : "varies as"
+    Branch ||--o{ BranchStock : "stocks"
+    Product ||--o{ BranchStock : "stocked as"
+    Branch ||--o{ StockMovement : "ledger for"
+    Product ||--o{ StockMovement : "ledger for"
+    Tenant ||--o{ Warehouse : "has"
+    Branch |o--o{ Warehouse : "hosts"
+    Warehouse ||--o{ WarehouseStock : "stocks"
+    Product ||--o{ WarehouseStock : "stocked as"
+
+    Tenant ||--o{ Customer : "has"
+    Tenant ||--o{ Supplier : "has"
+    Branch ||--o{ Sale : "sells at"
+    Customer |o--o{ Sale : "buys in"
+    Membership |o--o{ Sale : "cashier of"
+    Sale ||--|{ SaleItem : "contains"
+    Product ||--o{ SaleItem : "sold as"
+    ProductVariant |o--o{ SaleItem : "sold as"
+    Supplier |o--o{ Purchase : "supplies"
+    Branch |o--o{ Purchase : "receives at"
+    Warehouse |o--o{ Purchase : "receives at"
+    Purchase ||--|{ PurchaseItem : "contains"
+    Product ||--o{ PurchaseItem : "bought as"
+    ProductVariant |o--o{ PurchaseItem : "bought as"
+    Sale |o--o{ Payment : "paid by"
+    Purchase |o--o{ Payment : "paid by"
+    Customer |o--o{ Payment : "pays"
+    Supplier |o--o{ Payment : "paid to"
+    Expense |o--o{ Payment : "settled by"
+    Tenant ||--o{ Expense : "has"
+    Branch |o--o{ Expense : "incurred at"
+    Tenant ||--o{ Employee : "employs"
+    Branch |o--o{ Employee : "works at"
+    User |o--o{ Employee : "login for"
+
+    SubscriptionPlan ||--o{ Subscription : "subscribed as"
+    Tenant ||--o{ Subscription : "subscribes"
+    Subscription |o--o{ Invoice : "billed by"
+    Sale |o--|| Invoice : "invoiced as"
+    Tenant ||--o{ Invoice : "has"
+    Tenant ||--o{ Notification : "has"
+    User |o--o{ Notification : "notified"
+
+    Tenant {
+        string id PK
+        string name
+        string slug UK
+        enum shopType
+        string businessTypeId FK
+        enum status
+        string timezone
+        string currency
+    }
+    BusinessType {
+        string id PK
+        string code UK
+        string name
+        json featureFlags
+    }
+    User {
+        string id PK
+        string email UK
+        string phone UK
+        string passwordHash
+        string fullName
+    }
+    Branch {
+        string id PK
+        string tenantId FK
+        string code "unique per tenant"
+        boolean isMain
+        datetime deletedAt
+    }
+    Membership {
+        string id PK
+        string tenantId FK
+        string userId FK
+        string roleId FK
+        enum status
+    }
+    Role {
+        string id PK
+        string tenantId FK
+        string slug "unique per tenant"
+    }
+    Permission {
+        string id PK
+        string key UK
+    }
+    Category {
+        string id PK
+        string tenantId FK
+        string parentId FK
+        string name "unique per tenant"
+        datetime deletedAt
+    }
+    Brand {
+        string id PK
+        string tenantId FK
+        string name "unique per tenant"
+        datetime deletedAt
+    }
+    Unit {
+        string id PK
+        string tenantId FK
+        string shortCode "unique per tenant"
+    }
+    Product {
+        string id PK
+        string tenantId FK
+        string categoryId FK
+        string brandId FK
+        string unitId FK
+        string sku "unique per tenant"
+        string barcode "unique per tenant"
+        int costPricePoisha
+        int salePricePoisha
+        boolean trackStock
+        int reorderLevel
+        datetime deletedAt
+    }
+    ProductVariant {
+        string id PK
+        string tenantId FK
+        string productId FK
+        string sku "unique per tenant"
+        string barcode "unique per tenant"
+        decimal salePrice "nullable override"
+        json attributes
+        datetime deletedAt
+    }
+    Warehouse {
+        string id PK
+        string tenantId FK
+        string branchId FK
+        string code "unique per tenant"
+        datetime deletedAt
+    }
+    BranchStock {
+        string id PK
+        string tenantId FK
+        string branchId FK
+        string productId FK
+        int quantity
+    }
+    WarehouseStock {
+        string id PK
+        string tenantId FK
+        string warehouseId FK
+        string productId FK
+        int quantity
+    }
+    StockMovement {
+        string id PK
+        string tenantId FK
+        string branchId FK
+        string productId FK
+        enum type
+        int quantityDelta
+        int balanceAfter
+        string referenceType
+        string referenceId
+    }
+    Customer {
+        string id PK
+        string tenantId FK
+        string phone "unique per tenant"
+        decimal creditLimit
+        decimal currentBalance "baki receivable"
+        datetime deletedAt
+    }
+    Supplier {
+        string id PK
+        string tenantId FK
+        string phone "unique per tenant"
+        decimal currentBalance "payable"
+        datetime deletedAt
+    }
+    Sale {
+        string id PK
+        string tenantId FK
+        string branchId FK
+        string customerId FK
+        string cashierMembershipId FK
+        string invoiceNo "unique per tenant"
+        string idempotencyKey "unique per tenant"
+        enum status
+        enum paymentStatus
+        decimal totalAmount
+        decimal paidAmount
+        decimal dueAmount
+        datetime soldAt
+        datetime deletedAt
+    }
+    SaleItem {
+        string id PK
+        string tenantId FK
+        string saleId FK
+        string productId FK
+        string variantId FK
+        int quantity
+        decimal unitPrice "snapshot"
+        decimal costPrice "snapshot"
+        decimal lineTotal
+    }
+    Purchase {
+        string id PK
+        string tenantId FK
+        string supplierId FK
+        string branchId FK
+        string warehouseId FK
+        string purchaseNo "unique per tenant"
+        enum status
+        enum paymentStatus
+        decimal totalAmount
+        decimal dueAmount
+        datetime purchasedAt
+        datetime deletedAt
+    }
+    PurchaseItem {
+        string id PK
+        string tenantId FK
+        string purchaseId FK
+        string productId FK
+        string variantId FK
+        int quantity
+        int receivedQuantity
+        decimal unitCost
+        decimal lineTotal
+        string batchNo
+        datetime expiryDate
+    }
+    Payment {
+        string id PK
+        string tenantId FK
+        enum direction
+        enum method
+        decimal amount
+        string saleId FK
+        string purchaseId FK
+        string customerId FK
+        string supplierId FK
+        string expenseId FK
+        datetime paidAt
+    }
+    Expense {
+        string id PK
+        string tenantId FK
+        string branchId FK
+        enum category
+        decimal amount
+        datetime expenseDate
+        datetime deletedAt
+    }
+    Employee {
+        string id PK
+        string tenantId FK
+        string branchId FK
+        string userId FK
+        string phone "unique per tenant"
+        decimal salary
+        datetime deletedAt
+    }
+    SubscriptionPlan {
+        string id PK
+        string code UK
+        decimal priceMonthly
+        decimal priceYearly
+        int trialDays
+        json limits
+        json features
+    }
+    Subscription {
+        string id PK
+        string tenantId FK
+        string planId FK
+        enum status
+        datetime currentPeriodEnd
+        datetime trialEndsAt
+    }
+    Invoice {
+        string id PK
+        string tenantId FK
+        string saleId FK "unique"
+        string subscriptionId FK
+        string invoiceNo "unique per tenant"
+        enum status
+        decimal totalAmount
+        decimal dueAmount
+        datetime issuedAt
+    }
+    Notification {
+        string id PK
+        string tenantId FK
+        string userId FK
+        string type
+        enum channel
+        enum status
+        datetime readAt
+    }
+    AuditLog {
+        string id PK
+        string tenantId FK "nullable = platform"
+        string actorUserId FK
+        string action
+        string entityType
+        string entityId
+        json metadata
+    }
+```
+
+## Model reference
+
+| Model                 | Tenant-owned      | Soft delete              | Key uniques / indexes                                                                               |
+| --------------------- | ----------------- | ------------------------ | --------------------------------------------------------------------------------------------------- |
+| `Tenant` (Business)   | root              | status lifecycle         | `slug` unique; `status`, `businessTypeId` idx                                                       |
+| `BusinessType`        | platform          | `isActive`               | `code` unique                                                                                       |
+| `User`                | platform identity | —                        | `email`, `phone` unique                                                                             |
+| `Branch`              | yes               | `deletedAt`              | `(tenantId, code)` unique; `(tenantId, deletedAt)`                                                  |
+| `Membership`          | yes               | status                   | `(tenantId, userId)` unique                                                                         |
+| `Role` / `Permission` | yes / platform    | —                        | `(tenantId, slug)` / `key` unique                                                                   |
+| `Category`            | yes               | `isActive` + `deletedAt` | `(tenantId, name)` unique                                                                           |
+| `Brand`               | yes               | `isActive` + `deletedAt` | `(tenantId, name)` unique                                                                           |
+| `Unit`                | yes               | —                        | `(tenantId, shortCode)` unique                                                                      |
+| `Product`             | yes               | `isActive` + `deletedAt` | `(tenantId, sku)`, `(tenantId, barcode)` unique                                                     |
+| `ProductVariant`      | yes               | `isActive` + `deletedAt` | `(tenantId, sku)`, `(tenantId, barcode)` unique                                                     |
+| `Warehouse`           | yes               | `isActive` + `deletedAt` | `(tenantId, code)` unique                                                                           |
+| `BranchStock`         | yes               | —                        | `(branchId, productId)` unique                                                                      |
+| `WarehouseStock`      | yes               | —                        | `(warehouseId, productId)` unique                                                                   |
+| `StockMovement`       | yes               | never (append-only)      | `(tenantId, branchId, productId, createdAt)`                                                        |
+| `Customer`            | yes               | `isActive` + `deletedAt` | `(tenantId, phone)` unique                                                                          |
+| `Supplier`            | yes               | `isActive` + `deletedAt` | `(tenantId, phone)` unique                                                                          |
+| `Sale`                | yes               | `deletedAt`              | `(tenantId, invoiceNo)`, `(tenantId, idempotencyKey)` unique; branch/status/customer + `soldAt` idx |
+| `SaleItem`            | yes               | — (follows Sale)         | `(tenantId, saleId)`, `(tenantId, productId)`                                                       |
+| `Purchase`            | yes               | `deletedAt`              | `(tenantId, purchaseNo)` unique; supplier/branch/status + date idx                                  |
+| `PurchaseItem`        | yes               | — (follows Purchase)     | `(tenantId, purchaseId)`, `(tenantId, productId)`                                                   |
+| `Payment`             | yes               | — (ledger-like)          | `(tenantId, paidAt)`, direction/method, sale/purchase/customer/supplier idx                         |
+| `Expense`             | yes               | `deletedAt`              | `(tenantId, category, expenseDate)`, branch + date                                                  |
+| `Employee`            | yes               | `isActive` + `deletedAt` | `(tenantId, phone)` unique                                                                          |
+| `SubscriptionPlan`    | platform          | `isActive`               | `code` unique                                                                                       |
+| `Subscription`        | yes               | status lifecycle         | `(tenantId, status)`, `(status, currentPeriodEnd)`                                                  |
+| `Invoice`             | yes               | status (`VOID`)          | `(tenantId, invoiceNo)` unique, `saleId` unique                                                     |
+| `Notification`        | yes               | status lifecycle         | `(tenantId, userId, status, createdAt)`                                                             |
+| `AuditLog`            | yes (nullable)    | never (append-only)      | `(tenantId, createdAt)`, `(actorUserId, createdAt)`                                                 |
+
+Nullable unique columns (`sku`, `barcode`, `phone`, `idempotencyKey`, …)
+follow PostgreSQL semantics: multiple `NULL`s are allowed, non-null values
+must be unique per tenant.
+
+## Tenancy & isolation rules
+
+- Every business-owned row carries `tenantId`; composite uniques include
+  `tenantId`; indexes on tenant tables lead with `tenantId`.
+- Platform-level tables have no `tenantId`: `BusinessType`,
+  `SubscriptionPlan`, `Permission`, `User`, `Tenant` itself.
+- Application access goes through `tenantScopedClient(tenantId)`
+  (`packages/db/src/index.ts`), where `tenantId` comes **only** from the
+  verified JWT. All Phase 3 tenant-owned models are registered in
+  `TENANT_OWNED_MODELS`; the extension force-injects `tenantId` and rejects
+  bare-id `findUnique`/`update`/`delete` on tenant models.
+- Child rows (`SaleItem`, `PurchaseItem`) also carry `tenantId` so scoping
+  never depends on a join.
+- PostgreSQL RLS remains a documented TODO (needs non-owner role + pooler
+  strategy per environment); isolation is enforced by the scoped client +
+  cross-tenant integration tests meanwhile.
+- Foreign keys: tenant children `ON DELETE CASCADE` from `Tenant`;
+  optional references (customer, supplier, brand, category, cashier, …)
+  `ON DELETE SET NULL` so history survives; `SaleItem.product` /
+  `PurchaseItem.product` restrict deletion of products with history
+  (archive via `isActive`/`deletedAt` instead).
+
+## Branch-level inventory
+
+- `BranchStock` is the sellable quantity per branch+product; it is a cache
+  whose invariant is `quantity == SUM(StockMovement.quantityDelta) ==
+last balanceAfter`, maintained in row-locked transactions (Phase 2).
+- `StockMovement` (StockTransaction) is the append-only ledger: rows are
+  never updated/deleted; corrections are new `ADJUSTMENT_*` rows. Sale and
+  purchase posting (later phases) will write `SALE` / `PURCHASE` movements
+  with `referenceType`/`referenceId` pointing at the document.
+- `Warehouse` + `WarehouseStock` hold bulk stock separately so Phase 2
+  branch behaviour is untouched; transfers warehouse → branch will write
+  `TRANSFER_OUT`/`TRANSFER_IN` movements (enum values already reserved).
+- Variant-level stock is intentionally not modelled yet: stock is tracked
+  per product; variants affect price/identity. Revisit if fashion tenants
+  need per-size quantities (would add `variantId` to stock tables + ledger).
+
+## Money convention
+
+Two exact representations coexist, deliberately:
+
+- **Phase 2 catalog:** `Product.costPricePoisha` / `salePricePoisha` are
+  integer poisha (1 BDT = 100 poisha). Exact, verified, and already used by
+  API/web (`parseTakaToPoisha`, `formatBDT` in `@shopmaster/shared`).
+  Changing them now would break shipped behaviour for no correctness gain.
+- **Phase 3 transactional models:** `Decimal(14,2)` BDT (taka) for
+  Sale/Purchase/Payment/Expense/Customer/Supplier/Employee/Subscription/
+  Invoice amounts and variant price overrides — as requested, and matching
+  how invoices/baki ledgers are presented.
+
+Conversion is exact: `taka = poisha / 100`, `poisha = round(taka * 100)`.
+The API layer must convert at the boundary (e.g. POS reads
+`salePricePoisha`, writes `SaleItem.unitPrice` as Decimal taka) and must
+never use JS floats for money — Prisma `Decimal` / integer poisha only.
+Future unification (all-Decimal or all-poisha) is possible in one migration
+once POS/purchasing services exist and can be tested against it.
+
+## Timestamps & soft deletion
+
+- `createdAt` / `updatedAt` on every model (join tables and append-only
+  ledgers have `createdAt` only where `updatedAt` is meaningless).
+- All timestamps are stored in **UTC**. Prisma `DateTime` maps to
+  PostgreSQL `timestamp(3)`; Prisma always writes UTC instants and the app
+  must treat values as UTC, converting to `Asia/Dhaka` only for display and
+  business-date grouping (`Tenant.timezone`).
+- Soft deletion: `deletedAt` on Branch, Category, Brand, Product,
+  ProductVariant, Warehouse, Customer, Supplier, Sale, Purchase, Expense,
+  Employee. Existing archive flows still use `isActive` (Phase 2 behaviour
+  unchanged); service layers adopt `deletedAt` filtering as each module is
+  built — query behaviour was **not** silently changed in this phase.
+- Append-only tables (`StockMovement`, `AuditLog`, `Payment`) are never
+  soft-deleted; corrections are compensating rows.
+
+## Migrations & seed
+
+```bash
+pnpm db:migrate     # prisma migrate dev (create + apply, local dev)
+pnpm db:deploy      # prisma migrate deploy (apply committed migrations)
+pnpm db:seed        # idempotent platform seed (safe to re-run)
+pnpm --filter @shopmaster/db db:validate   # schema validation
+```
+
+Seed (`packages/db/prisma/seed.ts`, upserts by unique `code`):
+
+- 8 `BusinessType` rows matching the `ShopType` enum (GENERAL, GROCERY,
+  PHARMACY, FASHION, ELECTRONICS, HARDWARE, COSMETICS, OTHER) with feature
+  flags (e.g. pharmacy `batchExpiry`, fashion `variants`); also backfills
+  `Tenant.businessTypeId` from the legacy `shopType` enum.
+- 3 `SubscriptionPlan` rows: `FREE` (trial, ৳0), `BASIC` (৳499/mo,
+  ৳4,990/yr), `PRO` (৳999/mo, ৳9,990/yr) with `limits`/`features` JSON.
+  Prices are launch placeholders — adjust before billing goes live.
+
+Migration history: `20261224000000_init` (tenancy/auth/RBAC),
+`20261224045138_phase2_catalog_inventory`,
+`20261224050137_phase3_complete_schema` (17 new tables, `deletedAt`/
+`brandId`/`businessTypeId` columns, 49 FKs, per-tenant uniques/indexes).
+
+## Deferred / not in schema yet
+
+- Batch/expiry stock lots (fields exist on `PurchaseItem`; lot-level stock
+  table lands with pharmacy inventory), serial/IMEI tracking, variant-level
+  stock, customer/supplier ledger entry tables (balances are cached columns
+  until baki/payable modules post `Payment` rows against them), tax/VAT
+  rate tables (amounts stored per document), file attachments (S3 keys),
+  platform admin/billing provider fields (SSLCommerz etc. in billing phase).

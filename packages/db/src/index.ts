@@ -42,6 +42,24 @@ export const TENANT_OWNED_MODELS = [
   'Product',
   'BranchStock',
   'StockMovement',
+  // Phase 3 — complete domain schema. Platform-level models (BusinessType,
+  // SubscriptionPlan, Permission, User, Tenant) intentionally excluded.
+  'Brand',
+  'ProductVariant',
+  'Warehouse',
+  'WarehouseStock',
+  'Customer',
+  'Supplier',
+  'Sale',
+  'SaleItem',
+  'Purchase',
+  'PurchaseItem',
+  'Payment',
+  'Expense',
+  'Employee',
+  'Subscription',
+  'Invoice',
+  'Notification',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

@@ -20,6 +20,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
+    "db:seed": "node --env-file-if-exists=../../.env prisma/seed.ts",
     "db:studio": "prisma studio",
     "db:validate": "prisma validate",
     "test": "echo \"@shopmaster/db: no tests yet (isolation suite lands in Phase 1)\"",

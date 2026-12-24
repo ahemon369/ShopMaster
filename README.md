@@ -6,6 +6,7 @@ POS (offline-first), inventory, purchasing, customer baki/credit ledger, expense
 reports, and subscription billing.
 
 **Plan & locked stack:** see [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
+**Database design + ER diagram:** [`docs/DATABASE.md`](docs/DATABASE.md).
 The stack must not change without owner approval. Version pins: [`docs/adr/0001`](docs/adr/0001-locked-stack-and-versions.md).
 
 ## Stack
@@ -75,8 +76,10 @@ tests and build against ephemeral Postgres + Redis on every push/PR.
 - **Tenant isolation:** `tenantId` comes only from the JWT; every tenant table
   carries it, uniques/indexes lead with it. Cross-tenant tests are merge-blocking
   (from Phase 1).
-- **Money:** integer poisha everywhere in DB/API; format only at the edge
-  (`formatBDT` in `@shopmaster/shared`).
+- **Money:** catalog prices are integer poisha; transactional models
+  (sale/purchase/payment/…) use `Decimal(14,2)` BDT. Exact conversion and
+  rationale: [`docs/DATABASE.md`](docs/DATABASE.md#money-convention).
+  Never JS floats for money.
 - **Time:** UTC in DB, `Asia/Dhaka` business dates.
 - **API:** versioned `/api/v1`, DTO validation whitelist, idempotency keys on
   sales/payments/sync.
@@ -178,9 +181,33 @@ low-stock badge update. Via API: register, `GET /units`, `POST /categories`,
 `POST /products` with `openingQuantity`, `POST /inventory/adjustments`,
 `GET /inventory`, `GET /inventory/movements` (Swagger: `/api/docs`).
 
-Deferred from the full Phase 2 plan: variants, brands, VAT fields, CSV
-import, product images (needs R2), stock transfers, batch/expiry — they land
-in later iterations without changing the ledger contract.
+Deferred from the full Phase 2 plan: VAT fields, CSV import, product images
+(needs R2), stock transfers, batch/expiry — they land in later iterations
+without changing the ledger contract. (Variant/brand tables arrived with the
+Phase 3 schema; their API/UI land with POS/catalog iterations.)
+
+## Phase 3 — complete database schema
+
+Full PostgreSQL/Prisma domain schema on top of Phase 0–2 (no renames:
+`Tenant` = Business, `Category` = ProductCategory, `StockMovement` =
+StockTransaction). Added `BusinessType`, `Brand`, `ProductVariant`,
+`Warehouse` + `WarehouseStock`, `Customer`, `Supplier`, `Sale`/`SaleItem`,
+`Purchase`/`PurchaseItem`, `Payment`, `Expense`, `Employee`,
+`SubscriptionPlan`/`Subscription`, `Invoice`, `Notification`, plus
+`deletedAt` soft-delete columns and `Product.brandId` /
+`Tenant.businessTypeId`. Every business row carries `tenantId` (registered
+in `TENANT_OWNED_MODELS`); per-tenant uniques/indexes, FK delete rules,
+branch-level inventory, `Decimal(14,2)` money on transactional models,
+UTC timestamps. ER diagram (Mermaid), model reference, money/tenancy rules:
+[`docs/DATABASE.md`](docs/DATABASE.md).
+
+```bash
+pnpm db:deploy   # apply migrations (incl. phase3_complete_schema)
+pnpm db:seed     # idempotent: 8 business types + FREE/BASIC/PRO plans
+```
+
+Schema-only phase: no new API endpoints; POS/purchasing/baki services build
+on these tables next.
 
 ## Status
 
