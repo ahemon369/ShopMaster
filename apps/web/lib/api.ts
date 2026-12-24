@@ -5,14 +5,28 @@ export interface AuthResponse {
   accessToken: string;
   tokenType: 'Bearer';
   expiresIn: number;
-  user: { id: string; email: string; fullName: string };
+  user: {
+    id: string;
+    email: string;
+    fullName: string;
+    emailVerified: boolean;
+    isSuperAdmin: boolean;
+  };
   tenant: { id: string; name: string; slug: string; shopType: string; status: string };
   role: string;
   permissions: string[];
 }
 
 export interface MeResponse {
-  user: { id: string; email: string; fullName: string; phone: string | null };
+  user: {
+    id: string;
+    email: string;
+    fullName: string;
+    phone: string | null;
+    emailVerified: boolean;
+    emailVerifiedAt: string | null;
+    isSuperAdmin: boolean;
+  };
   tenant: AuthResponse['tenant'];
   role: string;
   permissions: string[];
@@ -128,7 +142,48 @@ export const api = {
     quantityDelta: number;
     reason: string;
   }) => request('/inventory/adjustments', { method: 'POST', body: JSON.stringify(input) }, true),
+  // ------------------------------------------------- Phase 4 auth completion
+  forgotPassword: (email: string) =>
+    request<{ ok: true; message: string }>('/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (token: string, newPassword: string) =>
+    request<{ ok: true }>('/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ token, newPassword }),
+    }),
+  verifyEmail: (token: string) =>
+    request<{ ok: true }>('/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    }),
+  resendVerification: (email: string) =>
+    request<{ ok: true; message: string }>('/auth/resend-verification', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  sessions: () => request<SessionInfo[]>('/auth/sessions', { method: 'GET' }, true),
+  revokeSession: (familyId: string) =>
+    request(`/auth/sessions/${familyId}`, { method: 'DELETE' }, true),
+  revokeOtherSessions: () =>
+    request<{ ok: true; revoked: number }>(
+      '/auth/sessions/revoke-others',
+      { method: 'POST', body: '{}' },
+      true,
+    ),
 };
+
+export interface SessionInfo {
+  familyId: string;
+  deviceLabel: string | null;
+  userAgent: string | null;
+  ipAddress: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string;
+  isCurrent: boolean;
+}
 
 export interface Category {
   id: string;

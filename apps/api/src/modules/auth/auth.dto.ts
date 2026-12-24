@@ -63,3 +63,39 @@ export class LoginDto {
   @MaxLength(128)
   password!: string;
 }
+
+export class ForgotPasswordDto {
+  @ApiProperty({ example: 'owner@rahimstore.example' })
+  @IsEmail()
+  @MaxLength(190)
+  email!: string;
+}
+
+export class ResetPasswordDto {
+  @ApiProperty({ description: 'Raw token from the reset email link' })
+  @IsString()
+  @MinLength(10)
+  @MaxLength(256)
+  token!: string;
+
+  @ApiProperty({ example: 'a-new-strong-password', minLength: 8 })
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  newPassword!: string;
+}
+
+export class VerifyEmailDto {
+  @ApiProperty({ description: 'Raw token from the verification email link' })
+  @IsString()
+  @MinLength(10)
+  @MaxLength(256)
+  token!: string;
+}
+
+export class ResendVerificationDto {
+  @ApiProperty({ example: 'owner@rahimstore.example' })
+  @IsEmail()
+  @MaxLength(190)
+  email!: string;
+}

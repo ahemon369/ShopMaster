@@ -44,6 +44,7 @@ export default function AppShellPage() {
     enabled: bootstrapped && Boolean(accessToken),
   });
 
+  const resend = useMutation({ mutationFn: () => api.resendVerification(me.data!.user.email) });
   const logout = useMutation({
     mutationFn: api.logout,
     onSettled: () => router.replace('/login'),
@@ -113,6 +114,12 @@ export default function AppShellPage() {
             Products &amp; stock
           </Link>
           <Link
+            href="/app/sessions"
+            className="rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-background hover:text-foreground"
+          >
+            Sessions
+          </Link>
+          <Link
             href="/app/categories"
             className="rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-background hover:text-foreground"
           >
@@ -122,6 +129,26 @@ export default function AppShellPage() {
       </nav>
 
       <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8 sm:px-6">
+        {!user.emailVerified && (
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40">
+            <p className="text-sm">
+              <span className="font-medium">Verify your email.</span> We sent a link to {user.email}
+              . Verification keeps account recovery secure.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => resend.mutate()}
+              disabled={resend.isPending || resend.isSuccess}
+            >
+              {resend.isSuccess
+                ? 'Link sent'
+                : resend.isPending
+                  ? 'Sending…'
+                  : 'Resend verification'}
+            </Button>
+          </section>
+        )}
         <section className="grid gap-4 sm:grid-cols-3">
           <div className="rounded-lg border bg-card p-5">
             <div className="flex items-center gap-2 text-sm text-muted-foreground">

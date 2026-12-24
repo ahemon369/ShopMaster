@@ -1,11 +1,31 @@
-import { Body, Controller, Get, HttpCode, Post, Req, Res, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { loadEnv } from '@shopmaster/config';
 import type { Request, Response } from 'express';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { CurrentUser } from '../../common/auth/decorators';
-import { JwtAuthGuard, LocalAuthGuard } from '../../common/auth/guards';
-import { LoginDto, RegisterDto } from './auth.dto';
+import { JwtAuthGuard, SuperAdminGuard } from '../../common/auth/guards';
+import {
+  ForgotPasswordDto,
+  LoginDto,
+  RegisterDto,
+  ResendVerificationDto,
+  ResetPasswordDto,
+  VerifyEmailDto,
+} from './auth.dto';
+import { LoginRateLimitGuard } from './login-rate-limit.guard';
+import { RateLimitService } from './rate-limit.service';
 import { AuthService, REFRESH_COOKIE, type AuthResult } from './auth.service';
 
 function readCookie(req: Request, name: string): string | undefined {
@@ -21,7 +41,10 @@ function readCookie(req: Request, name: string): string | undefined {
 @ApiTags('auth')
 @Controller({ path: 'auth', version: '1' })
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly rateLimit: RateLimitService,
+  ) {}
 
   @Post('register')
   @ApiOperation({
@@ -36,14 +59,21 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const result = await this.auth.register(dto, req.ip);
+    await this.rateLimit.assertIpLimit('register', req.ip);
+    const result = await this.auth.register(dto, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
     return this.respond(result, res);
   }
 
   @Post('login')
   @HttpCode(200)
-  @UseGuards(LocalAuthGuard)
-  @ApiOperation({ summary: 'Login with email + password (Passport local)' })
+  @UseGuards(LoginRateLimitGuard)
+  @ApiOperation({
+    summary: 'Login with email + password (Passport local, rate limited)',
+    description: 'Failed attempts are counted per IP+email in Redis (default 5/15min → 429).',
+  })
   async login(
     @Body() _dto: LoginDto,
     @Req() req: Request & { user: { id: string; email: string; fullName: string } },
@@ -92,6 +122,83 @@ export class AuthController {
   @ApiOperation({ summary: 'Current user, tenant, role, permissions and branches' })
   me(@CurrentUser() user: AuthenticatedUser) {
     return this.auth.me(user);
+  }
+
+  @Post('verify-email')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Verify email with the token from the verification link' })
+  async verifyEmail(@Body() dto: VerifyEmailDto, @Req() req: Request) {
+    await this.rateLimit.assertIpLimit('verify-email', req.ip);
+    return this.auth.verifyEmail(dto.token, req.ip);
+  }
+
+  @Post('resend-verification')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Resend verification email (generic response, no enumeration)',
+  })
+  async resendVerification(@Body() dto: ResendVerificationDto, @Req() req: Request) {
+    await this.rateLimit.assertIpLimit('resend-verification', req.ip);
+    return this.auth.resendVerification(dto.email, req.ip);
+  }
+
+  @Post('forgot-password')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Request a password reset link (generic response, no enumeration)',
+  })
+  async forgotPassword(@Body() dto: ForgotPasswordDto, @Req() req: Request) {
+    await this.rateLimit.assertIpLimit('forgot-password', req.ip);
+    return this.auth.forgotPassword(dto.email, req.ip);
+  }
+
+  @Post('reset-password')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Reset password with the emailed token; revokes all sessions',
+  })
+  async resetPassword(@Body() dto: ResetPasswordDto, @Req() req: Request) {
+    await this.rateLimit.assertIpLimit('reset-password', req.ip);
+    return this.auth.resetPassword(dto.token, dto.newPassword, req.ip);
+  }
+
+  @Get('sessions')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'List my active sessions (refresh-token families / devices)' })
+  listSessions(@CurrentUser() user: AuthenticatedUser, @Req() req: Request) {
+    return this.auth.listSessions(user, readCookie(req, REFRESH_COOKIE));
+  }
+
+  @Delete('sessions/:familyId')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Revoke one of my sessions by family id' })
+  revokeSession(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('familyId') familyId: string,
+    @Req() req: Request,
+  ) {
+    return this.auth.revokeSession(user, familyId, req.ip);
+  }
+
+  @Post('sessions/revoke-others')
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Revoke all my sessions except the current one' })
+  revokeOtherSessions(@CurrentUser() user: AuthenticatedUser, @Req() req: Request) {
+    return this.auth.revokeOtherSessions(user, readCookie(req, REFRESH_COOKIE), req.ip);
+  }
+
+  @Get('super-admin-check')
+  @UseGuards(JwtAuthGuard, SuperAdminGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Super Admin only (platform flag; tenant roles never pass)',
+  })
+  superAdminCheck() {
+    return { ok: true, isSuperAdmin: true };
   }
 
   private respond(result: AuthResult, res: Response) {

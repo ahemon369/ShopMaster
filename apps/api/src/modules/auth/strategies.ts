@@ -27,7 +27,13 @@ export class LocalStrategy extends PassportStrategy(LocalStrategyBase) {
   async validate(email: string, password: string) {
     const user = await this.auth.validateUser(email, password);
     if (!user) throw new UnauthorizedException('Invalid email or password');
-    return { id: user.id, email: user.email, fullName: user.fullName };
+    return {
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      isPlatformAdmin: user.isPlatformAdmin,
+      emailVerifiedAt: user.emailVerifiedAt,
+    };
   }
 }
 
@@ -49,6 +55,7 @@ export class JwtStrategy extends PassportStrategy(JwtStrategyBase) {
       membershipId: payload.membershipId,
       role: payload.role,
       permissions: payload.permissions ?? [],
+      isSuperAdmin: payload.isSuperAdmin ?? false,
     };
   }
 }

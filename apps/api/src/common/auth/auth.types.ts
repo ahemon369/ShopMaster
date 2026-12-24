@@ -7,6 +7,8 @@ export interface AccessTokenPayload {
   membershipId: string;
   role: string;
   permissions: Permission[];
+  /** Platform Super Admin (User.isPlatformAdmin). Never tenant-grantable. */
+  isSuperAdmin: boolean;
 }
 
 /**
@@ -19,4 +21,5 @@ export interface AuthenticatedUser {
   membershipId: string;
   role: string;
   permissions: Permission[];
+  isSuperAdmin: boolean;
 }

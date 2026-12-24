@@ -37,3 +37,16 @@ export class PermissionsGuard implements CanActivate {
     return true;
   }
 }
+
+/** Platform Super Admin only (isSuperAdmin claim from User.isPlatformAdmin).
+ * Runs after JwtAuthGuard. No tenant role — not even OWNER — passes. */
+@Injectable()
+export class SuperAdminGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.switchToHttp().getRequest<{ user?: AuthenticatedUser }>();
+    if (!request.user?.isSuperAdmin) {
+      throw new ForbiddenException('Super Admin access required');
+    }
+    return true;
+  }
+}

@@ -9,7 +9,27 @@ import { PrismaService } from '../prisma/prisma.service';
 export class MembersService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /** Pre-Phase-4 tenants lack the EMPLOYEE role; seed it lazily (idempotent). */
+  private async ensureEmployeeRole(tenantId: string): Promise<void> {
+    const existing = await this.prisma.db.role.findUnique({
+      where: { tenantId_slug: { tenantId, slug: 'employee' } },
+    });
+    if (existing) return;
+    const permission = await this.prisma.db.permission.upsert({
+      where: { key: 'dashboard.view' },
+      update: {},
+      create: { key: 'dashboard.view' },
+    });
+    const role = await this.prisma.db.role.create({
+      data: { tenantId, name: 'EMPLOYEE', slug: 'employee', isSystem: true },
+    });
+    await this.prisma.db.rolePermission.create({
+      data: { roleId: role.id, permissionId: permission.id },
+    });
+  }
+
   async list(user: AuthenticatedUser) {
+    await this.ensureEmployeeRole(user.tenantId);
     const memberships = await this.prisma.tenant(user.tenantId).membership.findMany({
       orderBy: { createdAt: 'asc' },
       include: {

@@ -44,7 +44,10 @@ tenant-scoped client already depend on them. Nothing was renamed.
 | AuditLog         | `AuditLog`         | Append-only; `tenantId` null = platform action   |
 
 Supporting models not in the request list: `RolePermission`,
-`MembershipBranch` (branch assignment), `RefreshToken` (auth),
+`MembershipBranch` (branch assignment), `RefreshToken` + `AuthToken`
+(auth; Phase 4 added `User.emailVerifiedAt`, `RefreshToken.lastUsedAt`,
+and hashed single-use verification/reset tokens — Super Admin is
+`User.isPlatformAdmin`, operator-set only),
 `BranchStock` (per-branch quantity cache), `WarehouseStock`
 (per-warehouse quantity cache).
 

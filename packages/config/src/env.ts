@@ -17,6 +17,23 @@ const envSchema = z.object({
   JWT_REFRESH_SECRET: z.string().min(16).optional(),
   JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
   JWT_REFRESH_TTL_DAYS: z.coerce.number().int().positive().default(30),
+  // Phase 4 auth. When true, unverified users cannot log in (403).
+  EMAIL_VERIFICATION_REQUIRED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  // SMTP (optional): without SMTP_HOST, mail is recorded as a Notification
+  // row + structured log; dev responses carry the link (never in production).
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().positive().default(587),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().default('ShopMaster <no-reply@shopmaster.example>'),
+  // Auth rate limiting (Redis fixed window, fail-open — see RateLimitService).
+  AUTH_LOGIN_MAX_FAILURES: z.coerce.number().int().positive().default(5),
+  AUTH_LOGIN_WINDOW_SECONDS: z.coerce.number().int().positive().default(900),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
+  AUTH_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().positive().default(900),
   R2_ACCOUNT_ID: z.string().optional(),
   S3_ENDPOINT: z.string().url().optional().or(z.literal('')),
   S3_REGION: z.string().default('auto'),

@@ -20,6 +20,7 @@ export const DEFAULT_ROLES = [
   'CASHIER',
   'INVENTORY_OFFICER',
   'ACCOUNTANT',
+  'EMPLOYEE',
   'VIEWER',
 ] as const;
 export type DefaultRole = (typeof DEFAULT_ROLES)[number];
@@ -29,6 +30,7 @@ export type DefaultRole = (typeof DEFAULT_ROLES)[number];
  * The API enforces these; the web app only uses them to show/hide UI.
  */
 export const PERMISSIONS = [
+  'dashboard.view',
   'tenant.settings.manage',
   'user.invite',
   'user.manage',
@@ -130,6 +132,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'report.export',
     'audit.view',
   ],
+  // Minimal role (Phase 4): can sign in and see the dashboard shell only.
+  EMPLOYEE: ['dashboard.view'],
   VIEWER: [
     'product.view',
     'inventory.view',
@@ -152,3 +156,20 @@ export const DEFAULT_UNITS = [
   { name: 'Packet', shortCode: 'packet' },
   { name: 'Dozen', shortCode: 'dozen' },
 ] as const;
+
+/**
+ * Human labels for roles (Phase 4). Internal codes are stable; the labels
+ * are what the UI shows. SUPER_ADMIN is platform-level (User.isPlatformAdmin),
+ * never a tenant role and never self-assignable via any API.
+ */
+export const ROLE_LABELS: Record<string, string> = {
+  SUPER_ADMIN: 'Super Admin',
+  OWNER: 'Business Owner',
+  ADMIN: 'Admin',
+  MANAGER: 'Branch Manager',
+  CASHIER: 'Cashier',
+  INVENTORY_OFFICER: 'Inventory Manager',
+  ACCOUNTANT: 'Accountant',
+  EMPLOYEE: 'Employee',
+  VIEWER: 'Viewer',
+};

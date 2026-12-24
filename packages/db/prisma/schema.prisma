@@ -100,13 +100,17 @@ model User {
   phone           String?   @unique
   passwordHash    String
   fullName        String
+  /// Super Admin (platform-level). Set ONLY via DB/seed by an operator;
+  /// no API can grant it. Exposed as `isSuperAdmin` claim in the access JWT.
   isPlatformAdmin Boolean   @default(false)
+  emailVerifiedAt DateTime?
   lastLoginAt     DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
   memberships   Membership[]
   refreshTokens RefreshToken[]
+  authTokens    AuthToken[]
   auditLogs     AuditLog[]
   employees     Employee[]
   notifications Notification[]
@@ -227,6 +231,7 @@ model RefreshToken {
   expiresAt    DateTime
   revokedAt    DateTime?
   replacedById String?
+  lastUsedAt   DateTime?
   createdAt    DateTime  @default(now())
 
   user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -235,6 +240,31 @@ model RefreshToken {
   @@index([userId, revokedAt])
   @@index([familyId])
   @@index([tenantId])
+}
+
+enum AuthTokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+/// One-time auth tokens (email verification / password reset). Only the
+/// SHA-256 hash is stored; raw token travels by email link only.
+/// Single-use: usedAt set on consumption; issuing a new token invalidates
+/// previous unused tokens of the same type.
+model AuthToken {
+  id        String        @id @default(cuid())
+  userId    String
+  type      AuthTokenType
+  tokenHash String        @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  ipAddress String?
+  createdAt DateTime      @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type, usedAt])
+  @@index([expiresAt])
 }
 
 /// Append-only audit trail for sensitive actions. tenantId is null for

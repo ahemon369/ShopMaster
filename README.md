@@ -209,6 +209,56 @@ pnpm db:seed     # idempotent: 8 business types + FREE/BASIC/PRO plans
 Schema-only phase: no new API endpoints; POS/purchasing/baki services build
 on these tables next.
 
+## Phase 4 — complete authentication
+
+Builds on Phase 1 (register/login/refresh rotation/reuse detection/logout,
+bcrypt password hashing, httpOnly refresh cookie, RBAC guards). Added:
+
+- **Email verification** — token (SHA-256 hashed in `AuthToken`, 24h, single-use)
+  issued at registration; `POST /auth/verify-email`,
+  `POST /auth/resend-verification` (generic response). `/auth/me` exposes
+  `emailVerified`. Login is not blocked by default; set
+  `EMAIL_VERIFICATION_REQUIRED=true` to enforce (403 until verified).
+- **Forgot/reset password** — `POST /auth/forgot-password` (generic 200, no
+  account enumeration), `POST /auth/reset-password` (1h single-use token;
+  revokes **all** refresh sessions). Web pages: `/forgot-password`,
+  `/reset-password`, `/verify-email`.
+- **Session management** — `GET /auth/sessions` (device/UA/IP/last-used,
+  current flagged), `DELETE /auth/sessions/:familyId`,
+  `POST /auth/sessions/revoke-others`; web page `/app/sessions`.
+  `RefreshToken` gained `lastUsedAt` (UA/IP were already captured).
+- **Login rate limiting** — Redis fixed window per IP+email: default
+  5 failed logins / 15 min → `429` with retry hint; success clears the
+  counter. Register/forgot/resend/reset/verify are per-IP capped
+  (default 100 / 15 min). Knobs: `AUTH_LOGIN_MAX_FAILURES`,
+  `AUTH_LOGIN_WINDOW_SECONDS`, `AUTH_RATE_LIMIT_MAX`,
+  `AUTH_RATE_LIMIT_WINDOW_SECONDS`. **Fail-open** if Redis is down (logged):
+  a Redis outage must not lock every shop out of login.
+- **Mail** — set `SMTP_HOST/PORT/USER/PASS/FROM` for real email (nodemailer).
+  Without SMTP, mail is recorded as an `EMAIL` Notification row + log line,
+  and **non-production** API responses include a clearly named dev field
+  (`devEmailVerificationToken` / `devPasswordResetToken`) so flows are
+  testable locally. Dev fields and raw tokens never appear in production
+  responses/logs. Production must configure SMTP.
+- **Roles** — internal codes unchanged; UI labels map as: `OWNER` = Business
+  Owner, `MANAGER` = Branch Manager, `CASHIER` = Cashier,
+  `INVENTORY_OFFICER` = Inventory Manager, `ACCOUNTANT` = Accountant,
+  `EMPLOYEE` = Employee (new, minimal `dashboard.view` only; seeded at
+  registration, lazy-seeded for older tenants on first members list),
+  `ADMIN`/`VIEWER` retained. **Super Admin** is platform-level:
+  `User.isPlatformAdmin`, exposed as the `isSuperAdmin` JWT claim and
+  enforced by `SuperAdminGuard` (proof endpoint `GET /auth/super-admin-check`).
+  No API can grant it — an operator sets it directly in the DB, e.g.
+  `UPDATE "User" SET "isPlatformAdmin"=true WHERE email='you@example.com';`
+
+Manual test: register → use `devEmailVerificationToken` (dev) or the emailed
+link at `/verify-email?token=…` → login → `/app/sessions` shows the device →
+logout/login again → `/forgot-password` → reset link → old sessions die,
+login with the new password. Swagger: `/api/docs` (auth tag).
+
+Deferred: MFA/2FA, social login, real SMTP delivery verification (needs
+provider credentials), invite flow.
+
 ## Status
 
 Phase 0 (foundation scaffold) complete and verified 2026-12-24: install,
