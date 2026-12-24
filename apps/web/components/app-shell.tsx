@@ -3,7 +3,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bell,
+  Briefcase,
   Building2,
+  Calculator,
   Check,
   ChevronDown,
   ClipboardList,
@@ -47,10 +49,12 @@ const NAV = [
   { href: '/app/customers', label: 'Customers & baki', icon: HandCoins },
   { href: '/app/purchases', label: 'Purchases', icon: ClipboardList },
   { href: '/app/suppliers', label: 'Suppliers', icon: Truck },
+  { href: '/app/accounting', label: 'Accounting', icon: Calculator },
   { href: '/app/products', label: 'Products', icon: Package },
   { href: '/app/inventory', label: 'Inventory', icon: Warehouse },
   { href: '/app/categories', label: 'Categories', icon: FolderTree },
   { href: '/app/branches', label: 'Branches', icon: Building2 },
+  { href: '/app/employees', label: 'Employees', icon: Briefcase },
   { href: '/app/members', label: 'Members', icon: Users },
   { href: '/app/settings', label: 'Settings', icon: Settings },
   { href: '/app/sessions', label: 'Sessions', icon: MonitorSmartphone },

@@ -1,10 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   Module,
   Param,
+  Patch,
   Post,
   Query,
   Res,
@@ -20,11 +22,14 @@ import { CustomersService } from './customers.service';
 import {
   CollectDueDto,
   CreateCustomerDto,
+  CreateCustomerGroupDto,
   CreateReturnDto,
   CreateSaleDto,
   ListCustomersQueryDto,
   ListSalesQueryDto,
   PosProductsQueryDto,
+  UpdateCustomerDto,
+  UpdateCustomerGroupDto,
 } from './sales.dto';
 import { SalesService } from './sales.service';
 
@@ -141,9 +146,31 @@ export class CustomersController {
 
   @Get(':id')
   @RequirePermissions('customer.view')
-  @ApiOperation({ summary: 'Customer detail with balance, recent sales and payments' })
+  @ApiOperation({
+    summary: 'Customer profile: group, totals (purchased/paid/due/orders), recent sales/payments',
+  })
   get(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.customers.get(user, id);
+  }
+
+  @Patch(':id')
+  @RequirePermissions('customer.manage')
+  @ApiOperation({ summary: 'Update customer profile / group / credit limit / active flag' })
+  update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateCustomerDto,
+  ) {
+    return this.customers.update(user, id, dto);
+  }
+
+  @Get(':id/ledger')
+  @RequirePermissions('customer.view')
+  @ApiOperation({
+    summary: 'Customer ledger: opening + sales − returns − payments + refunds, running baki balance',
+  })
+  ledger(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.customers.ledger(user, id);
   }
 
   @Post(':id/payments')
@@ -160,8 +187,48 @@ export class CustomersController {
   }
 }
 
+@ApiTags('customer-groups')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller({ path: 'customer-groups', version: '1' })
+export class CustomerGroupsController {
+  constructor(private readonly customers: CustomersService) {}
+
+  @Get()
+  @RequirePermissions('customer.view')
+  @ApiOperation({ summary: 'Customer groups with member counts and POS discount percent' })
+  list(@CurrentUser() user: AuthenticatedUser) {
+    return this.customers.listGroups(user);
+  }
+
+  @Post()
+  @RequirePermissions('customer.group.manage')
+  @ApiOperation({ summary: 'Create customer group (name unique per business)' })
+  create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateCustomerGroupDto) {
+    return this.customers.createGroup(user, dto);
+  }
+
+  @Patch(':id')
+  @RequirePermissions('customer.group.manage')
+  @ApiOperation({ summary: 'Update customer group / discount / archive' })
+  update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateCustomerGroupDto,
+  ) {
+    return this.customers.updateGroup(user, id, dto);
+  }
+
+  @Delete(':id')
+  @RequirePermissions('customer.group.manage')
+  @ApiOperation({ summary: 'Archive customer group (members keep history, discount stops)' })
+  archive(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.customers.archiveGroup(user, id);
+  }
+}
+
 @Module({
-  controllers: [PosController, SalesController, CustomersController],
+  controllers: [PosController, SalesController, CustomersController, CustomerGroupsController],
   providers: [SalesService, CustomersService, BranchAccessService],
 })
 export class SalesModule {}

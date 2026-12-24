@@ -249,6 +249,8 @@ export class DashboardService {
           : {};
     return {
       deletedAt: null,
+      // Phase 10: voided expenses never count (P&L reconciliation).
+      status: 'POSTED',
       expenseDate: { gte: range.start, lt: range.end },
       ...branch,
     };
@@ -401,6 +403,7 @@ export class DashboardService {
         FROM "Expense"
         WHERE "tenantId" = ${user.tenantId}
           AND "deletedAt" IS NULL
+          AND "status" = 'POSTED'
           AND "expenseDate" >= ${utcWall(range.start)}::timestamp AND "expenseDate" < ${utcWall(range.end)}::timestamp
           ${expenseBranch}
         GROUP BY day`,

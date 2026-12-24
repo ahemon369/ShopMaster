@@ -664,6 +664,189 @@ now), purchase approval workflow, debit-note PDF, batch/expiry lot stock
 (fields captured on items), weighted-average costing (latest-cost flag
 only).
 
+## Phase 10 — Accounting, CRM & employee management
+
+Money stays poisha-exact server-side, stored as Decimal taka. **Audit
+rule:** posted financial records are never hard-deleted. Expenses, other
+income and salary entries carry `status POSTED | VOID`; voiding (with a
+reason) excludes them from every report and reverses bank-balance
+effects, and every create/edit/void writes an audit-log row. Editing an
+expense/income is allowed with audit; a salary-linked expense cannot be
+edited/voided directly (422) — void the salary entry instead, which
+voids its expense and posts a reversal payment.
+
+**Expenses & other income:** `ExpenseCategory` per business (seeded
+Rent/Salary/Utility/Transport/Marketing/Maintenance/Other at
+registration, lazily for older businesses; custom categories allowed,
+archive instead of delete). `Expense` gained `categoryId` (legacy
+`category` string kept in sync), `paymentMethod`, `bankAccountId`,
+`attachmentUrl`, `status`. `IncomeEntry` records non-sales income
+(service charge, scrap sale, …); sales revenue stays in `Sale`.
+
+**Bank accounts:** `BankAccount` (masked account number in API output,
+`openingBalance` + cached `currentBalance`). `Payment`, `Expense` and
+`IncomeEntry` gained nullable `bankAccountId`. Rule: a `bankAccountId`
+is only accepted with method `BANK`; `BANK` without an account is
+legacy recording and moves no tracked balance. When an account is
+chosen, its balance is updated in the same transaction with a row lock
+(sale/baki collection/purchase-return refund/income credit it;
+expense/supplier payment/salary/sale-return refund/sale-void debit it;
+voids and edits reverse exactly).
+
+**Cashbook / bank book** (`GET /accounting/cashbook`,
+`GET /accounting/bank-accounts/:id/ledger`, Dhaka dates, running
+balance, daily totals; entry list capped at 2000, totals cover all):
+
+```
+cashbook entries = Payment CASH (in/out)
+                 + POSTED cash Expenses with NO Payment row
+                   (salary expenses have a Payment row — counted there,
+                    never twice)
+                 + POSTED cash IncomeEntry
+opening (range)  = settings.cashOpeningBalance + net cash before range
+closing          = opening + Σ in − Σ out
+bank book        = same shape per account (BANK rows with that
+                   bankAccountId); opening = account openingBalance
+                   + net before range; full-range closing equals the
+                   cached currentBalance
+```
+
+Set `cashOpeningBalance` in Settings (cash in the drawer before
+tracking started; default 0).
+
+**Profit & Loss** (`GET /accounting/profit-loss?from&to&branchId`,
+previous equal-length period + deltas) uses the exact dashboard
+definitions, so the two reconcile for the same range (tested):
+
+```
+revenue     = Σ Sale.totalAmount (COMPLETED/PARTIALLY_RETURNED)
+COGS        = Σ SaleItem.quantity × costPrice (same sales)
+grossProfit = revenue − COGS
+netProfit   = grossProfit − Σ POSTED expenses + Σ POSTED other income
+```
+
+Returns value is shown for information only — fully returned sales are
+already excluded from revenue, so subtracting returns again would
+double-count. Dashboard net profit = P&L net − other income.
+Purchases remain non-expenses (Phase 9). **Financial summary**
+(`GET /accounting/financial-summary`): cash balance (opening setting +
+all-time cash net), bank balances, receivables, payables, supplier
+advance, inventory at cost (branch + warehouse stock, variant cost
+override chain), and
+`netPosition = cash + bank + receivables + supplierAdvance + inventory − payables`.
+**AR/AP** (`/accounting/receivables|payables`): balances > 0 with aging
+buckets current/1–30/31–60/61–90/90+ by oldest due sale/purchase;
+opening-balance-only dues bucket as current; supplier advance listed
+separately.
+
+**CRM:** `CustomerGroup` (name unique per business, `discountPercent`)
++ customer profile fields (group, area, city, birthday, note, opening
+due). List filters: search/group/due-only. Profile totals (orders,
+purchased, returned, paid, refunded, due, last purchase) and
+**customer ledger** (`GET /customers/:id/ledger`):
+
+```
+balance = opening + Σ sale totals (COMPLETED/PARTIALLY_RETURNED/RETURNED)
+        − Σ returns − Σ payments IN + Σ refunds OUT
+        (payments of CANCELLED sales excluded)
+```
+
+The ledger returns `computedBalance`, `currentBalance` and
+`reconciles` — they must match (tested). **Group discount:** at POS, a
+customer in an active group with `discountPercent > 0` gets that
+percent as the invoice discount automatically **only when no explicit
+invoice discount is sent** (an explicit `0` overrides the group). It
+does not need `sale.discount` — the owner configured it on the group;
+manual discounts still do.
+
+**Employees:** profiles (designation, department, branch, phone/email,
+address, NID stored but only ever returned masked, salary +
+`MONTHLY|DAILY`, joined date, optional link to a login
+membership — role changes stay on the Phase 5 members endpoint with
+its last-owner protections). Salary is serialized only for
+`salary.manage`/`employee.manage` holders or the employee themselves
+(`GET /employees/me`); managers with `employee.view` see `salary: null`.
+**Attendance:** one row per employee per Dhaka date
+(PRESENT/ABSENT/LATE/HALF_DAY/LEAVE), bulk mark, self/manager
+check-in/out (check-in implies PRESENT unless ABSENT/LEAVE was marked;
+check-out never downgrades status), day board + monthly counts.
+**Salary:** entries `SALARY/ADVANCE/BONUS/DEDUCTION` per period month
+(partial/multiple entries allowed — no unique month lock). Cash types
+atomically create `SalaryPayment` + Salary-category `Expense` +
+`Payment OUT` (cashbook/P&L/bank effects included); `DEDUCTION` is
+non-cash. Void reverses all three. **Payroll**
+(`GET /employees/payroll?month=YYYY-MM`) is a computed suggestion;
+recorded entries are authoritative:
+
+```
+MONTHLY expected = salary − round(salary/30 × absentDays)
+                        − round(salary/60 × halfDays)   (floor 0;
+                        LATE/LEAVE not deducted)
+DAILY expected   = rate × (present + late + 0.5 × halfDays)
+remaining        = expected − cash paid (salary+advance+bonus)
+                        − deductions
+```
+
+**Activity logs:** `GET /activity-logs` (tenant-scoped audit trail,
+filters actor/action-prefix/date range, pagination; `audit.view`) and
+`GET /employees/:id/activity` via the linked membership.
+
+**Permissions added** (migration backfills existing businesses):
+
+| Permission | Owner/Admin | Manager | Accountant | Cashier/others |
+|---|---|---|---|---|
+| `expense.view` (existing) | ✓ | ✓ | ✓ | — |
+| `expense.manage` | ✓ | ✓ | ✓ | — |
+| `income.manage` | ✓ | ✓ | ✓ | — |
+| `accounting.view` (P&L/cashbook/AR/AP/summary/bank ledger) | ✓ | — | ✓ | — |
+| `bank.manage` | ✓ | — | ✓ | — |
+| `customer.group.manage` | ✓ | ✓ | ✓ | — |
+| `employee.view` | ✓ | ✓ | ✓ | — |
+| `employee.manage` | ✓ | — | — | — |
+| `attendance.manage` | ✓ | ✓ | — | — |
+| `salary.manage` (payroll + salary privacy) | ✓ | — | ✓ | — |
+| `audit.view` (existing) | ✓ | — | — | — |
+
+Bank-account list needs `expense.manage` (so expense/income/salary
+forms can pick an account) but balances are only serialized with
+`accounting.view`/`bank.manage`. Attendance board/monthly needs
+`attendance.manage` or `employee.view`; self check-in/out needs only a
+linked employee profile.
+
+**API** (Swagger `/api/docs`): `/accounting/expense-categories`,
+`/accounting/expenses` (+`/:id/void`), `/accounting/income`
+(+`/:id/void`), `/accounting/bank-accounts` (+`/:id/ledger`),
+`/accounting/cashbook|receivables|payables|profit-loss|financial-summary`,
+`/customer-groups`, `PATCH /customers/:id`, `GET /customers/:id/ledger`,
+`/employees` (+`/me`, `/payroll`, `/:id/attendance`,
+`/:id/salary-payments`, `/:id/activity`), `/salary-payments/:id/void`,
+`/attendance` (+`/mark|check-in|check-out`), `/activity-logs`.
+Sale payments, returns, baki collection, supplier payments and
+purchase-return refunds accept `bankAccountId`.
+
+**Web:** `/app/accounting` (summary cards, P&L + category breakdown,
+expenses/categories, income, cashbook, bank accounts + ledger, AR/AP),
+`/app/customers` enhanced (groups CRUD/filter, due-only, profile with
+totals/history/ledger/collect incl. bank account), `/app/employees`
+(profiles + login link, attendance board + monthly, payroll + salary
+pay/history/void, activity logs), Settings cash opening balance.
+
+**Manual test:** Accounting → add bank account (opening ৳10,000) →
+Expenses → rent cash + utility via bank → Income → service charge →
+Cashbook shows running balance → Overview P&L matches dashboard for
+today → Customers → create VIP group 10% → assign customer → POS sale
+for that customer shows 10% invoice discount → customer profile ledger
+reconciles → Employees → add employee + salary → Attendance mark today
+→ Payroll pay partial salary cash → expense appears in Accounting and
+cashbook drops → void it from salary history and balances restore.
+
+Deferred: double-entry journal/ledger accounts, VAT return reports,
+bank reconciliation import, payslip PDF, leave management/approval,
+overtime rules, biometric attendance, customer loyalty points,
+attachment upload (URL only until R2 credentials), POS bank-account
+picker in the checkout UI (API supports `bankAccountId`; web pickers
+exist on expense/income/salary/baki-collection forms).
+
 ## Status
 
 Phase 0 (foundation scaffold) complete and verified 2026-12-24: install,
@@ -701,3 +884,13 @@ tenant provisioning transaction, Passport local+JWT, refresh rotation with
 reuse detection, RBAC + branch scoping, tenant-scoped Prisma client, audit
 log, branches/members endpoints, web login/register/app shell. Lint,
 typecheck, tests (incl. cross-tenant isolation) and production build green.
+
+Phase 10 (accounting, CRM, employee management) implemented and verified
+locally 2026-12-24: expense categories/expenses/other income with
+soft-void audit, bank accounts with transactional balances, cashbook +
+bank book, AR/AP aging, P&L reconciling with the dashboard, financial
+summary, customer groups with POS group discount + reconciling customer
+ledger, employee profiles with salary privacy, attendance, salary/
+payroll with expense+payment posting, activity logs. Migration
+`20261224080000_phase10_accounting_crm_employees` applied locally;
+95 tests green (86 prior + 9 Phase 10 integration).

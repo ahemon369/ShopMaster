@@ -1,5 +1,6 @@
 import {
   BUSINESS_CATEGORIES,
+  DEFAULT_EXPENSE_CATEGORIES,
   DEFAULT_ROLES,
   DEFAULT_ROLE_PERMISSIONS,
   DEFAULT_UNITS,
@@ -126,6 +127,16 @@ export async function provisionBusiness(tx: Tx, input: ProvisionBusinessInput) {
 
   await tx.unit.createMany({
     data: DEFAULT_UNITS.map((u) => ({ tenantId: tenant.id, name: u.name, shortCode: u.shortCode })),
+  });
+
+  // Phase 10: default expense categories (pre-Phase-10 tenants lazy-seed).
+  await tx.expenseCategory.createMany({
+    data: DEFAULT_EXPENSE_CATEGORIES.map((name, i) => ({
+      tenantId: tenant.id,
+      name,
+      isSystem: true,
+      sortOrder: i,
+    })),
   });
 
   const branch = await tx.branch.create({

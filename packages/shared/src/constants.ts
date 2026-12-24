@@ -57,8 +57,18 @@ export const PERMISSIONS = [
   'customer.view',
   'customer.manage',
   'customer.credit.collect',
+  // Phase 10 — accounting / CRM / employees.
+  'customer.group.manage',
   'expense.view',
   'expense.create',
+  'expense.manage',
+  'income.manage',
+  'accounting.view',
+  'bank.manage',
+  'employee.view',
+  'employee.manage',
+  'attendance.manage',
+  'salary.manage',
   'report.sales.view',
   'report.profit.view',
   'report.export',
@@ -99,8 +109,13 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'customer.view',
     'customer.manage',
     'customer.credit.collect',
+    'customer.group.manage',
     'expense.view',
     'expense.create',
+    'expense.manage',
+    'income.manage',
+    'employee.view',
+    'attendance.manage',
     'report.sales.view',
     'report.export',
     'audit.view',
@@ -139,8 +154,15 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'sale.view',
     'customer.view',
     'customer.credit.collect',
+    'customer.group.manage',
     'expense.view',
     'expense.create',
+    'expense.manage',
+    'income.manage',
+    'accounting.view',
+    'bank.manage',
+    'employee.view',
+    'salary.manage',
     'report.sales.view',
     'report.profit.view',
     'report.export',
@@ -303,6 +325,9 @@ export const DEFAULT_BUSINESS_SETTINGS = {
   // Phase 8: when false (default) stock can never go below zero —
   // adjustments, stock-out, transfers and POS sales are rejected instead.
   allowNegativeStock: false,
+  // Phase 10: cash in hand before the first recorded cash movement (taka).
+  // Cashbook running balance and the financial summary start from this.
+  cashOpeningBalance: 0,
 } as const;
 export interface BusinessSettings {
   currency: string;
@@ -313,4 +338,17 @@ export interface BusinessSettings {
   receiptFooter: string;
   lowStockAlerts: boolean;
   allowNegativeStock: boolean;
+  cashOpeningBalance: number;
 }
+
+/** Default expense categories seeded per tenant (Phase 10); lazily seeded
+ * for pre-Phase-10 tenants on first accounting access. */
+export const DEFAULT_EXPENSE_CATEGORIES = [
+  'Rent',
+  'Salary',
+  'Utility',
+  'Transport',
+  'Marketing',
+  'Maintenance',
+  'Other',
+] as const;

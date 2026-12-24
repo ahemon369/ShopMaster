@@ -9,6 +9,8 @@ import {
 import { DEFAULT_BUSINESS_SETTINGS, type BusinessSettings } from '@shopmaster/shared';
 import { createHash } from 'node:crypto';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
+import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
+import { dec, pctOf, poishaOf } from '../../common/money';
 import { applyStockDelta } from '../../common/stock-ledger';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
@@ -33,10 +35,8 @@ import type {
  *   NOT recorded as a payment. CREDIT payment entries declare the baki
  *   portion and are not money received. due > 0 requires a customer.
  */
-export const dec = (poisha: number): string => (poisha / 100).toFixed(2);
-export const poishaOf = (value: unknown): number => Math.round(Number(value ?? 0) * 100);
-const pctOf = (basePoisha: number, percent: number): number =>
-  Math.round((basePoisha * percent) / 100);
+// Re-exported for existing Phase 7-9 imports; canonical home is common/money.
+export { dec, poishaOf };
 
 export function mergedSettings(raw: unknown): BusinessSettings {
   const stored = (raw && typeof raw === 'object' ? raw : {}) as Partial<BusinessSettings>;
@@ -278,6 +278,7 @@ export class SalesService {
         'Send either invoiceDiscountPercent or invoiceDiscountAmount, not both',
       );
     }
+    for (const entry of dto.payments) assertMethodBankAccount(entry.method, entry.bankAccountId);
     const hasDiscount =
       (dto.invoiceDiscountPercent ?? 0) > 0 ||
       (dto.invoiceDiscountAmount ?? 0) > 0 ||
@@ -329,11 +330,19 @@ export class SalesService {
       }
     }
 
-    let customer: { id: string; name: string } | null = null;
+    let customer: {
+      id: string;
+      name: string;
+      group: { name: string; discountPercent: unknown; isActive: boolean } | null;
+    } | null = null;
     if (dto.customerId) {
       customer = await db.customer.findFirst({
         where: { id: dto.customerId, deletedAt: null, isActive: true },
-        select: { id: true, name: true },
+        select: {
+          id: true,
+          name: true,
+          group: { select: { name: true, discountPercent: true, isActive: true } },
+        },
       });
       if (!customer) throw new NotFoundException('Customer not found');
     }
@@ -393,10 +402,20 @@ export class SalesService {
     const subtotal = lines.reduce((s, l) => s + l.unitPricePoisha * l.quantity, 0);
     const lineDiscountTotal = lines.reduce((s, l) => s + l.discountPoisha, 0);
     const afterLineDiscount = subtotal - lineDiscountTotal;
+    // Phase 10 CRM: customer-group discount auto-applies as the invoice
+    // discount only when the cashier sent no explicit invoice discount.
+    // It is owner-configured (group setup), so no sale.discount permission
+    // is required for the automatic part; explicit discounts still are.
+    const groupDiscountPercent =
+      dto.invoiceDiscountAmount == null &&
+      dto.invoiceDiscountPercent == null &&
+      customer?.group?.isActive
+        ? Number(customer.group.discountPercent ?? 0)
+        : 0;
     const invoiceDiscount =
       dto.invoiceDiscountAmount != null
         ? Math.min(poishaOf(dto.invoiceDiscountAmount), afterLineDiscount)
-        : pctOf(afterLineDiscount, dto.invoiceDiscountPercent ?? 0);
+        : pctOf(afterLineDiscount, dto.invoiceDiscountPercent ?? groupDiscountPercent);
     const discountAmount = lineDiscountTotal + invoiceDiscount;
     const taxable = subtotal - discountAmount;
     const taxAmount = pctOf(taxable, taxRatePercent);
@@ -621,6 +640,9 @@ export class SalesService {
             changeLeft -= cut;
           }
           if (recorded <= 0) continue;
+          if (entry.bankAccountId) {
+            await applyBankDelta(tx, user.tenantId, entry.bankAccountId, recorded);
+          }
           await tx.payment.create({
             data: {
               tenantId: user.tenantId,
@@ -629,6 +651,7 @@ export class SalesService {
               amount: dec(recorded),
               saleId: sale.id,
               customerId: customer?.id ?? null,
+              bankAccountId: entry.bankAccountId ?? null,
               createdByMembershipId: user.membershipId,
               reference: entry.reference?.trim() || null,
             },
@@ -659,6 +682,9 @@ export class SalesService {
               invoiceNo,
               branchId: branch.id,
               total: dec(total),
+              ...(groupDiscountPercent > 0
+                ? { customerGroup: customer?.group?.name, groupDiscountPercent }
+                : {}),
               paid: dec(paid),
               due: dec(due),
               items: lines.length,
@@ -751,6 +777,7 @@ export class SalesService {
     if (refundMethod === 'CREDIT') {
       throw new BadRequestException('Refund method cannot be CREDIT');
     }
+    assertMethodBankAccount(refundMethod, dto.bankAccountId);
     const resultId = await this.prisma.db.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
         SELECT "id" FROM "Sale" WHERE "id" = ${saleId} AND "tenantId" = ${user.tenantId} FOR UPDATE`;
@@ -889,6 +916,9 @@ export class SalesService {
         }
       }
       if (refundCash > 0) {
+        if (dto.bankAccountId) {
+          await applyBankDelta(tx, user.tenantId, dto.bankAccountId, -refundCash);
+        }
         await tx.payment.create({
           data: {
             tenantId: user.tenantId,
@@ -897,6 +927,7 @@ export class SalesService {
             amount: dec(refundCash),
             saleId: sale.id,
             customerId: sale.customerId,
+            bankAccountId: dto.bankAccountId ?? null,
             createdByMembershipId: user.membershipId,
             note: `Refund for return against ${sale.invoiceNo}`,
           },
@@ -1031,6 +1062,9 @@ export class SalesService {
         });
       }
       for (const payment of sale.payments) {
+        if (payment.bankAccountId) {
+          await applyBankDelta(tx, user.tenantId, payment.bankAccountId, -poishaOf(payment.amount));
+        }
         await tx.payment.create({
           data: {
             tenantId: user.tenantId,
@@ -1039,6 +1073,7 @@ export class SalesService {
             amount: payment.amount,
             saleId: sale.id,
             customerId: sale.customerId,
+            bankAccountId: payment.bankAccountId,
             createdByMembershipId: user.membershipId,
             reference: payment.reference,
             note: `Void reversal for ${sale.invoiceNo}`,

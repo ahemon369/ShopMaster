@@ -68,6 +68,14 @@ export class BusinessSettingsDto {
   @IsOptional()
   @IsBoolean()
   allowNegativeStock?: boolean;
+
+  @ApiPropertyOptional({
+    example: 5000,
+    description: 'Phase 10: cash in hand (taka) before first recorded cash movement',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  cashOpeningBalance?: number;
 }
 
 class BusinessProfileFields {

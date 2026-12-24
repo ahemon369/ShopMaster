@@ -503,6 +503,11 @@ export class CreatePurchaseReturnDto {
   @IsString()
   @MaxLength(128)
   reference?: string;
+
+  @ApiPropertyOptional({ description: 'Phase 10: bank account to credit; refundMethod must be BANK' })
+  @IsOptional()
+  @IsString()
+  bankAccountId?: string;
 }
 
 export class SupplierPaymentDto {
@@ -530,6 +535,11 @@ export class SupplierPaymentDto {
   @IsOptional()
   @IsString()
   purchaseId?: string;
+
+  @ApiPropertyOptional({ description: 'Phase 10: bank account to debit; method must be BANK' })
+  @IsOptional()
+  @IsString()
+  bankAccountId?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

@@ -1,9 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsInt,
   IsNumber,
@@ -89,6 +90,13 @@ export class SalePaymentInputDto {
   @IsString()
   @MaxLength(120)
   reference?: string;
+
+  @ApiPropertyOptional({
+    description: 'Phase 10: tracked bank account to credit; method must be BANK',
+  })
+  @IsOptional()
+  @IsString()
+  bankAccountId?: string;
 }
 
 export class CreateSaleDto {
@@ -246,6 +254,11 @@ export class CreateReturnDto {
   @IsString()
   @MaxLength(500)
   reason?: string;
+
+  @ApiPropertyOptional({ description: 'Phase 10: bank account to debit; refundMethod must be BANK' })
+  @IsOptional()
+  @IsString()
+  bankAccountId?: string;
 }
 
 export class PosProductsQueryDto {
@@ -301,6 +314,162 @@ export class CreateCustomerDto {
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   creditLimit?: number;
+
+  @ApiPropertyOptional({ description: 'Phase 10 CRM group id (VIP/Wholesale/...)' })
+  @IsOptional()
+  @IsString()
+  groupId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  area?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  city?: string;
+
+  @ApiPropertyOptional({ example: '1990-05-17', description: 'Birthday YYYY-MM-DD' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  birthday?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+
+  @ApiPropertyOptional({
+    example: 1000,
+    description: 'Opening baki balance owed at creation (becomes current balance)',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  openingBalance?: number;
+}
+
+export class UpdateCustomerDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(160)
+  name?: string;
+
+  @ApiPropertyOptional({ description: 'Empty string clears' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  phone?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  email?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  address?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  area?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  city?: string;
+
+  @ApiPropertyOptional({ description: 'YYYY-MM-DD; empty string clears' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  birthday?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+
+  @ApiPropertyOptional({ description: 'Empty string removes from group' })
+  @IsOptional()
+  @IsString()
+  groupId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  creditLimit?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
+export class CreateCustomerGroupDto {
+  @ApiProperty({ example: 'VIP' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  name!: string;
+
+  @ApiPropertyOptional({
+    example: 5,
+    description: 'Auto POS invoice discount percent for group members (when no explicit invoice discount)',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  discountPercent?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+export class UpdateCustomerGroupDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  name?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  discountPercent?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 }
 
 export class ListCustomersQueryDto {
@@ -309,6 +478,17 @@ export class ListCustomersQueryDto {
   @IsString()
   @MaxLength(120)
   search?: string;
+
+  @ApiPropertyOptional({ description: 'Phase 10: filter by customer group' })
+  @IsOptional()
+  @IsString()
+  groupId?: string;
+
+  @ApiPropertyOptional({ description: 'Phase 10: only customers with outstanding baki due' })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  dueOnly?: boolean;
 
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()
@@ -342,4 +522,9 @@ export class CollectDueDto {
   @IsString()
   @MaxLength(120)
   reference?: string;
+
+  @ApiPropertyOptional({ description: 'Phase 10: bank account to credit; method must be BANK' })
+  @IsOptional()
+  @IsString()
+  bankAccountId?: string;
 }

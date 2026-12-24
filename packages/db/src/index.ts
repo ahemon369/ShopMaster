@@ -70,6 +70,13 @@ export const TENANT_OWNED_MODELS = [
   'StockTransferItem',
   // Phase 9
   'PurchaseReturn',
+  // Phase 10 — accounting / CRM / employees
+  'ExpenseCategory',
+  'IncomeEntry',
+  'BankAccount',
+  'CustomerGroup',
+  'Attendance',
+  'SalaryPayment',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

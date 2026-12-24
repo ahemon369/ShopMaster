@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import type { Prisma } from '@shopmaster/db';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
+import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { mergedBusinessSettings } from '../../common/business-settings';
 import { applyStockDelta } from '../../common/stock-ledger';
@@ -921,6 +922,10 @@ export class PurchasesService {
   // -------------------------------------------------------- purchase return
 
   async createReturn(user: AuthenticatedUser, purchaseId: string, dto: CreatePurchaseReturnDto) {
+    if (dto.bankAccountId && !dto.refundMethod) {
+      throw new BadRequestException('bankAccountId requires refundMethod BANK');
+    }
+    if (dto.refundMethod) assertMethodBankAccount(dto.refundMethod, dto.bankAccountId);
     const settings = await this.settings(user.tenantId);
     const result = await this.prisma.db.$transaction(async (tx) => {
       const purchase = await this.lockPurchase(tx, user.tenantId, purchaseId);
@@ -1015,6 +1020,9 @@ export class PurchasesService {
       const balance = await this.lockSupplier(tx, user.tenantId, purchase.supplierId!);
       let refundPaymentId: string | null = null;
       if (refund > 0 && dto.refundMethod) {
+        if (dto.bankAccountId) {
+          await applyBankDelta(tx, user.tenantId, dto.bankAccountId, refund);
+        }
         const payment = await tx.payment.create({
           data: {
             tenantId: user.tenantId,
@@ -1023,6 +1031,7 @@ export class PurchasesService {
             amount: dec(refund),
             purchaseId: purchase.id,
             supplierId: purchase.supplierId,
+            bankAccountId: dto.bankAccountId ?? null,
             createdByMembershipId: user.membershipId,
             reference: dto.reference?.trim() || null,
             note: `Supplier refund for return on ${purchase.purchaseNo}`,
@@ -1109,6 +1118,7 @@ export class PurchasesService {
     const amount = poishaOf(dto.amount);
     if (amount <= 0) throw new BadRequestException('Amount must be positive');
     const method = dto.method ?? 'CASH';
+    assertMethodBankAccount(method, dto.bankAccountId);
     const allocations = await this.prisma.db.$transaction(async (tx) => {
       const balance = await this.lockSupplier(tx, user.tenantId, supplierId);
       let left = amount;
@@ -1177,6 +1187,9 @@ export class PurchasesService {
           await applyTo(purchase, Math.min(left, poishaOf(purchase.dueAmount)));
         }
       }
+      if (dto.bankAccountId) {
+        await applyBankDelta(tx, user.tenantId, dto.bankAccountId, -amount);
+      }
       const payment = await tx.payment.create({
         data: {
           tenantId: user.tenantId,
@@ -1185,6 +1198,7 @@ export class PurchasesService {
           amount: dec(amount),
           purchaseId: firstPurchaseId ?? allocated[0]?.purchaseId ?? null,
           supplierId,
+          bankAccountId: dto.bankAccountId ?? null,
           createdByMembershipId: user.membershipId,
           reference: dto.reference?.trim() || null,
           note: dto.note?.trim() || 'Supplier payment',

@@ -403,24 +403,40 @@ export const api = {
   voidSale: (id: string) =>
     request<SaleDetail>(`/sales/${id}/void`, { method: 'POST', body: '{}' }, true),
 
-  customers: (search?: string) => {
+  customers: (search?: string, opts?: { groupId?: string; dueOnly?: boolean }) => {
     const qs = new URLSearchParams({ pageSize: '50' });
     if (search) qs.set('search', search);
+    if (opts?.groupId) qs.set('groupId', opts.groupId);
+    if (opts?.dueOnly) qs.set('dueOnly', 'true');
     return request<{ items: Customer[]; total: number }>(
       `/customers?${qs.toString()}`,
       { method: 'GET' },
       true,
     );
   },
-  createCustomer: (input: {
-    name: string;
-    phone?: string;
-    email?: string;
-    address?: string;
-    creditLimit?: number;
-  }) => request<Customer>('/customers', { method: 'POST', body: JSON.stringify(input) }, true),
+  createCustomer: (input: CreateCustomerInput) =>
+    request<Customer>('/customers', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateCustomer: (id: string, input: Partial<CreateCustomerInput> & { isActive?: boolean }) =>
+    request<CustomerDetail>(`/customers/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  customerLedger: (id: string) =>
+    request<CustomerLedger>(`/customers/${id}/ledger`, { method: 'GET' }, true),
+  customerGroups: () =>
+    request<{ items: CustomerGroup[] }>('/customer-groups', { method: 'GET' }, true),
+  createCustomerGroup: (input: { name: string; discountPercent?: number; note?: string }) =>
+    request<CustomerGroup>('/customer-groups', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateCustomerGroup: (
+    id: string,
+    input: { name?: string; discountPercent?: number; note?: string; isActive?: boolean },
+  ) =>
+    request<CustomerGroup>(
+      `/customer-groups/${id}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
+  archiveCustomerGroup: (id: string) =>
+    request<CustomerGroup>(`/customer-groups/${id}`, { method: 'DELETE' }, true),
   customer: (id: string) => request<CustomerDetail>(`/customers/${id}`, { method: 'GET' }, true),
-  collectDue: (id: string, input: { amount: number; method?: string; reference?: string }) =>
+  collectDue: (id: string, input: { amount: number; method?: string; reference?: string; bankAccountId?: string }) =>
     request<{
       customer: CustomerDetail;
       allocations: { saleId: string; invoiceNo: string; amount: string }[];
@@ -630,6 +646,166 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request<PurchaseReport>(`/purchases/reports/summary${suffix}`, { method: 'GET' }, true);
   },
+
+  // ------------------------------------- Phase 10 accounting / employees
+  expenseCategories: () =>
+    request<{ items: ExpenseCategory[] }>('/accounting/expense-categories', { method: 'GET' }, true),
+  createExpenseCategory: (input: { name: string }) =>
+    request<ExpenseCategory>(
+      '/accounting/expense-categories',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  archiveExpenseCategory: (id: string) =>
+    request<ExpenseCategory>(`/accounting/expense-categories/${id}`, { method: 'DELETE' }, true),
+  expenses: (params: Record<string, string | undefined> = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<{ items: ExpenseEntry[]; total: number; postedTotal: string }>(
+      `/accounting/expenses?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  createExpense: (input: ExpenseInput) =>
+    request<ExpenseEntry>('/accounting/expenses', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateExpense: (id: string, input: Partial<ExpenseInput>) =>
+    request<ExpenseEntry>(`/accounting/expenses/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  voidExpense: (id: string, reason?: string) =>
+    request<ExpenseEntry>(
+      `/accounting/expenses/${id}/void`,
+      { method: 'POST', body: JSON.stringify({ reason }) },
+      true,
+    ),
+  incomeEntries: (params: Record<string, string | undefined> = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<{ items: IncomeEntry[]; total: number; postedTotal: string }>(
+      `/accounting/income?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  createIncome: (input: IncomeInput) =>
+    request<IncomeEntry>('/accounting/income', { method: 'POST', body: JSON.stringify(input) }, true),
+  voidIncome: (id: string, reason?: string) =>
+    request<IncomeEntry>(
+      `/accounting/income/${id}/void`,
+      { method: 'POST', body: JSON.stringify({ reason }) },
+      true,
+    ),
+  bankAccounts: () =>
+    request<{ items: BankAccount[] }>('/accounting/bank-accounts', { method: 'GET' }, true),
+  createBankAccount: (input: {
+    name: string;
+    bankName: string;
+    accountNumber: string;
+    branchName?: string;
+    openingBalance?: number;
+  }) =>
+    request<BankAccount>(
+      '/accounting/bank-accounts',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  archiveBankAccount: (id: string) =>
+    request<BankAccount>(`/accounting/bank-accounts/${id}`, { method: 'DELETE' }, true),
+  bankLedger: (id: string, params: { from?: string; to?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.from) qs.set('from', params.from);
+    if (params.to) qs.set('to', params.to);
+    return request<BankLedger>(
+      `/accounting/bank-accounts/${id}/ledger?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  cashbook: (params: { from?: string; to?: string; branchId?: string } = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<Cashbook>(`/accounting/cashbook?${qs.toString()}`, { method: 'GET' }, true);
+  },
+  receivables: () => request<Receivables>('/accounting/receivables', { method: 'GET' }, true),
+  payables: () => request<Payables>('/accounting/payables', { method: 'GET' }, true),
+  profitLoss: (params: { from?: string; to?: string; branchId?: string } = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<ProfitLoss>(`/accounting/profit-loss?${qs.toString()}`, { method: 'GET' }, true);
+  },
+  financialSummary: () =>
+    request<FinancialSummary>('/accounting/financial-summary', { method: 'GET' }, true),
+  activityLogs: (params: Record<string, string | undefined> = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<{ items: ActivityLogEntry[]; total: number }>(
+      `/activity-logs?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+
+  employees: (params: Record<string, string | undefined> = {}) => {
+    const qs = new URLSearchParams({ pageSize: '100' });
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<{ items: Employee[]; total: number }>(`/employees?${qs.toString()}`, { method: 'GET' }, true);
+  },
+  createEmployee: (input: EmployeeInput) =>
+    request<Employee>('/employees', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateEmployee: (id: string, input: Partial<EmployeeInput> & { isActive?: boolean }) =>
+    request<Employee>(`/employees/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  archiveEmployee: (id: string) =>
+    request<{ id: string; archived: boolean }>(`/employees/${id}`, { method: 'DELETE' }, true),
+  myEmployee: () => request<MyEmployee>('/employees/me', { method: 'GET' }, true),
+  attendance: (params: { date?: string; branchId?: string } = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<AttendanceBoard>(`/attendance?${qs.toString()}`, { method: 'GET' }, true);
+  },
+  markAttendance: (input: {
+    date?: string;
+    entries: { employeeId: string; status: string; note?: string }[];
+  }) =>
+    request<AttendanceBoard>(
+      '/attendance/mark',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  checkIn: (input: { employeeId?: string } = {}) =>
+    request<AttendanceRecord>('/attendance/check-in', { method: 'POST', body: JSON.stringify(input) }, true),
+  checkOut: (input: { employeeId?: string } = {}) =>
+    request<AttendanceRecord>('/attendance/check-out', { method: 'POST', body: JSON.stringify(input) }, true),
+  employeeAttendance: (id: string, month?: string) =>
+    request<EmployeeAttendance>(
+      `/employees/${id}/attendance${month ? `?month=${month}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  salaryHistory: (id: string) =>
+    request<{ employee: { id: string; name: string }; items: SalaryEntry[] }>(
+      `/employees/${id}/salary-payments`,
+      { method: 'GET' },
+      true,
+    ),
+  paySalary: (id: string, input: SalaryInput) =>
+    request<SalaryEntry>(
+      `/employees/${id}/salary-payments`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  voidSalary: (id: string, reason?: string) =>
+    request<SalaryEntry>(
+      `/salary-payments/${id}/void`,
+      { method: 'POST', body: JSON.stringify({ reason }) },
+      true,
+    ),
+  payroll: (month?: string) =>
+    request<Payroll>(`/employees/payroll${month ? `?month=${month}` : ''}`, { method: 'GET' }, true),
+  employeeActivity: (id: string) =>
+    request<{ items: ActivityLogEntry[]; total: number; note?: string }>(
+      `/employees/${id}/activity`,
+      { method: 'GET' },
+      true,
+    ),
 };
 
 export type DashboardPreset = 'today' | 'yesterday' | 'last7' | 'last30' | 'custom';
@@ -879,6 +1055,8 @@ export interface BusinessSettings {
   lowStockAlerts: boolean;
   /** Phase 8: allow POS/stock-out to take quantity below zero. */
   allowNegativeStock?: boolean;
+  /** Phase 10: cash in drawer before ShopMaster tracking (taka). */
+  cashOpeningBalance?: number;
 }
 
 export interface BusinessProfile {
@@ -1113,20 +1291,74 @@ export interface SaleListItem {
   _count: { items: number };
 }
 
+export interface CustomerGroup {
+  id: string;
+  name: string;
+  discountPercent: number;
+  note: string | null;
+  isActive: boolean;
+  customerCount?: number;
+}
+export interface CreateCustomerInput {
+  name: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  area?: string;
+  city?: string;
+  birthday?: string;
+  note?: string;
+  groupId?: string;
+  creditLimit?: number;
+  openingBalance?: number;
+}
 export interface Customer {
   id: string;
   name: string;
   phone: string | null;
   email: string | null;
   address: string | null;
+  area?: string | null;
+  city?: string | null;
+  birthday?: string | null;
+  note?: string | null;
+  groupId?: string | null;
+  group?: { id: string; name: string; discountPercent: number; isActive: boolean } | null;
   creditLimit: string;
+  openingBalance?: string;
   currentBalance: string;
   isActive: boolean;
   createdAt: string;
 }
 export interface CustomerDetail extends Customer {
+  totals: {
+    orders: number;
+    totalPurchased: string;
+    totalReturned: string;
+    totalPaid: string;
+    totalRefunded: string;
+    dueAmount: string;
+    lastPurchaseAt: string | null;
+    lastInvoiceNo: string | null;
+  };
   recentSales: SaleListItem[];
   recentPayments: SalePaymentDetail[];
+}
+export interface CustomerLedger {
+  customer: Customer;
+  entries: {
+    id: string;
+    type: 'OPENING' | 'SALE' | 'RETURN' | 'PAYMENT' | 'REFUND';
+    at: string;
+    date: string;
+    label: string;
+    debit: string;
+    credit: string;
+    runningBalance: string;
+  }[];
+  computedBalance: string;
+  currentBalance: string;
+  reconciles: boolean;
 }
 
 // ------------------------------------------------ Phase 8 inventory types
@@ -1474,4 +1706,315 @@ export interface PurchaseReport {
   }[];
   byProduct: { productId: string; productName: string; quantity: number; value: string }[];
   aging: { bucket: string; label: string; amount: string; count: number }[];
+}
+
+// ------------------------------------------------ Phase 10 accounting / HR types
+export interface ExpenseCategory {
+  id: string;
+  name: string;
+  isSystem: boolean;
+  isActive: boolean;
+  sortOrder: number;
+}
+export interface ExpenseInput {
+  title: string;
+  amount: number;
+  categoryId?: string;
+  category?: string;
+  branchId?: string;
+  paymentMethod?: string;
+  bankAccountId?: string;
+  expenseDate?: string;
+  note?: string;
+  attachmentUrl?: string;
+}
+export interface ExpenseEntry {
+  id: string;
+  title: string;
+  amount: string;
+  category: string;
+  categoryId: string | null;
+  categoryName: string;
+  branchId: string | null;
+  branch: { id: string; name: string; code: string } | null;
+  paymentMethod: string;
+  bankAccountId: string | null;
+  bankAccount: { id: string; name: string; bankName: string } | null;
+  note: string | null;
+  attachmentUrl: string | null;
+  expenseDate: string;
+  status: 'POSTED' | 'VOID';
+  voidReason: string | null;
+  createdAt: string;
+}
+export interface IncomeInput {
+  source: string;
+  title?: string;
+  amount: number;
+  method?: string;
+  bankAccountId?: string;
+  branchId?: string;
+  incomeDate?: string;
+  note?: string;
+}
+export interface IncomeEntry {
+  id: string;
+  source: string;
+  title: string | null;
+  amount: string;
+  method: string;
+  bankAccountId: string | null;
+  bankAccount: { id: string; name: string; bankName: string } | null;
+  branchId: string | null;
+  branch: { id: string; name: string; code: string } | null;
+  note: string | null;
+  incomeDate: string;
+  status: 'POSTED' | 'VOID';
+  voidReason: string | null;
+  createdAt: string;
+}
+export interface BankAccount {
+  id: string;
+  name: string;
+  bankName: string;
+  accountNumberMasked: string;
+  branchName: string | null;
+  isActive: boolean;
+  openingBalance?: string;
+  currentBalance?: string;
+}
+export interface BookEntry {
+  id: string;
+  source: 'PAYMENT' | 'EXPENSE' | 'INCOME';
+  direction: 'IN' | 'OUT';
+  amount: string;
+  at: string;
+  date: string;
+  label: string;
+  reference: string | null;
+  branchId: string | null;
+  runningBalance: string;
+}
+export interface Cashbook {
+  range: { from: string; to: string; timezone: string };
+  branchId: string | null;
+  openingBalance: string;
+  totalIn: string;
+  totalOut: string;
+  closingBalance: string;
+  truncated: boolean;
+  dailyTotals: { date: string; totalIn: string; totalOut: string; net: string }[];
+  entries: BookEntry[];
+}
+export interface BankLedger {
+  account: BankAccount;
+  range: { from: string; to: string; timezone: string };
+  openingBalance: string;
+  totalIn: string;
+  totalOut: string;
+  closingBalance: string;
+  entries: BookEntry[];
+}
+export interface AgingBucket {
+  bucket: string;
+  label: string;
+  amount: string;
+  count: number;
+}
+export interface Receivables {
+  totalReceivable: string;
+  customerCount: number;
+  aging: AgingBucket[];
+  items: {
+    customerId: string;
+    name: string;
+    phone: string | null;
+    group: { id: string; name: string } | null;
+    dueAmount: string;
+    creditLimit: string;
+    oldestDueAt: string | null;
+    ageDays: number;
+    bucket: string;
+  }[];
+}
+export interface Payables {
+  totalPayable: string;
+  totalAdvance: string;
+  supplierCount: number;
+  aging: AgingBucket[];
+  items: {
+    supplierId: string;
+    name: string;
+    phone: string | null;
+    payableAmount: string;
+    advanceAmount: string;
+    oldestDueAt: string | null;
+    ageDays: number | null;
+    bucket: string | null;
+  }[];
+}
+export interface ProfitLossSide {
+  orders: number;
+  grossSales: string;
+  discounts: string;
+  taxCollected: string;
+  revenue: string;
+  cogs: string;
+  grossProfit: string;
+  totalExpenses: string;
+  expensesByCategory: { category: string; amount: string; count: number }[];
+  otherIncome: string;
+  otherIncomeBySource: { source: string; amount: string }[];
+  returnsValue: string;
+  returnsCount: number;
+  netProfit: string;
+}
+export interface ProfitLoss {
+  range: { from: string; to: string; timezone: string };
+  branchId: string | null;
+  current: ProfitLossSide;
+  previous: ProfitLossSide;
+  deltas: Record<string, number | null>;
+  notes: string;
+}
+export interface FinancialSummary {
+  asOf: string;
+  cashOpeningBalance: string;
+  cashBalance: string;
+  bankBalance: string;
+  bankAccountCount: number;
+  receivables: string;
+  receivableCustomerCount: number;
+  payables: string;
+  payableSupplierCount: number;
+  supplierAdvance: string;
+  inventoryValueAtCost: string;
+  netPosition: string;
+  formula: string;
+}
+export interface ActivityLogEntry {
+  id: string;
+  action: string;
+  entityType: string | null;
+  entityId: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+  actor: { id: string; fullName: string; email: string } | null;
+}
+export interface EmployeeInput {
+  name: string;
+  phone?: string;
+  email?: string;
+  designation?: string;
+  department?: string;
+  branchId?: string;
+  membershipId?: string;
+  address?: string;
+  nid?: string;
+  salary?: number;
+  salaryType?: 'MONTHLY' | 'DAILY';
+  joinedAt?: string;
+}
+export interface Employee {
+  id: string;
+  branchId: string | null;
+  branch: { id: string; name: string; code: string } | null;
+  userId: string | null;
+  membershipId: string | null;
+  membership: {
+    id: string;
+    status: string;
+    role: { id: string; name: string; slug: string } | null;
+    user: { id: string; fullName: string; email: string } | null;
+  } | null;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  designation: string | null;
+  department: string | null;
+  address: string | null;
+  nidMasked: string | null;
+  salary: string | null;
+  salaryType: 'MONTHLY' | 'DAILY';
+  joinedAt: string | null;
+  isActive: boolean;
+}
+export interface AttendanceRecord {
+  id: string | null;
+  employeeId: string;
+  employee?: { id: string; name: string; designation: string | null; branchId: string | null };
+  date: string;
+  status: 'PRESENT' | 'ABSENT' | 'LATE' | 'HALF_DAY' | 'LEAVE' | null;
+  checkInAt: string | null;
+  checkOutAt: string | null;
+  note: string | null;
+}
+export interface AttendanceBoard {
+  date: string;
+  counts: Record<string, number>;
+  items: AttendanceRecord[];
+}
+export interface EmployeeAttendance {
+  employee: { id: string; name: string };
+  month: string;
+  counts: Record<string, number>;
+  recordedDays: number;
+  items: AttendanceRecord[];
+}
+export interface SalaryInput {
+  periodMonth: string;
+  type?: 'SALARY' | 'ADVANCE' | 'BONUS' | 'DEDUCTION';
+  amount: number;
+  method?: string;
+  bankAccountId?: string;
+  paidAt?: string;
+  note?: string;
+}
+export interface SalaryEntry {
+  id: string;
+  employeeId: string;
+  employee?: { id: string; name: string; designation: string | null };
+  periodMonth: string;
+  type: string;
+  amount: string;
+  method: string;
+  bankAccountId: string | null;
+  bankAccount: { id: string; name: string; bankName: string } | null;
+  expenseId: string | null;
+  paymentId: string | null;
+  paidAt: string;
+  paidDate: string;
+  note: string | null;
+  status: 'POSTED' | 'VOID';
+  voidReason: string | null;
+}
+export interface Payroll {
+  month: string;
+  totals: {
+    expectedPayable: string;
+    cashPaid: string;
+    deductions: string;
+    remaining: string;
+  };
+  formula: string;
+  items: {
+    employeeId: string;
+    name: string;
+    designation: string | null;
+    department: string | null;
+    branch: { id: string; name: string; code: string } | null;
+    salaryType: string;
+    salary: string;
+    attendance: Record<string, number>;
+    expectedPayable: string;
+    cashPaid: string;
+    deductions: string;
+    remaining: string;
+  }[];
+}
+export interface MyEmployee {
+  employee: Employee;
+  currentMonth: string;
+  attendance: EmployeeAttendance;
+  salaryHistory: SalaryEntry[];
 }

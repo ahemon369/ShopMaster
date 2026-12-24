@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
+import { AccountingModule } from './modules/accounting/accounting.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BranchesModule } from './modules/branches/branches.module';
 import { BusinessesModule } from './modules/businesses/businesses.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { EmployeesModule } from './modules/employees/employees.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { HealthModule } from './modules/health/health.module';
 import { MembersModule } from './modules/members/members.module';
@@ -28,6 +30,8 @@ import { SalesModule } from './modules/sales/sales.module';
     DashboardModule,
     SalesModule,
     PurchasesModule,
+    AccountingModule,
+    EmployeesModule,
   ],
 })
 export class AppModule {}

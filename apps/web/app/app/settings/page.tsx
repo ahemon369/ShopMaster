@@ -34,6 +34,7 @@ const schema = z.object({
   timezone: z.string().min(1).max(64),
   lowStockAlerts: z.boolean(),
   allowNegativeStock: z.boolean(),
+  cashOpeningBalance: z.coerce.number().min(0).max(999999999),
 });
 
 type FormState = z.infer<typeof schema>;
@@ -55,6 +56,7 @@ function toForm(profile: BusinessProfile): FormState {
     timezone: profile.settings.timezone,
     lowStockAlerts: profile.settings.lowStockAlerts,
     allowNegativeStock: profile.settings.allowNegativeStock ?? false,
+    cashOpeningBalance: profile.settings.cashOpeningBalance ?? 0,
   };
 }
 
@@ -97,6 +99,7 @@ export default function SettingsPage() {
           receiptFooter: input.receiptFooter,
           lowStockAlerts: input.lowStockAlerts,
           allowNegativeStock: input.allowNegativeStock,
+          cashOpeningBalance: input.cashOpeningBalance,
         },
       }),
     onSuccess: async (data) => {
@@ -294,6 +297,21 @@ export default function SettingsPage() {
                     ⚠ Overselling will no longer be blocked at checkout.
                   </p>
                 )}
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="cashOpeningBalance">Cash opening balance (৳)</Label>
+                <Input
+                  id="cashOpeningBalance"
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={form.cashOpeningBalance}
+                  onChange={(e) => update('cashOpeningBalance', Number(e.target.value))}
+                />
+                <p className="text-sm text-muted-foreground">
+                  Cash that was in the drawer before you started tracking in ShopMaster. The
+                  cashbook and financial summary start from this amount.
+                </p>
               </div>
               <p className="text-sm text-muted-foreground">Currency: BDT (৳)</p>
             </div>

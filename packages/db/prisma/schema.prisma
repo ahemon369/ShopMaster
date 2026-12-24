@@ -106,6 +106,13 @@ model Tenant {
   purchaseReturns    PurchaseReturn[]
   stockTransfers     StockTransfer[]
   stockTransferItems StockTransferItem[]
+  // Phase 10 — accounting / CRM / employees
+  expenseCategories  ExpenseCategory[]
+  incomeEntries      IncomeEntry[]
+  bankAccounts       BankAccount[]
+  customerGroups     CustomerGroup[]
+  attendances        Attendance[]
+  salaryPayments     SalaryPayment[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -191,6 +198,10 @@ model Membership {
   purchasesCreated Purchase[]         @relation("PurchaseCreatedBy")
   paymentsCreated  Payment[]          @relation("PaymentCreatedBy")
   expensesCreated  Expense[]          @relation("ExpenseCreatedBy")
+  incomeCreated    IncomeEntry[]      @relation("IncomeCreatedBy")
+  salaryCreated    SalaryPayment[]    @relation("SalaryCreatedBy")
+  attendanceMarked Attendance[]       @relation("AttendanceMarkedBy")
+  employeeRecord   Employee?
 
   @@unique([tenantId, userId])
   @@index([tenantId, status])
@@ -222,6 +233,7 @@ model Branch {
   purchases      Purchase[]
   expenses       Expense[]
   employees      Employee[]
+  incomeEntries  IncomeEntry[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -522,7 +534,10 @@ enum PaymentMethod {
   CREDIT
 }
 
-enum ExpenseCategory {
+/// Legacy fixed expense category (Phase 3). Phase 10 adds tenant-defined
+/// ExpenseCategory rows; Expense.categoryId is authoritative when set and
+/// this enum is kept in sync as a coarse fallback for old rows/reports.
+enum LegacyExpenseCategory {
   RENT
   SALARY
   UTILITIES
@@ -532,6 +547,35 @@ enum ExpenseCategory {
   MAINTENANCE
   TAX
   OTHER
+
+  @@map("LegacyExpenseCategory")
+}
+
+/// Phase 10: posted financial entries are voided (reversed in reporting),
+/// never hard-deleted, so every taka stays auditable.
+enum FinancialEntryStatus {
+  POSTED
+  VOID
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  HALF_DAY
+  LEAVE
+}
+
+enum SalaryEntryType {
+  SALARY
+  ADVANCE
+  BONUS
+  DEDUCTION
+}
+
+enum SalaryType {
+  MONTHLY
+  DAILY
 }
 
 enum SubscriptionStatus {
@@ -692,10 +736,16 @@ model WarehouseStock {
 model Customer {
   id             String    @id @default(cuid())
   tenantId       String
+  /// Phase 10 CRM: optional group (e.g. VIP/Wholesale) with POS discount.
+  groupId        String?
   name           String
   phone          String?
   email          String?
   address        String?
+  area           String?
+  city           String?
+  birthday       DateTime?
+  note           String?
   creditLimit    Decimal   @default(0) @db.Decimal(14, 2)
   openingBalance Decimal   @default(0) @db.Decimal(14, 2)
   /// Baki (credit) receivable: positive = customer owes the shop.
@@ -705,12 +755,14 @@ model Customer {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  group    CustomerGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
   sales    Sale[]
   payments Payment[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
+  @@index([tenantId, groupId])
   @@index([tenantId, deletedAt])
 }
 
@@ -859,11 +911,11 @@ model Purchase {
   createdAt             DateTime       @default(now())
   updatedAt             DateTime       @updatedAt
 
-  tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch    Branch?        @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  warehouse Warehouse?     @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
-  supplier  Supplier?      @relation(fields: [supplierId], references: [id], onDelete: SetNull)
-  createdBy Membership?    @relation("PurchaseCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch    Branch?          @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  warehouse Warehouse?       @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  supplier  Supplier?        @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  createdBy Membership?      @relation("PurchaseCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
   items     PurchaseItem[]
   payments  Payment[]
   returns   PurchaseReturn[]
@@ -920,6 +972,9 @@ model Payment {
   customerId            String?
   supplierId            String?
   expenseId             String?
+  /// Phase 10: set when a BANK-method payment moves a tracked bank
+  /// account; BankAccount.currentBalance is updated in the same tx.
+  bankAccountId         String?
   createdByMembershipId String?
   reference             String?
   note                  String?
@@ -927,13 +982,14 @@ model Payment {
   createdAt             DateTime         @default(now())
   updatedAt             DateTime         @updatedAt
 
-  tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  sale      Sale?       @relation(fields: [saleId], references: [id], onDelete: SetNull)
-  purchase  Purchase?   @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
-  customer  Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  supplier  Supplier?   @relation(fields: [supplierId], references: [id], onDelete: SetNull)
-  expense   Expense?    @relation(fields: [expenseId], references: [id], onDelete: SetNull)
-  createdBy Membership? @relation("PaymentCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sale        Sale?        @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  purchase    Purchase?    @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+  customer    Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  supplier    Supplier?    @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  expense     Expense?     @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  createdBy   Membership?  @relation("PaymentCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, paidAt])
   @@index([tenantId, direction, method, paidAt])
@@ -942,53 +998,82 @@ model Payment {
   @@index([tenantId, customerId, paidAt])
   @@index([tenantId, supplierId, paidAt])
   @@index([tenantId, expenseId])
+  @@index([tenantId, bankAccountId, paidAt])
 }
 
 model Expense {
-  id                    String          @id @default(cuid())
+  id                    String                @id @default(cuid())
   tenantId              String
   branchId              String?
   createdByMembershipId String?
-  category              ExpenseCategory @default(OTHER)
+  /// Legacy coarse category (kept in sync from categoryId name when known).
+  category              LegacyExpenseCategory @default(OTHER)
+  /// Phase 10 tenant-defined category (authoritative when set).
+  categoryId            String?
   title                 String
-  amount                Decimal         @db.Decimal(14, 2)
+  amount                Decimal               @db.Decimal(14, 2)
+  /// How it was paid; BANK + bankAccountId moves that account's balance.
+  paymentMethod         PaymentMethod         @default(CASH)
+  bankAccountId         String?
   note                  String?
-  expenseDate           DateTime        @default(now())
+  attachmentUrl         String?
+  expenseDate           DateTime              @default(now())
+  /// POSTED counts in P&L/cashbook; VOID is kept for audit, excluded.
+  status                FinancialEntryStatus  @default(POSTED)
+  voidedAt              DateTime?
+  voidReason            String?
   deletedAt             DateTime?
-  createdAt             DateTime        @default(now())
-  updatedAt             DateTime        @updatedAt
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
 
-  tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch    Branch?     @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  createdBy Membership? @relation("ExpenseCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
-  payments  Payment[]
+  tenant        Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch        Branch?          @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  categoryRef   ExpenseCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  bankAccount   BankAccount?     @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  createdBy     Membership?      @relation("ExpenseCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+  payments      Payment[]
+  salaryPayment SalaryPayment?
 
   @@index([tenantId, expenseDate])
   @@index([tenantId, category, expenseDate])
+  @@index([tenantId, categoryId, expenseDate])
   @@index([tenantId, branchId, expenseDate])
+  @@index([tenantId, status, expenseDate])
+  @@index([tenantId, bankAccountId, expenseDate])
   @@index([tenantId, deletedAt])
 }
 
 /// Staff record; optionally linked to a login User. Salary is monthly BDT.
 model Employee {
-  id          String    @id @default(cuid())
-  tenantId    String
-  branchId    String?
-  userId      String?
-  name        String
-  phone       String?
-  email       String?
-  designation String?
-  salary      Decimal   @default(0) @db.Decimal(14, 2)
-  joinedAt    DateTime?
-  isActive    Boolean   @default(true)
-  deletedAt   DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id           String     @id @default(cuid())
+  tenantId     String
+  branchId     String?
+  userId       String?
+  /// Phase 10: optional link to the login membership of this tenant
+  /// (role assignment + activity log + self-service views).
+  membershipId String?    @unique
+  name         String
+  phone        String?
+  email        String?
+  designation  String?
+  department   String?
+  address      String?
+  /// National ID — stored as given, only ever returned masked.
+  nid          String?
+  salary       Decimal    @default(0) @db.Decimal(14, 2)
+  salaryType   SalaryType @default(MONTHLY)
+  joinedAt     DateTime?
+  isActive     Boolean    @default(true)
+  deletedAt    DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
 
-  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch         Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  user           User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  membership     Membership?     @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+  attendances    Attendance[]
+  salaryPayments SalaryPayment[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -1265,4 +1350,169 @@ model StockTransferItem {
 
   @@index([tenantId, transferId])
   @@index([tenantId, productId])
+}
+
+// ---------------------------------------------------------------------------
+// Phase 10 — accounting, CRM, employee management.
+// Financial records are POSTED/VOID (never hard-deleted once posted);
+// every money movement traces to a Payment / Expense / IncomeEntry row
+// plus an AuditLog entry. Money is Decimal(14,2) taka; services compute
+// in integer poisha and convert exactly at the boundary.
+// ---------------------------------------------------------------------------
+
+/// Tenant-defined expense category (Rent/Salary/Utility/... seeded).
+model ExpenseCategory {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  isSystem  Boolean  @default(false)
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  expenses Expense[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId, isActive, sortOrder])
+}
+
+/// Non-sales income (service charge, scrap sale, commission...).
+/// Sales revenue itself stays on Sale and is never duplicated here.
+model IncomeEntry {
+  id                    String               @id @default(cuid())
+  tenantId              String
+  branchId              String?
+  createdByMembershipId String?
+  /// Free-form source label, e.g. "Service charge", "Scrap sale".
+  source                String
+  title                 String?
+  amount                Decimal              @db.Decimal(14, 2)
+  method                PaymentMethod        @default(CASH)
+  bankAccountId         String?
+  note                  String?
+  incomeDate            DateTime             @default(now())
+  status                FinancialEntryStatus @default(POSTED)
+  voidedAt              DateTime?
+  voidReason            String?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch      Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  createdBy   Membership?  @relation("IncomeCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status, incomeDate])
+  @@index([tenantId, branchId, incomeDate])
+  @@index([tenantId, bankAccountId, incomeDate])
+}
+
+/// A tracked bank account. currentBalance is a cache maintained in the
+/// same transaction as every BANK-method Payment/Expense/Income/Salary
+/// that references it: openingBalance + IN - OUT.
+model BankAccount {
+  id             String    @id @default(cuid())
+  tenantId       String
+  name           String
+  bankName       String
+  accountNumber  String
+  branchName     String?
+  openingBalance Decimal   @default(0) @db.Decimal(14, 2)
+  currentBalance Decimal   @default(0) @db.Decimal(14, 2)
+  isActive       Boolean   @default(true)
+  deletedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  payments       Payment[]
+  expenses       Expense[]
+  incomeEntries  IncomeEntry[]
+  salaryPayments SalaryPayment[]
+
+  @@unique([tenantId, bankName, accountNumber])
+  @@index([tenantId, isActive, name])
+  @@index([tenantId, deletedAt])
+}
+
+/// CRM customer group (VIP, Wholesale, Regular...). discountPercent is
+/// auto-applied as the POS invoice discount when the cashier sends no
+/// explicit invoice discount (documented in README Phase 10).
+model CustomerGroup {
+  id              String   @id @default(cuid())
+  tenantId        String
+  name            String
+  discountPercent Decimal  @default(0) @db.Decimal(5, 2)
+  note            String?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customers Customer[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId, isActive, name])
+}
+
+/// One attendance record per employee per Dhaka business date. `date`
+/// stores that calendar date at UTC midnight (date-only semantics).
+model Attendance {
+  id                   String           @id @default(cuid())
+  tenantId             String
+  employeeId           String
+  date                 DateTime
+  status               AttendanceStatus @default(PRESENT)
+  checkInAt            DateTime?
+  checkOutAt           DateTime?
+  note                 String?
+  markedByMembershipId String?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  tenant   Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  markedBy Membership? @relation("AttendanceMarkedBy", fields: [markedByMembershipId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, employeeId, date])
+  @@index([tenantId, date, status])
+  @@index([tenantId, employeeId, date])
+}
+
+/// One salary money entry (full/partial salary, advance, bonus, deduction
+/// record). SALARY/ADVANCE/BONUS create an Expense (Salary category) and a
+/// Payment OUT atomically; DEDUCTION is a non-cash record that reduces the
+/// month's payable in payroll summary. Void reverses expense + payment.
+model SalaryPayment {
+  id                    String               @id @default(cuid())
+  tenantId              String
+  employeeId            String
+  /// Payroll month, YYYY-MM (Dhaka).
+  periodMonth           String
+  type                  SalaryEntryType      @default(SALARY)
+  amount                Decimal              @db.Decimal(14, 2)
+  method                PaymentMethod        @default(CASH)
+  bankAccountId         String?
+  expenseId             String?              @unique
+  paymentId             String?              @unique
+  paidAt                DateTime             @default(now())
+  note                  String?
+  status                FinancialEntryStatus @default(POSTED)
+  voidedAt              DateTime?
+  voidReason            String?
+  createdByMembershipId String?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee    Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  expense     Expense?     @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  createdBy   Membership?  @relation("SalaryCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, employeeId, periodMonth])
+  @@index([tenantId, periodMonth, status])
+  @@index([tenantId, bankAccountId, paidAt])
 }

@@ -655,3 +655,30 @@ OUT − refunds IN)`; negative means advance paid. Unallocated advance is
 derived as `Σ payments net − Σ Purchase.paidAmount` and auto-allocated
 on goods receiving. Purchases are not expenses (COGS is charged at sale
 time), so dashboard profit never double-counts purchasing.
+
+## Phase 10 — accounting, CRM & employee notes
+
+Migration `20261224080000_phase10_accounting_crm_employees` adds tables
+`ExpenseCategory`, `IncomeEntry`, `BankAccount`, `CustomerGroup`,
+`Attendance`, `SalaryPayment`; enums `FinancialEntryStatus`
+(POSTED/VOID), `AttendanceStatus`, `SalaryEntryType`, `SalaryType`;
+columns `Expense.categoryId/paymentMethod/bankAccountId/attachmentUrl/
+status/voidedAt/voidReason`, `Payment.bankAccountId`,
+`Customer.groupId/area/city/birthday/note`,
+`Employee.membershipId/department/address/nid/salaryType`; and the nine
+Phase 10 permissions with role grants for existing tenants. The legacy
+expense-category enum type is renamed `LegacyExpenseCategory` in
+PostgreSQL because a table and a type cannot share the name
+`ExpenseCategory`; the Prisma enum keeps the `@@map` so existing
+`Expense.category` values are untouched and stay synced from the
+category name.
+
+Invariants: `BankAccount.currentBalance = openingBalance + Σ tracked
+BANK movements` (maintained transactionally with row locks; BANK rows
+without `bankAccountId` are untracked legacy recording).
+`Customer.currentBalance` reconciles with the customer-ledger formula
+in README Phase 10. `Attendance` is unique per `(employeeId, date)`
+(Dhaka business date stored as date). `SalaryPayment` cash entries
+reference their generated `Expense` + `Payment`; voiding flips all to
+VOID/reversal rather than deleting. `Employee.membershipId` is unique
+(one login ↔ one employee profile) and must belong to the same tenant.
