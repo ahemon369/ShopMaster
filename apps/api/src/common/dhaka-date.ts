@@ -56,6 +56,7 @@ export function resolveDhakaRange(
   fromInput?: string,
   toInput?: string,
   now = new Date(),
+  maxDays = 366,
 ): DhakaRange {
   const today = dhakaToday(now);
   const to = toInput ?? today;
@@ -66,7 +67,7 @@ export function resolveDhakaRange(
   const start = dhakaDayStartUtc(from);
   const end = new Date(dhakaDayStartUtc(to).getTime() + DAY_MS);
   const days = Math.round((end.getTime() - start.getTime()) / DAY_MS);
-  if (days > 366) throw new BadRequestException('Date range must not exceed 366 days');
+  if (days > maxDays) throw new BadRequestException(`Date range must not exceed ${maxDays} days`);
   return { from, to, start, end, days };
 }
 

@@ -85,6 +85,8 @@ export const TENANT_OWNED_MODELS = [
   'RestaurantOrderItem',
   // Phase 12
   'BillingPayment',
+  // Phase 13
+  'NotificationPreference',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([
@@ -144,3 +146,5 @@ export function tenantScopedClient(tenantId: string) {
 }
 
 export type TenantScopedClient = ReturnType<typeof tenantScopedClient>;
+
+export * from "./notifications";

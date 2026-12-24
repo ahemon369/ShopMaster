@@ -19,6 +19,7 @@ import { BranchAccessService } from '../../common/auth/branch-access.service';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { AccountingService } from '../accounting/accounting.service';
 import type { VoidEntryDto } from '../accounting/accounting.dto';
+import { NotificationService } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
   AttendanceQueryDto,
@@ -126,6 +127,7 @@ export class EmployeesService {
     private readonly prisma: PrismaService,
     private readonly branchAccess: BranchAccessService,
     private readonly accounting: AccountingService,
+    private readonly notifications: NotificationService,
   ) {}
 
   private tenant(user: AuthenticatedUser) {
@@ -413,6 +415,22 @@ export class EmployeesService {
         },
       });
     });
+    const absentIds = dto.entries.filter((e) => e.status === 'ABSENT').map((e) => e.employeeId);
+    if (absentIds.length > 0) {
+      const absent = await db.employee.findMany({
+        where: { id: { in: absentIds } },
+        select: { name: true },
+      });
+      await this.notifications.notifyRolesSafe(user.tenantId, ['OWNER', 'ADMIN', 'MANAGER'], {
+        type: 'EMPLOYEE_ACTIVITY',
+        severity: 'INFO',
+        title: `${absentIds.length} employee${absentIds.length === 1 ? '' : 's'} marked absent (${date})`,
+        body: absent.map((e) => e.name).join(', '),
+        entityType: 'Attendance',
+        dedupeKey: `attendance-absent:${date}:${[...absentIds].sort().join(',')}`,
+        metadata: { date, employeeIds: absentIds },
+      });
+    }
     return this.attendanceList(user, { date });
   }
 
@@ -692,6 +710,16 @@ export class EmployeesService {
         },
       });
       return entry;
+    });
+    await this.notifications.notifyRolesSafe(user.tenantId, ['OWNER', 'ADMIN'], {
+      type: 'EMPLOYEE_ACTIVITY',
+      severity: 'INFO',
+      title: `Salary ${type.toLowerCase()} paid: Tk ${dec(amount)} to ${employee.name}`,
+      body: `${type} of Tk ${dec(amount)} for ${dto.periodMonth} paid to ${employee.name} via ${method}.`,
+      entityType: 'SalaryPayment',
+      entityId: created.id,
+      dedupeKey: `salary-paid:${created.id}`,
+      metadata: { employeeId, periodMonth: dto.periodMonth, type, amount: dec(amount) },
     });
     return serializeSalary(created);
   }

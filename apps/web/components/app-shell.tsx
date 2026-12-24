@@ -15,6 +15,8 @@ import {
   ChevronsRight,
   FolderTree,
   HandCoins,
+  BellRing,
+  ChartColumn,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -57,6 +59,8 @@ const NAV: NavItem[] = [
   { href: '/app/purchases', label: 'Purchases', icon: ClipboardList },
   { href: '/app/suppliers', label: 'Suppliers', icon: Truck },
   { href: '/app/accounting', label: 'Accounting', icon: Calculator },
+  { href: '/app/reports', label: 'Reports', icon: ChartColumn },
+  { href: '/app/notifications', label: 'Notifications', icon: BellRing },
   { href: '/app/products', label: 'Products', icon: Package },
   { href: '/app/inventory', label: 'Inventory', icon: Warehouse },
   { href: '/app/categories', label: 'Categories', icon: FolderTree },
@@ -415,6 +419,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                           </button>
                         )}
                       </div>
+                      <Link
+                        href="/app/notifications"
+                        onClick={() => setPanel(null)}
+                        className="block border-b px-4 py-2 text-xs font-medium text-primary hover:underline"
+                      >
+                        View all notifications & preferences
+                      </Link>
                       <div className="max-h-96 overflow-y-auto">
                         {notifications.isLoading && (
                           <p className="px-4 py-6 text-center text-sm text-muted-foreground">

@@ -2,13 +2,9 @@ import {
   BadRequestException,
   Controller,
   Get,
-  HttpCode,
   Injectable,
   Module,
   NotFoundException,
-  Param,
-  Patch,
-  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -77,23 +73,6 @@ export class DashboardLimitQueryDto extends DashboardQueryDto {
   @Min(1)
   @Max(50)
   limit = 5;
-}
-
-export class NotificationsQueryDto {
-  @ApiPropertyOptional({ default: 1 })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  page = 1;
-
-  @ApiPropertyOptional({ default: 20, maximum: 100 })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(100)
-  pageSize = 20;
 }
 
 interface ResolvedRange {
@@ -685,69 +664,6 @@ interface LowStockRow {
 }
 type LowStockItem = Omit<LowStockRow, 'branchName'> & { branch: { id: string; name: string } };
 
-@Injectable()
-export class NotificationsService {
-  constructor(private readonly prisma: PrismaService) {}
-
-  /** In-app notifications for this tenant: tenant-wide or targeted at me. */
-  private scopeWhere(user: AuthenticatedUser) {
-    return {
-      channel: 'IN_APP' as const,
-      OR: [{ userId: null }, { userId: user.userId }],
-    };
-  }
-
-  async list(user: AuthenticatedUser, query: NotificationsQueryDto) {
-    const db = this.prisma.tenant(user.tenantId);
-    const where = this.scopeWhere(user);
-    const [items, total, unreadCount] = await Promise.all([
-      db.notification.findMany({
-        where,
-        orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
-        skip: (query.page - 1) * query.pageSize,
-        take: query.pageSize,
-        select: {
-          id: true,
-          type: true,
-          title: true,
-          body: true,
-          status: true,
-          metadata: true,
-          readAt: true,
-          createdAt: true,
-        },
-      }),
-      db.notification.count({ where }),
-      db.notification.count({ where: { ...where, status: 'UNREAD' } }),
-    ]);
-    return { items, total, unreadCount, page: query.page, pageSize: query.pageSize };
-  }
-
-  async unreadCount(user: AuthenticatedUser) {
-    const count = await this.prisma.tenant(user.tenantId).notification.count({
-      where: { ...this.scopeWhere(user), status: 'UNREAD' },
-    });
-    return { unreadCount: count };
-  }
-
-  async markRead(user: AuthenticatedUser, id: string) {
-    const result = await this.prisma.tenant(user.tenantId).notification.updateMany({
-      where: { id, ...this.scopeWhere(user) },
-      data: { status: 'READ', readAt: new Date() },
-    });
-    if (result.count === 0) throw new NotFoundException('Notification not found');
-    return { ok: true };
-  }
-
-  async markAllRead(user: AuthenticatedUser) {
-    const result = await this.prisma.tenant(user.tenantId).notification.updateMany({
-      where: { ...this.scopeWhere(user), status: 'UNREAD' },
-      data: { status: 'READ', readAt: new Date() },
-    });
-    return { ok: true, updated: result.count };
-  }
-}
-
 @ApiTags('dashboard')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -796,42 +712,9 @@ export class DashboardController {
   }
 }
 
-@ApiTags('notifications')
-@ApiBearerAuth()
-@UseGuards(JwtAuthGuard, PermissionsGuard)
-@RequirePermissions('dashboard.view')
-@Controller({ path: 'notifications', version: '1' })
-export class NotificationsController {
-  constructor(private readonly notifications: NotificationsService) {}
-
-  @Get()
-  @ApiOperation({ summary: 'My in-app notifications (unread first, paginated)' })
-  list(@CurrentUser() user: AuthenticatedUser, @Query() query: NotificationsQueryDto) {
-    return this.notifications.list(user, query);
-  }
-
-  @Get('unread-count')
-  @ApiOperation({ summary: 'Unread notification count for the bell badge' })
-  unreadCount(@CurrentUser() user: AuthenticatedUser) {
-    return this.notifications.unreadCount(user);
-  }
-
-  @Post('read-all')
-  @HttpCode(200)
-  @ApiOperation({ summary: 'Mark all my notifications read' })
-  markAllRead(@CurrentUser() user: AuthenticatedUser) {
-    return this.notifications.markAllRead(user);
-  }
-
-  @Patch(':id/read')
-  @ApiOperation({ summary: 'Mark one notification read' })
-  markRead(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
-    return this.notifications.markRead(user, id);
-  }
-}
-
 @Module({
-  controllers: [DashboardController, NotificationsController],
-  providers: [DashboardService, NotificationsService, BranchAccessService],
+  controllers: [DashboardController],
+  providers: [DashboardService, BranchAccessService],
+  exports: [DashboardService],
 })
 export class DashboardModule {}

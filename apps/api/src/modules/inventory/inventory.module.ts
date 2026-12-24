@@ -51,6 +51,7 @@ import { applyStockDelta, type StockLocation } from '../../common/stock-ledger';
 import { deductBatchesFefo, receiveBatch, receiveSerials } from '../../common/specialized-stock';
 import { mergedBusinessSettings } from '../../common/business-settings';
 import { assertPlanLimit } from '../../common/plan-limits';
+import { createNotification, dhakaDateOf } from '@shopmaster/db';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -608,20 +609,20 @@ export class InventoryService {
     });
     const reorderLevel = args.variant?.reorderLevel ?? args.product.reorderLevel;
     if (args.location.branchId && before > reorderLevel && after <= reorderLevel) {
-      await tx.notification.create({
-        data: {
-          tenantId: user.tenantId,
-          type: 'LOW_STOCK',
-          title: `Low stock: ${label}`,
-          body: `${label} is down to ${after} at this branch (reorder level ${reorderLevel}).`,
-          channel: 'IN_APP',
-          status: 'UNREAD',
-          metadata: {
-            productId: args.product.id,
-            variantId: args.variant?.id ?? null,
-            branchId: args.location.branchId,
-            quantity: after,
-          },
+      await createNotification(tx, {
+        tenantId: user.tenantId,
+        type: 'LOW_STOCK',
+        severity: 'WARNING',
+        title: `Low stock: ${label}`,
+        body: `${label} is down to ${after} at this branch (reorder level ${reorderLevel}).`,
+        entityType: 'Product',
+        entityId: args.product.id,
+        dedupeKey: `low-stock:${args.location.branchId}:${args.product.id}:${args.variant?.id ?? 'base'}:${dhakaDateOf(new Date())}`,
+        metadata: {
+          productId: args.product.id,
+          variantId: args.variant?.id ?? null,
+          branchId: args.location.branchId,
+          quantity: after,
         },
       });
     }

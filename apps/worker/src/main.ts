@@ -4,6 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { createRedisConnection, loadEnv } from '@shopmaster/config';
 import { Queue, Worker } from 'bullmq';
 import { processBillingJob } from './processors/billing.processor';
+import { processNotificationsJob } from './processors/notifications.processor';
 import { processSystemJob } from './processors/system.processor';
 import { WorkerModule } from './worker.module';
 
@@ -36,6 +37,31 @@ async function bootstrap(): Promise<void> {
   }).catch((err) => logger.warn(`billing repeat job not scheduled: ${err.message}`));
   billingWorker.on('error', (err) => logger.error(`billing worker error: ${err.message}`));
 
+  // Phase 13: notification digests — daily 08:00 Asia/Dhaka for all types,
+  // hourly subscription-expiry check. Stable repeat job ids = idempotent
+  // registration across restarts; dedupe keys make reruns harmless.
+  const notificationsWorker = new Worker('notifications', processNotificationsJob, { connection });
+  const notificationsQueue = new Queue('notifications', { connection });
+  await notificationsQueue
+    .add('daily-digest', {}, {
+      repeat: { pattern: '0 8 * * *', tz: 'Asia/Dhaka' },
+      jobId: 'notification-daily-digest',
+    })
+    .catch((err) => logger.warn(`notification digest job not scheduled: ${err.message}`));
+  await notificationsQueue
+    .add('subscription-check', {}, {
+      repeat: { pattern: '15 * * * *', tz: 'Asia/Dhaka' },
+      jobId: 'notification-subscription-hourly',
+    })
+    .catch((err) => logger.warn(`subscription check job not scheduled: ${err.message}`));
+  notificationsWorker.on('failed', (job, err) => {
+    logger.error(`notifications job ${job?.name} (${job?.id}) failed: ${err.message}`);
+  });
+  notificationsWorker.on('error', (err) =>
+    logger.error(`notifications worker error: ${err.message}`),
+  );
+  logger.log('notification jobs registered (daily 08:00 Asia/Dhaka digest, hourly subscription check)');
+
   worker.on('failed', (job, err) => {
     logger.error(`system job ${job?.name} (${job?.id}) failed: ${err.message}`);
   });
@@ -50,6 +76,8 @@ async function bootstrap(): Promise<void> {
     await worker.close();
     await billingWorker.close();
     await billingQueue.close();
+    await notificationsWorker.close();
+    await notificationsQueue.close();
     connection.disconnect();
     await app.close();
     process.exit(0);
@@ -57,7 +85,7 @@ async function bootstrap(): Promise<void> {
   process.on('SIGTERM', () => void shutdown());
   process.on('SIGINT', () => void shutdown());
 
-  logger.log('ShopMaster worker ready (queues: system, billing)');
+  logger.log('ShopMaster worker ready (queues: system, billing, notifications)');
 }
 
 void bootstrap();

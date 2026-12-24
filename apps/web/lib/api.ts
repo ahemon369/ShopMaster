@@ -338,12 +338,40 @@ export const api = {
       { method: 'GET' },
       true,
     ),
-  notifications: (page = 1, pageSize = 20) =>
-    request<NotificationsResponse>(
-      `/notifications?page=${page}&pageSize=${pageSize}`,
-      { method: 'GET' },
+  notifications: (
+    page = 1,
+    pageSize = 20,
+    filters: { type?: string; severity?: string; unreadOnly?: boolean } = {},
+  ) => {
+    const qs = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    if (filters.type) qs.set('type', filters.type);
+    if (filters.severity) qs.set('severity', filters.severity);
+    if (filters.unreadOnly) qs.set('unreadOnly', 'true');
+    return request<NotificationsResponse>(`/notifications?${qs.toString()}`, { method: 'GET' }, true);
+  },
+  notificationPreferences: () =>
+    request<NotificationPreferences>('/notifications/preferences', { method: 'GET' }, true),
+  updateNotificationPreferences: (
+    scope: 'mine' | 'tenant',
+    preferences: { type: string; inAppEnabled: boolean; emailEnabled: boolean }[],
+  ) =>
+    request<NotificationPreferences>(
+      '/notifications/preferences',
+      { method: 'PATCH', body: JSON.stringify({ scope, preferences }) },
       true,
     ),
+  runNotificationChecks: () =>
+    request<{ tenantsChecked: number; created: number; byType: Record<string, number> }>(
+      '/notifications/run-checks',
+      { method: 'POST', body: '{}' },
+      true,
+    ),
+
+  // ------------------------------------------------- Phase 13 reports
+  report: (name: string, params: ReportParams) =>
+    request<ReportTable>(`/reports/${name}?${reportQs(params)}`, { method: 'GET' }, true),
+  downloadReport: (name: string, params: ReportParams, format: 'csv' | 'pdf') =>
+    downloadCsv(`/reports/${name}?${reportQs(params, format)}`, `${name}.${format}`),
   unreadNotificationCount: () =>
     request<{ unreadCount: number }>('/notifications/unread-count', { method: 'GET' }, true),
   markNotificationRead: (id: string) =>
@@ -1116,12 +1144,63 @@ export interface DashboardLowStock {
 export interface AppNotification {
   id: string;
   type: string;
+  severity: 'INFO' | 'WARNING' | 'CRITICAL';
   title: string;
   body: string | null;
   status: string;
+  entityType: string | null;
+  entityId: string | null;
   metadata: Record<string, unknown> | null;
   readAt: string | null;
   createdAt: string;
+}
+
+export interface NotificationPreferenceItem {
+  type: string;
+  inAppEnabled: boolean;
+  emailEnabled: boolean;
+  isSet: boolean;
+}
+export interface NotificationPreferences {
+  types: string[];
+  mine: NotificationPreferenceItem[];
+  tenantDefaults: NotificationPreferenceItem[];
+  smtpConfigured: boolean;
+  note: string;
+}
+
+export interface ReportTable {
+  report: string;
+  title: string;
+  range: { from: string; to: string; timezone: string; branchId: string | null };
+  summary: Record<string, string | number | null>;
+  columns: { key: string; label: string }[];
+  rows: Record<string, string | number | null>[];
+  extra?: Record<string, unknown>;
+  notes?: string;
+}
+export interface ReportParams {
+  preset?: string;
+  from?: string;
+  to?: string;
+  branchId?: string | null;
+  granularity?: string;
+  type?: string;
+  page?: number;
+  pageSize?: number;
+}
+export function reportQs(params: ReportParams, format?: string): string {
+  const qs = new URLSearchParams();
+  if (params.preset) qs.set('preset', params.preset);
+  if (params.from) qs.set('from', params.from);
+  if (params.to) qs.set('to', params.to);
+  if (params.branchId) qs.set('branchId', params.branchId);
+  if (params.granularity) qs.set('granularity', params.granularity);
+  if (params.type) qs.set('type', params.type);
+  if (params.page) qs.set('page', String(params.page));
+  if (params.pageSize) qs.set('pageSize', String(params.pageSize));
+  if (format) qs.set('format', format);
+  return qs.toString();
 }
 
 export interface NotificationsResponse {

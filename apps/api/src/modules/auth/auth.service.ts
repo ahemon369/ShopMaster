@@ -16,6 +16,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { provisionBusiness } from '../../common/provisioning';
 import type { AcceptInvitationDto, RegisterDto } from './auth.dto';
 import { MailService } from './mail.service';
+import { NotificationService } from '../notifications/notifications.module';
 
 export const REFRESH_COOKIE = 'sm_refresh';
 const BCRYPT_ROUNDS = 12;
@@ -67,6 +68,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly mail: MailService,
+    private readonly notifications: NotificationService,
   ) {}
 
   // ---------------------------------------------------------------- register
@@ -586,6 +588,20 @@ export class AuthService {
       });
     });
 
+    await this.notifications.notifyRolesSafe(
+      invitation.tenantId,
+      ['OWNER', 'ADMIN', 'MANAGER'],
+      {
+        type: 'EMPLOYEE_ACTIVITY',
+        severity: 'INFO',
+        title: `${user.fullName} joined as ${invitation.role.name}`,
+        body: `${user.fullName} (${user.email}) accepted the invitation to join ${invitation.tenant.name} as ${invitation.role.name}.`,
+        entityType: 'Invitation',
+        entityId: invitation.id,
+        dedupeKey: `invitation-accepted:${invitation.id}`,
+        metadata: { role: invitation.role.name, userId: user.id },
+      },
+    );
     const ctx = await this.membershipContext(user.id, invitation.tenantId);
     return this.issueTokens(user, ctx, meta);
   }

@@ -21,6 +21,8 @@ import {
   type BatchAllocation,
 } from '../../common/specialized-stock';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
+import { createNotification, dhakaDateOf } from '@shopmaster/db';
+import { NotificationService } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
   CreateReturnDto,
@@ -138,6 +140,7 @@ export class SalesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccess: BranchAccessService,
+    private readonly notifications: NotificationService,
   ) {}
 
   private tenant(user: AuthenticatedUser) {
@@ -742,20 +745,20 @@ export class SalesService {
             },
           });
           if (settings.lowStockAlerts && m.before > m.reorderLevel && m.after <= m.reorderLevel) {
-            await tx.notification.create({
-              data: {
-                tenantId: user.tenantId,
-                type: 'LOW_STOCK',
-                title: `Low stock: ${m.name}`,
-                body: `${m.name} is down to ${m.after} at ${branch.name} (reorder level ${m.reorderLevel}).`,
-                channel: 'IN_APP',
-                status: 'UNREAD',
-                metadata: {
-                  productId: m.productId,
-                  variantId: m.variantId,
-                  branchId: branch.id,
-                  quantity: m.after,
-                },
+            await createNotification(tx, {
+              tenantId: user.tenantId,
+              type: 'LOW_STOCK',
+              severity: 'WARNING',
+              title: `Low stock: ${m.name}`,
+              body: `${m.name} is down to ${m.after} at ${branch.name} (reorder level ${m.reorderLevel}).`,
+              entityType: 'Product',
+              entityId: m.productId,
+              dedupeKey: `low-stock:${branch.id}:${m.productId}:${m.variantId ?? 'base'}:${dhakaDateOf(new Date())}`,
+              metadata: {
+                productId: m.productId,
+                variantId: m.variantId,
+                branchId: branch.id,
+                quantity: m.after,
               },
             });
           }
@@ -824,7 +827,20 @@ export class SalesService {
         });
         return sale.id;
       });
-      return { sale: await this.detail(user, saleId), replayed: false };
+      const sale = await this.detail(user, saleId);
+      if (Number(sale.paidAmount) > 0) {
+        await this.notifications.notifyRolesSafe(user.tenantId, ['OWNER', 'ADMIN', 'MANAGER'], {
+          type: 'PAYMENT_RECEIVED',
+          severity: 'INFO',
+          title: `Payment received: Tk ${sale.paidAmount} (${sale.invoiceNo})`,
+          body: `POS sale ${sale.invoiceNo} collected Tk ${sale.paidAmount} of Tk ${sale.totalAmount}${Number(sale.dueAmount) > 0 ? `, due Tk ${sale.dueAmount}` : ''}.`,
+          entityType: 'Sale',
+          entityId: sale.id,
+          dedupeKey: `sale-payment:${sale.id}`,
+          metadata: { invoiceNo: sale.invoiceNo, paidAmount: sale.paidAmount },
+        });
+      }
+      return { sale, replayed: false };
     } catch (error) {
       // Concurrent duplicate submit: unique (tenantId, idempotencyKey).
       const code = (error as { code?: string })?.code;

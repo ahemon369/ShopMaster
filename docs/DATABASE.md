@@ -377,9 +377,23 @@ erDiagram
         string tenantId FK
         string userId FK
         string type
+        enum severity
         enum channel
         enum status
+        string entityType
+        string entityId
+        string dedupeKey
+        string recipientKey
         datetime readAt
+    }
+    NotificationPreference {
+        string id PK
+        string tenantId FK
+        string userId FK
+        string recipientKey
+        string type
+        boolean inAppEnabled
+        boolean emailEnabled
     }
     AuditLog {
         string id PK
@@ -423,7 +437,8 @@ erDiagram
 | `SubscriptionPlan`    | platform          | `isActive`               | `code` unique                                                                                       |
 | `Subscription`        | yes               | status lifecycle         | `(tenantId, status)`, `(status, currentPeriodEnd)`                                                  |
 | `Invoice`             | yes               | status (`VOID`)          | `(tenantId, invoiceNo)` unique, `saleId` unique                                                     |
-| `Notification`        | yes               | status lifecycle         | `(tenantId, userId, status, createdAt)`                                                             |
+| `Notification`        | yes               | status lifecycle         | `(tenantId, recipientKey, dedupeKey)` unique; `(tenantId, userId, status, createdAt)`              |
+| `NotificationPreference` | yes            | —                        | `(tenantId, recipientKey, type)` unique                                                             |
 | `AuditLog`            | yes (nullable)    | never (append-only)      | `(tenantId, createdAt)`, `(actorUserId, createdAt)`                                                 |
 
 Nullable unique columns (`sku`, `barcode`, `phone`, `idempotencyKey`, …)
@@ -732,3 +747,28 @@ Tenant suspension reuses `Tenant.status=SUSPENDED`. A `BillingPayment`
 becomes PAID only via server-side gateway verification or audited manual
 recording; MRR is computed from ACTIVE subscriptions (annual price/12),
 revenue from PAID billing payments. See `docs/PAYMENTS.md`.
+
+## Phase 13 — notification / reporting notes
+
+Migration `20261224110000_phase13_notifications_reports` extends
+`Notification` with `severity` (`NotificationSeverity` INFO/WARNING/
+CRITICAL), `entityType/entityId` (deep-link target), `dedupeKey`,
+`recipientKey` (`userId` or the literal `tenant`) and a unique
+`(tenantId, recipientKey, dedupeKey)` constraint — scheduled digests use
+date-bucketed dedupe keys (`low-stock-digest:YYYY-MM-DD`, …) and
+`INSERT ... ON CONFLICT DO NOTHING`, so reruns never duplicate and never
+abort a surrounding sale/stock transaction. It adds
+`NotificationPreference` (tenant-owned; `recipientKey` = userId for a
+personal override or `tenant` for shop defaults, unique
+`(tenantId, recipientKey, type)`, `inAppEnabled` default true,
+`emailEnabled` default false) and the `report.view` permission
+(backfilled to owner/admin/manager/accountant/viewer system roles;
+cashiers do not get it). Notification types: `LOW_STOCK`,
+`PRODUCT_EXPIRY`, `CUSTOMER_DUE`, `SUPPLIER_DUE`, `SUBSCRIPTION_EXPIRY`,
+`PAYMENT_RECEIVED`, `EMPLOYEE_ACTIVITY` (plus legacy auth types).
+Channel/status: IN_APP rows are UNREAD/READ; EMAIL rows are SENT only
+when SMTP actually delivered, otherwise FAILED — without SMTP no email
+row is created for Phase 13 notifications and legacy auth-email records
+are FAILED, never fake-SENT. Reports add no tables: they aggregate the
+existing Sale/Purchase/StockMovement/Attendance/SalaryPayment ledgers
+with Dhaka-date bucketing (see README Phase 13 for definitions).

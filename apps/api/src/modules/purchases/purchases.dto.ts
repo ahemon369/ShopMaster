@@ -578,4 +578,9 @@ export class PurchaseReportQueryDto {
   @IsOptional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   to?: string;
+
+  @ApiPropertyOptional({ description: 'Phase 13: limit to one branch destination' })
+  @IsOptional()
+  @IsString()
+  branchId?: string;
 }

@@ -1047,6 +1047,99 @@ Deferred: real sandbox/production gateway runs (need merchant accounts —
 see `docs/PAYMENTS.md`), refunds via gateway APIs (status field exists),
 dunning emails, coupons, usage-based billing, per-seat pricing.
 
+## Phase 13 — notifications & reporting
+
+**Notifications.** Types: `LOW_STOCK`, `PRODUCT_EXPIRY`, `CUSTOMER_DUE`,
+`SUPPLIER_DUE`, `SUBSCRIPTION_EXPIRY`, `PAYMENT_RECEIVED`,
+`EMPLOYEE_ACTIVITY`, each with severity INFO/WARNING/CRITICAL,
+`entityType/entityId` deep links, metadata, and a dedupe key unique per
+`(tenantId, recipientKey, dedupeKey)`. One shared core
+(`packages/db/src/notifications.ts`) serves the API and the worker, so
+event and scheduled notifications behave identically.
+
+- *Immediate events* (preference-aware, failure-isolated from the main
+  flow): POS payment received, baki collection, verified subscription
+  payment, supplier refund received; salary paid (owner/admin only),
+  attendance marked absent, invitation accepted; low-stock crossing
+  (deduped per product/branch/day).
+- *Scheduled checks* (BullMQ repeatable jobs in the worker, stable job
+  ids): daily digest **08:00 Asia/Dhaka** — low-stock digest (count + top
+  items, one notification, not per product), product expiry (expired /
+  ≤7d / ≤30d batches), customer due aged >7d (critical >30d), supplier
+  due aged >7d, subscription expiry, yesterday's absentees — plus an
+  **hourly** subscription-expiry check (7/3/1-day thresholds, past due,
+  expired). Dedupe keys include the Dhaka date bucket, so reruns the same
+  day create nothing. `POST /notifications/run-checks` (owner/admin, own
+  tenant only) runs the same logic manually.
+- *Preferences:* `GET/PATCH /notifications/preferences` — per-user
+  override over shop defaults (owner/admin set defaults); default in-app
+  on, email off. Email is sent only when the preference enables it **and**
+  SMTP is configured; SENT is recorded only after real delivery, FAILED
+  on SMTP error, and without SMTP nothing is marked sent (legacy
+  auth-email records are FAILED too).
+- *API/UI:* `GET /notifications?type&severity&unreadOnly` (bell endpoints
+  unchanged), unread count, mark one/all read; web `/app/notifications`
+  center with filters, severity badges, deep links, preference toggles,
+  run-checks button; bell dropdown links to it.
+
+**Reports** (`report.view` permission — owner/admin/manager/accountant/
+viewer; cashiers denied; export additionally needs `report.export`).
+Every report takes Dhaka date presets (`today/yesterday/last7/last30`)
+or `custom&from&to`, plus a validated `branchId` (restricted members only
+see assigned branches), and returns one uniform table
+`{summary, columns, rows, extra, notes}` that the web page, CSV and PDF
+all render from — same numbers everywhere. All figures are real
+database aggregates; definitions reuse the dashboard/accounting/
+inventory/purchase services instead of forking formulas.
+
+- `GET /reports/sales?granularity=daily|monthly|yearly` — Dhaka buckets
+  (zero-filled) of sales (subtotal), revenue (totalAmount), orders, COGS
+  (`costTotalPoisha` preferred), gross profit + totals + previous-period
+  comparison. Counted sales: COMPLETED/PARTIALLY_RETURNED. Defaults when
+  no range is sent: monthly = last 12 months, yearly = last 5 years.
+  Range caps: daily ≤366d, monthly ≤36 months, yearly ≤10 years.
+- `GET /reports/profit-loss` — accounting P&L (revenue − COGS − expenses
+  + other income = net) current vs previous + expense categories.
+- `GET /reports/inventory-valuation` — Phase 8 valuation by category +
+  location (current snapshot; date range does not apply).
+- `GET /reports/stock-movement?type&branchId` — append-only ledger list
+  (paginated), full-range in/out quantity + value at current cost, by
+  type, top moved products.
+- `GET /reports/purchases` — Phase 9 summary (received value − returns),
+  by supplier/product/status, payable aging.
+- `GET /reports/customers` — top 100 by purchased value, paid/current
+  due, new customers in period, group breakdown, due aging.
+- `GET /reports/suppliers` — purchased/paid in range/current payable
+  (positive = shop owes), aging.
+- `GET /reports/employees` — attendance counts, salary paid
+  (SALARY+ADVANCE+BONUS cash; DEDUCTION shown separately), sales by
+  cashier membership, audit activity count.
+
+**Export & print.** Every report supports `?format=csv` (UTF-8 BOM for
+Excel/Bangla, taka 2dp, filename `report-from-to-to.csv`) and
+`?format=pdf` (server-generated with pdfkit 0.15 — pinned for CJS/Jest
+compatibility; A4 portrait/landscape by column count, business name,
+title, range, summary, table with TOTAL row, page numbers, generated-at
+Dhaka). PDF limitation: built-in Helvetica has no Bengali/৳ glyphs, so
+PDFs use English labels and `Tk` amounts (non-ASCII text is replaced);
+CSV and the web page keep full Unicode. Row exports are capped at 5,000
+rows. Web `/app/reports` has the report picker, filters, summary cards,
+sales chart, table, authenticated CSV/PDF download, and a print button
+(print CSS shows only the report card).
+
+**Manual test:** register → create a product with reorder level above
+its stock, a customer with old baki, a supplier with old payable → open
+Notifications → *Run checks now* → low-stock/customer-due/supplier-due
+digests appear once; run again → nothing new → disable Low stock in
+preferences, delete the digest, re-run → it stays gone → collect baki →
+PAYMENT_RECEIVED arrives → Reports → Sales monthly + Profit and loss →
+download CSV (opens in Excel with Bangla intact) and PDF → Print preview
+shows only the report.
+
+Deferred: SMS/push channels (enum exists, no provider), per-event email
+templates/digest batching, scheduled report emailing, Bengali PDF font
+embedding, async export jobs for >5,000-row exports.
+
 ## Status
 
 Phase 0 (foundation scaffold) complete and verified 2026-12-24: install,
@@ -1113,3 +1206,14 @@ overview/MRR/analytics/businesses/plans/users/audit, billing + admin web
 UI, landing pricing. Migration
 `20261224100000_phase12_subscription_super_admin_gateways` applied
 locally; 114 tests green (105 prior + 9 Phase 12 integration).
+
+Phase 13 (notifications & reporting) implemented and verified locally
+2026-12-24: shared notification core (7 types, severity, dedupe,
+preferences, honest email), event hooks (payment/salary/attendance/
+invitation/low-stock), BullMQ daily 08:00 Asia/Dhaka digest + hourly
+subscription check, notification center UI; reports module (sales
+daily/monthly/yearly, P&L, valuation, stock movement, purchases,
+customers, suppliers, employees) with branch/Dhaka filters, CSV (UTF-8
+BOM) + server PDF export and printable web page. Migration
+`20261224110000_phase13_notifications_reports` applied locally;
+126 tests green (114 prior + 12 Phase 13 integration).

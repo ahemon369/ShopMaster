@@ -14,6 +14,7 @@ import {
 import { randomBytes } from 'node:crypto';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { currentSubscription, usageCounts } from '../../common/plan-limits';
+import { NotificationService } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { GatewaysService, gatewayNotConfigured, type VerifiedPayment } from './gateways';
 
@@ -86,6 +87,7 @@ export class BillingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly gateways: GatewaysService,
+    private readonly notifications: NotificationService,
   ) {}
 
   async ensurePlans() {
@@ -475,6 +477,16 @@ export class BillingService {
         planCode: payment.planCode,
         manual: payment.manual,
       },
+    });
+    await this.notifications.notifyRolesSafe(payment.tenantId, ['OWNER', 'ADMIN'], {
+      type: 'PAYMENT_RECEIVED',
+      severity: 'INFO',
+      title: `Subscription payment received: Tk ${Number(payment.amount).toFixed(2)}`,
+      body: `${payment.planCode} plan payment via ${payment.gateway} verified. Subscription active until ${periodEnd.toISOString().slice(0, 10)}.`,
+      entityType: 'BillingPayment',
+      entityId: payment.id,
+      dedupeKey: `subscription-payment:${payment.id}`,
+      metadata: { planCode: payment.planCode, gateway: payment.gateway, amount: String(payment.amount) },
     });
   }
 

@@ -10,6 +10,8 @@ import { EmployeesModule } from './modules/employees/employees.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { HealthModule } from './modules/health/health.module';
 import { MembersModule } from './modules/members/members.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
+import { ReportsModule } from './modules/reports/reports.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { PurchasesModule } from './modules/purchases/purchases.module';
 import { SalesModule } from './modules/sales/sales.module';
@@ -36,6 +38,8 @@ import { SpecializedModule } from './modules/specialized/specialized.module';
     EmployeesModule,
     SpecializedModule,
     BillingModule,
+    NotificationsModule,
+    ReportsModule,
   ],
 })
 export class AppModule {}

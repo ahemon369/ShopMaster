@@ -101,6 +101,7 @@ model Tenant {
   invoices           Invoice[]
   billingPayments    BillingPayment[]
   notifications      Notification[]
+  notificationPreferences NotificationPreference[]
   invitations        Invitation[]
   counters           TenantCounter[]
   saleReturns        SaleReturn[]
@@ -147,6 +148,7 @@ model User {
   auditLogs     AuditLog[]
   employees     Employee[]
   notifications Notification[]
+  notificationPreferences NotificationPreference[]
 }
 
 /// Tenant-scoped role (seeded from DEFAULT_ROLES at provisioning, then editable).
@@ -655,6 +657,13 @@ enum NotificationStatus {
   READ
   SENT
   FAILED
+}
+
+/// Phase 13 notification urgency shown in the bell / notification center.
+enum NotificationSeverity {
+  INFO
+  WARNING
+  CRITICAL
 }
 
 /// Platform lookup of shop verticals (grocery, pharmacy, ...). Seeded;
@@ -1274,26 +1283,58 @@ model BillingPayment {
 }
 
 model Notification {
-  id        String              @id @default(cuid())
-  tenantId  String
-  userId    String?
-  type      String
-  title     String
-  body      String?
-  channel   NotificationChannel @default(IN_APP)
-  status    NotificationStatus  @default(UNREAD)
-  metadata  Json?
-  readAt    DateTime?
-  sentAt    DateTime?
-  createdAt DateTime            @default(now())
-  updatedAt DateTime            @updatedAt
+  id           String               @id @default(cuid())
+  tenantId     String
+  userId       String?
+  type         String
+  severity     NotificationSeverity @default(INFO)
+  title        String
+  body         String?
+  channel      NotificationChannel  @default(IN_APP)
+  status       NotificationStatus   @default(UNREAD)
+  /// Phase 13 deep-link target (e.g. Product/Customer/Sale + id).
+  entityType   String?
+  entityId     String?
+  /// Idempotency key for scheduled/event notifications. Combined with
+  /// recipientKey (userId or "tenant") so reruns never duplicate, while
+  /// different recipients can each receive their own copy.
+  dedupeKey    String?
+  recipientKey String               @default("tenant")
+  metadata     Json?
+  readAt       DateTime?
+  sentAt       DateTime?
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
 
+  @@unique([tenantId, recipientKey, dedupeKey])
   @@index([tenantId, status, createdAt])
   @@index([tenantId, userId, status, createdAt])
   @@index([tenantId, type, createdAt])
+  @@index([tenantId, severity, status, createdAt])
+}
+
+/// Phase 13 per-type notification preferences. userId null = tenant
+/// default (owner/admin managed); a user row overrides the tenant default
+/// for that user. recipientKey mirrors Notification for the unique key.
+model NotificationPreference {
+  id           String   @id @default(cuid())
+  tenantId     String
+  userId       String?
+  recipientKey String   @default("tenant")
+  type         String
+  inAppEnabled Boolean  @default(true)
+  emailEnabled Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, recipientKey, type])
+  @@index([tenantId, userId])
 }
 
 // ---------------------------------------------------------------------------

@@ -499,6 +499,9 @@ describeLocal('Phase 6 dashboard analytics (integration)', () => {
 
   it('notifications: scope, unread count, mark read/all, isolation, low-stock event', async () => {
     const { prisma } = await import('@shopmaster/db');
+    // Phase 13 event notifications (e.g. invitation accepted) may already
+    // exist for the owner; assertions are relative to this baseline.
+    const baseline = await http().get('/api/v1/notifications').set(auth(tokenA)).expect(200);
     const mine = await prisma.notification.create({
       data: { tenantId: tenantA, userId: ownerAUserId, type: 'TEST', title: 'For owner A' },
     });
@@ -511,12 +514,12 @@ describeLocal('Phase 6 dashboard analytics (integration)', () => {
     });
 
     const list = await http().get('/api/v1/notifications').set(auth(tokenA)).expect(200);
-    expect(list.body.total).toBe(2);
-    expect(list.body.unreadCount).toBe(2);
+    expect(list.body.total).toBe(baseline.body.total + 2);
+    expect(list.body.unreadCount).toBe(baseline.body.unreadCount + 2);
     expect(list.body.items.map((n: { title: string }) => n.title)).not.toContain('For someone else');
 
     const count = await http().get('/api/v1/notifications/unread-count').set(auth(tokenA)).expect(200);
-    expect(count.body.unreadCount).toBe(2);
+    expect(count.body.unreadCount).toBe(baseline.body.unreadCount + 2);
 
     // Tenant B cannot mark A's notification read.
     await http().patch(`/api/v1/notifications/${mine.id}/read`).set(auth(tokenB)).expect(404);
@@ -525,7 +528,7 @@ describeLocal('Phase 6 dashboard analytics (integration)', () => {
 
     await http().patch(`/api/v1/notifications/${mine.id}/read`).set(auth(tokenA)).expect(200);
     const afterOne = await http().get('/api/v1/notifications/unread-count').set(auth(tokenA)).expect(200);
-    expect(afterOne.body.unreadCount).toBe(1);
+    expect(afterOne.body.unreadCount).toBe(baseline.body.unreadCount + 1);
 
     // Real event: adjusting Oil 100 -> 4 crosses reorder level 5.
     await http()

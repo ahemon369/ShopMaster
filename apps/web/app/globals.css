@@ -68,7 +68,9 @@
     visibility: hidden;
   }
   #receipt-print,
-  #receipt-print * {
+  #receipt-print *,
+  #report-print,
+  #report-print * {
     visibility: visible;
   }
   #receipt-print {
@@ -76,5 +78,14 @@
     top: 0;
     left: 0;
     right: 0;
+  }
+  /* Phase 13 printable reports: the report card only, full page width. */
+  #report-print {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    color: #000;
+    background: #fff;
   }
 }

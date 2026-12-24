@@ -13,6 +13,7 @@ import { mergedBusinessSettings } from '../../common/business-settings';
 import { applyStockDelta } from '../../common/stock-ledger';
 import { receiveBatch, receiveSerials } from '../../common/specialized-stock';
 import { toBaseQuantity, unitFactor } from '@shopmaster/shared';
+import { NotificationService } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { dec, poishaOf } from '../sales/sales.service';
 import type {
@@ -117,6 +118,7 @@ export class PurchasesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly branchAccess: BranchAccessService,
+    private readonly notifications: NotificationService,
   ) {}
 
   private tenant(user: AuthenticatedUser) {
@@ -1233,6 +1235,18 @@ export class PurchasesService {
         advanceCredit: dec(excess - refund),
       };
     });
+    if (result.refundAmount !== '0.00') {
+      await this.notifications.notifyRolesSafe(user.tenantId, ['OWNER', 'ADMIN', 'MANAGER'], {
+        type: 'PAYMENT_RECEIVED',
+        severity: 'INFO',
+        title: `Supplier refund received: Tk ${result.refundAmount}`,
+        body: `Refund of Tk ${result.refundAmount} received for purchase return ${result.returnId}.`,
+        entityType: 'PurchaseReturn',
+        entityId: result.returnId,
+        dedupeKey: `supplier-refund:${result.returnId}`,
+        metadata: { purchaseId, refundAmount: result.refundAmount },
+      });
+    }
     const purchase = await this.detail(user, purchaseId);
     return { purchase, return: result };
   }
@@ -1417,11 +1431,14 @@ export class PurchasesService {
     const start = dhakaDayStart(from);
     const end = dhakaDayStart(addDays(to, 1));
     const db = this.tenant(user);
+    if (query.branchId) await this.branchAccess.assertBranchAccess(user, query.branchId);
     const purchaseWhere = {
       deletedAt: null,
       status: { not: 'CANCELLED' as const },
       purchasedAt: { gte: start, lt: end },
+      ...(query.branchId ? { branchId: query.branchId } : {}),
     };
+    const paymentBranch = query.branchId ? { purchase: { branchId: query.branchId } } : {};
     const [orders, paidOut, refundsIn, returns, bySupplierRows, itemRows, duePurchases] =
       await Promise.all([
         db.purchase.aggregate({
@@ -1430,15 +1447,18 @@ export class PurchasesService {
           _count: { _all: true },
         }),
         db.payment.aggregate({
-          where: { supplierId: { not: null }, direction: 'OUT', paidAt: { gte: start, lt: end } },
+          where: { supplierId: { not: null }, direction: 'OUT', paidAt: { gte: start, lt: end }, ...paymentBranch },
           _sum: { amount: true },
         }),
         db.payment.aggregate({
-          where: { supplierId: { not: null }, direction: 'IN', paidAt: { gte: start, lt: end } },
+          where: { supplierId: { not: null }, direction: 'IN', paidAt: { gte: start, lt: end }, ...paymentBranch },
           _sum: { amount: true },
         }),
         db.purchaseReturn.aggregate({
-          where: { createdAt: { gte: start, lt: end } },
+          where: {
+            createdAt: { gte: start, lt: end },
+            ...(query.branchId ? { purchase: { branchId: query.branchId } } : {}),
+          },
           _sum: { amount: true },
           _count: { _all: true },
         }),
@@ -1460,7 +1480,7 @@ export class PurchasesService {
           },
         }),
         db.purchase.findMany({
-          where: { deletedAt: null, status: { not: 'CANCELLED' }, dueAmount: { gt: 0 } },
+          where: { deletedAt: null, status: { not: 'CANCELLED' }, dueAmount: { gt: 0 }, ...(query.branchId ? { branchId: query.branchId } : {}) },
           select: { purchasedAt: true, dueAmount: true, supplierId: true },
         }),
       ]);
@@ -1539,7 +1559,7 @@ export class PurchasesService {
     });
 
     return {
-      range: { from, to, timezone: 'Asia/Dhaka' },
+      range: { from, to, timezone: 'Asia/Dhaka', branchId: query.branchId ?? null },
       summary: {
         orders: orders._count._all,
         orderedValue: dec(poishaOf(orders._sum.totalAmount)),

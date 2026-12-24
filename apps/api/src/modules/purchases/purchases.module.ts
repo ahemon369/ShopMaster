@@ -230,5 +230,6 @@ export class PurchasesController {
 @Module({
   controllers: [SuppliersController, PurchasesController],
   providers: [SuppliersService, PurchasesService, BranchAccessService],
+  exports: [PurchasesService],
 })
 export class PurchasesModule {}

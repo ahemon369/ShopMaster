@@ -9,6 +9,7 @@ import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
 import { assertValidDhakaDate, dhakaDateOnly, dhakaDateString } from '../../common/dhaka-date';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import type { CustomerGroup } from '@shopmaster/db';
+import { NotificationService } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
   CollectDueDto,
@@ -59,7 +60,10 @@ function serializeGroup(
 
 @Injectable()
 export class CustomersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationService,
+  ) {}
 
   private tenant(user: AuthenticatedUser) {
     return this.prisma.tenant(user.tenantId);
@@ -295,11 +299,21 @@ export class CustomersService {
           metadata: { amount: dec(amount), method, paymentId: payment.id, allocated },
         },
       });
-      return allocated;
+      return { allocated, paymentId: payment.id, customerName: row.name };
     });
 
+    await this.notifications.notifyRolesSafe(user.tenantId, ['OWNER', 'ADMIN', 'MANAGER'], {
+      type: 'PAYMENT_RECEIVED',
+      severity: 'INFO',
+      title: `Baki collected: Tk ${dec(amount)} from ${allocations.customerName}`,
+      body: `Due collection of Tk ${dec(amount)} via ${method} from ${allocations.customerName}.`,
+      entityType: 'Customer',
+      entityId: customerId,
+      dedupeKey: `baki-collection:${allocations.paymentId}`,
+      metadata: { amount: dec(amount), method, paymentId: allocations.paymentId },
+    });
     const customer = await this.get(user, customerId);
-    return { customer, allocations };
+    return { customer, allocations: allocations.allocated };
   }
 
   // ------------------------------------------------------------ CRM groups
