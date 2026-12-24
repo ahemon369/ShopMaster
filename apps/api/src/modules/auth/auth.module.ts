@@ -12,7 +12,11 @@ import { JwtStrategy, LocalStrategy, requireAccessSecret } from './strategies';
   imports: [
     PassportModule,
     JwtModule.registerAsync({
-      useFactory: () => ({ secret: requireAccessSecret() }),
+      useFactory: () => ({
+        secret: requireAccessSecret(),
+        signOptions: { algorithm: 'HS256' as const },
+        verifyOptions: { algorithms: ['HS256' as const] },
+      }),
     }),
   ],
   controllers: [AuthController],

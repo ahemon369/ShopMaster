@@ -300,6 +300,21 @@ describeLocal('Phase 15 security hardening (integration)', () => {
     expect(res.status).toBe(400);
   });
 
+  it('platform-disabled user cannot re-mint tokens via switch-business', async () => {
+    const { prisma } = await import('@shopmaster/db');
+    await prisma.user.update({ where: { email: emailB }, data: { disabledAt: new Date() } });
+    try {
+      const res = await http()
+        .post('/api/v1/auth/switch-business')
+        .set(auth(tokenB))
+        .send({ tenantId: tenantIds[1] });
+      expect(res.status).toBe(403);
+      expect(res.body.accessToken).toBeUndefined();
+    } finally {
+      await prisma.user.update({ where: { email: emailB }, data: { disabledAt: null } });
+    }
+  });
+
   it('expensive endpoints are throttled (429)', async () => {
     process.env.API_EXPENSIVE_RATE_LIMIT_MAX = '1';
     try {

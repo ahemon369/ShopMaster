@@ -113,15 +113,20 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(200)
-  @UseGuards(JwtAuthGuard)
+  // OptionalJwt: an expired access token must not trap the 30-day refresh
+  // cookie; the cookie itself + Origin check authorize revocation.
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Revoke the refresh token and clear the cookie' })
   async logout(
-    @CurrentUser() user: AuthenticatedUser,
+    @CurrentUser() user: AuthenticatedUser | null,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    await this.auth.logout(readCookie(req, REFRESH_COOKIE), user, req.ip);
+    if (!assertAllowedOrigin(req, loadEnv().WEB_ORIGIN)) {
+      throw new ForbiddenException('Cross-origin logout rejected');
+    }
+    await this.auth.logout(readCookie(req, REFRESH_COOKIE), user ?? undefined, req.ip);
     res.clearCookie(REFRESH_COOKIE, { path: '/api/v1/auth' });
     return { ok: true };
   }

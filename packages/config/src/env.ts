@@ -7,7 +7,16 @@ import { z } from 'zod';
  */
 const envSchema = z
   .object({
-    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    // Phase 15 audit: default to production so a deploy that forgets
+    // NODE_ENV fails closed (no dev tokens, Secure cookie, secret checks)
+    // instead of leaking password-reset tokens.
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('production'),
+    // Dev-only response tokens (reset/verify/invite) require this explicit
+    // opt-in on top of non-production NODE_ENV; refused in production.
+    ALLOW_DEV_TOKENS: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((v) => v === 'true'),
     PORT: z.coerce.number().int().positive().default(4000),
     // Comma-separated list of allowed web origins (CORS, credentials enabled).
     WEB_ORIGIN: z.string().min(1).default('http://localhost:3000'),
@@ -16,7 +25,7 @@ const envSchema = z
     REDIS_URL: z.string().url().optional(),
     JWT_ACCESS_SECRET: z.string().min(16).optional(),
     JWT_REFRESH_SECRET: z.string().min(16).optional(),
-    JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+    JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().positive().max(3600).default(900),
     JWT_REFRESH_TTL_DAYS: z.coerce.number().int().positive().default(30),
     // Phase 4 auth. When true, unverified users cannot log in (403).
     EMAIL_VERIFICATION_REQUIRED: z
@@ -96,9 +105,32 @@ const envSchema = z
     require(origins.every((o) =>
       o.startsWith('https://'),
     ), 'WEB_ORIGIN', 'production origins must be https:// (no wildcard/localhost)');
+    require(!env.ALLOW_DEV_TOKENS, 'ALLOW_DEV_TOKENS', 'must not be enabled in production');
+    // Phase 15 audit: live credentials + sandbox flag would let fake
+    // sandbox money activate real plans. Refuse that combination.
+    require(
+      !(env.SSLCOMMERZ_STORE_ID && env.SSLCOMMERZ_IS_SANDBOX),
+      'SSLCOMMERZ_IS_SANDBOX',
+      'set false when live SSLCommerz credentials are configured in production',
+    );
+    require(
+      !(env.BKASH_APP_KEY && env.BKASH_IS_SANDBOX),
+      'BKASH_IS_SANDBOX',
+      'set false when live bKash credentials are configured in production',
+    );
+    require(
+      !(env.NAGAD_MERCHANT_ID && env.NAGAD_IS_SANDBOX),
+      'NAGAD_IS_SANDBOX',
+      'set false when live Nagad credentials are configured in production',
+    );
   });
 
 export type Env = z.infer<typeof envSchema>;
+
+/** Dev response tokens only with explicit opt-in outside production. */
+export function devTokensAllowed(env: Env): boolean {
+  return env.NODE_ENV !== 'production' && env.ALLOW_DEV_TOKENS;
+}
 
 let cached: Env | undefined;
 

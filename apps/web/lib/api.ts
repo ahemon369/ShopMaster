@@ -1115,9 +1115,10 @@ export interface DashboardSummary {
     totalSales: string;
     totalRevenue: string;
     collectedAmount: string;
-    totalExpenses: string;
-    cogs: string;
-    netProfit: string;
+    // Null when the role lacks accounting/profit permission (Phase 15).
+    totalExpenses: string | null;
+    cogs: string | null;
+    netProfit: string | null;
     totalOrders: number;
     totalProducts: number;
     lowStockCount: number;

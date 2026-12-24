@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { loadEnv } from '@shopmaster/config';
+import { devTokensAllowed, loadEnv } from '@shopmaster/config';
 import { ROLE_LABELS } from '@shopmaster/shared';
 import {
   ArrayMaxSize,
@@ -325,7 +325,7 @@ export class MembersService {
       branchIds,
       status: invitation.status,
       expiresAt: invitation.expiresAt,
-      ...(loadEnv().NODE_ENV !== 'production' ? { devInvitationToken: rawToken } : {}),
+      ...(devTokensAllowed(loadEnv()) ? { devInvitationToken: rawToken } : {}),
     };
   }
 

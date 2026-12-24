@@ -44,6 +44,7 @@ export class JwtStrategy extends PassportStrategy(JwtStrategyBase) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
+      algorithms: ['HS256'],
       secretOrKey: requireAccessSecret(),
     });
   }

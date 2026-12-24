@@ -47,7 +47,7 @@ async function lockBranchStock(
       ON CONFLICT ("branchId","productId","variantId") WHERE "variantId" IS NOT NULL DO NOTHING`;
     const rows = await tx.$queryRaw<{ id: string; quantity: number }[]>`
       SELECT "id","quantity" FROM "BranchStock"
-      WHERE "branchId" = ${branchId} AND "productId" = ${productId} AND "variantId" = ${variantId}
+      WHERE "tenantId" = ${tenantId} AND "branchId" = ${branchId} AND "productId" = ${productId} AND "variantId" = ${variantId}
       FOR UPDATE`;
     return rows[0]!;
   }
@@ -57,7 +57,7 @@ async function lockBranchStock(
     ON CONFLICT ("branchId","productId") WHERE "variantId" IS NULL DO NOTHING`;
   const rows = await tx.$queryRaw<{ id: string; quantity: number }[]>`
     SELECT "id","quantity" FROM "BranchStock"
-    WHERE "branchId" = ${branchId} AND "productId" = ${productId} AND "variantId" IS NULL
+    WHERE "tenantId" = ${tenantId} AND "branchId" = ${branchId} AND "productId" = ${productId} AND "variantId" IS NULL
     FOR UPDATE`;
   return rows[0]!;
 }
@@ -76,7 +76,7 @@ async function lockWarehouseStock(
       ON CONFLICT ("warehouseId","productId","variantId") WHERE "variantId" IS NOT NULL DO NOTHING`;
     const rows = await tx.$queryRaw<{ id: string; quantity: number }[]>`
       SELECT "id","quantity" FROM "WarehouseStock"
-      WHERE "warehouseId" = ${warehouseId} AND "productId" = ${productId} AND "variantId" = ${variantId}
+      WHERE "tenantId" = ${tenantId} AND "warehouseId" = ${warehouseId} AND "productId" = ${productId} AND "variantId" = ${variantId}
       FOR UPDATE`;
     return rows[0]!;
   }
@@ -86,7 +86,7 @@ async function lockWarehouseStock(
     ON CONFLICT ("warehouseId","productId") WHERE "variantId" IS NULL DO NOTHING`;
   const rows = await tx.$queryRaw<{ id: string; quantity: number }[]>`
     SELECT "id","quantity" FROM "WarehouseStock"
-    WHERE "warehouseId" = ${warehouseId} AND "productId" = ${productId} AND "variantId" IS NULL
+    WHERE "tenantId" = ${tenantId} AND "warehouseId" = ${warehouseId} AND "productId" = ${productId} AND "variantId" IS NULL
     FOR UPDATE`;
   return rows[0]!;
 }

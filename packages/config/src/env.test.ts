@@ -28,6 +28,30 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ ...strong, WEB_ORIGIN: 'http://localhost:3000' })).toThrow(/WEB_ORIGIN/);
   });
 
+  it('fails closed when NODE_ENV is forgotten + sandbox/dev-token guards', () => {
+    // No NODE_ENV => production defaults => refuses to boot unconfigured.
+    expect(() => loadEnv({} as NodeJS.ProcessEnv)).toThrow(/DATABASE_URL|JWT/);
+    const strong = {
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://u:p@db.example.com:5432/shopmaster',
+      REDIS_URL: 'rediss://u:p@redis.example.com:6379',
+      JWT_ACCESS_SECRET: 'a'.repeat(40),
+      JWT_REFRESH_SECRET: 'b'.repeat(40),
+      WEB_ORIGIN: 'https://app.shopmaster.example',
+    } as NodeJS.ProcessEnv;
+    expect(() => loadEnv({ ...strong, ALLOW_DEV_TOKENS: 'true' })).toThrow(/ALLOW_DEV_TOKENS/);
+    expect(() =>
+      loadEnv({ ...strong, SSLCOMMERZ_STORE_ID: 'live-store', SSLCOMMERZ_IS_SANDBOX: 'true' }),
+    ).toThrow(/SSLCOMMERZ_IS_SANDBOX/);
+    expect(
+      loadEnv({ ...strong, SSLCOMMERZ_STORE_ID: 'live-store', SSLCOMMERZ_IS_SANDBOX: 'false' })
+        .SSLCOMMERZ_IS_SANDBOX,
+    ).toBe(false);
+    expect(() => loadEnv({ ...strong, JWT_ACCESS_TTL_SECONDS: '86400' })).toThrow(
+      /JWT_ACCESS_TTL_SECONDS/,
+    );
+  });
+
   it('rejects invalid configuration', () => {
     expect(() => loadEnv({ PORT: 'not-a-number' } as NodeJS.ProcessEnv)).toThrow(
       /Invalid environment/,

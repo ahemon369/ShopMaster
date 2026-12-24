@@ -8,7 +8,7 @@ suite, dependency/index/test inventory audit, local benchmark.
 ## Production-readiness verdict
 
 **NOT production-ready yet.** The application code is in good shape
-(177 tests green, tenant isolation + RBAC + payment-callback verification
+(179 tests green, tenant isolation + RBAC + payment-callback verification
 all test-proven), but launch blockers remain outside the code:
 
 1. No cloud deployment exists (Neon/Upstash/Railway/Vercel credentials
@@ -41,6 +41,16 @@ all test-proven), but launch blockers remain outside the code:
 | F10 | Low      | Audit metadata could persist secrets if a caller passed them                                                                                                                                      | Recursive redaction of password/token/secret/cookie/api-key keys in `PrismaService.audit`                                                                                                                    |
 | F11 | Low      | CSV import accepted binary payloads; product price fields had no upper bound (DB int overflow → 500)                                                                                              | NUL-byte sniff rejection (10MB + 5000-row caps already existed); `@Max(2_000_000_000)` on poisha price fields                                                                                                |
 | F12 | Low      | Public plans/business-types ran seed upsert writes on every unauthenticated request                                                                                                               | 60s in-process TTL cache; plan edits invalidate                                                                                                                                                              |
+| F14 | High | `NODE_ENV` defaulted to development: a prod deploy forgetting it would leak dev reset/verify/invite tokens in API responses, drop Secure cookie, skip secret checks | Default `production` (fail closed); dev tokens additionally require explicit `ALLOW_DEV_TOKENS=true`, refused in production |
+| F15 | High | Gateway `*_IS_SANDBOX` defaulted true: live credentials + forgotten flag = fake sandbox money activates real plans | Production boot refused when gateway credentials present with sandbox=true |
+| F16 | High | Payment settle was check-then-act: concurrent IPN+success could both activate and extend subscription twice | Atomic CAS claim (`status != PAID` → PAID) inside the activation transaction; concurrent-callback regression test |
+| F17 | High | Platform-disabled user could re-mint access tokens indefinitely via switch-business (no disabled check) | Central disabled check in `issueAccessToken` (covers switch/invite/login); regression test |
+| F18 | Medium | Refresh/reset/invitation consumption races (concurrent same-token use) | CAS claims on refresh rotation, auth-token consume, invitation accept |
+| F19 | Medium | Unauthenticated SSLCommerz fail callback flipped payments to FAILED + tranId oracle (32-bit random) | Fail callback settles nothing, uniform response; tranId now 128-bit random; callback tranId taken only from gateway verification response; gateway + currency BDT binding enforced in settle |
+| F20 | Medium | Dashboard profit/COGS/expenses visible to cashier/employee (`dashboard.view` only); reports P&L open to manager/viewer | Profit fields null without `accounting.view`/`report.profit.view`; P&L report requires `report.profit.view`; PermissionsGuard merges class+handler permissions |
+| F21 | Medium | Stock-ledger lock SELECTs lacked tenantId; restaurant order `customerId` stored unvalidated; tenant extension passed unknown ops unscoped and allowed tenantId in update data | Tenant filter in all 4 lock selects; customer validated tenant-scoped; extension deny-by-default + strips tenantId from update data |
+| F22 | Medium | Login limit per IP+email only; INCR+EXPIRE non-atomic (permanent lockout key possible) | Per-account counter (25/15min) + atomic Lua window for all limiters |
+| F23 | Low | Billing invoices/payments readable by any employee; gateway HTTP no timeout; JWT alg unpinned; logout required valid access token; password >72 bytes silently truncated by bcrypt | Owner/admin gate on billing reads; 15s gateway fetch timeout; HS256 pinned sign+verify; logout via refresh cookie + Origin check; password max 72 |
 | F13 | Low      | `req.ip` behind a proxy would be the proxy (rate limits/audit wrong) or spoofable if trust-proxy blindly on                                                                                       | `TRUST_PROXY_HOPS` env (default 0), set 1 behind Railway/Render                                                                                                                                              |
 
 ## Verified OK (evidence)
@@ -101,8 +111,8 @@ all test-proven), but launch blockers remain outside the code:
 
 ## Testing inventory
 
-177 tests green (was 164): api 135 (incl. new 12-test security suite),
-web 30, shared 8, config 3 (incl. production-env hardening), worker 1.
+179 tests green (was 164): api 136 (incl. new 13-test security suite),
+web 30, shared 8, config 4 (incl. production-env hardening), worker 1.
 Lint 0 errors (38 pre-existing `any` warnings), typecheck + production
 build green, migration applied + `prisma validate` clean.
 

@@ -319,15 +319,21 @@ export class DashboardService {
       db.product.count({ where: { isActive: true, deletedAt: null } }),
       this.lowStockRows(user, scope, 0),
     ]);
+    // Phase 15 audit: profit/COGS/expense figures require accounting or
+    // profit-report permission; dashboard.view alone (cashier/employee)
+    // must not expose margins. Nulls, not zeros (honest absence).
+    const canSeeProfit =
+      user.permissions.includes('accounting.view' as never) ||
+      user.permissions.includes('report.profit.view' as never);
     return {
       range: this.rangeMeta(range, scope),
       metrics: {
         totalSales: money(current.totalSales),
         totalRevenue: money(current.totalRevenue),
         collectedAmount: money(current.collectedAmount),
-        totalExpenses: money(current.totalExpenses),
-        cogs: money(current.cogs),
-        netProfit: money(current.netProfit),
+        totalExpenses: canSeeProfit ? money(current.totalExpenses) : null,
+        cogs: canSeeProfit ? money(current.cogs) : null,
+        netProfit: canSeeProfit ? money(current.netProfit) : null,
         totalOrders: current.totalOrders,
         totalProducts,
         lowStockCount: lowStock.count,
@@ -336,8 +342,10 @@ export class DashboardService {
       deltas: {
         totalSales: deltaPct(current.totalSales, previous.totalSales),
         totalRevenue: deltaPct(current.totalRevenue, previous.totalRevenue),
-        totalExpenses: deltaPct(current.totalExpenses, previous.totalExpenses),
-        netProfit: deltaPct(current.netProfit, previous.netProfit),
+        totalExpenses: canSeeProfit
+          ? deltaPct(current.totalExpenses, previous.totalExpenses)
+          : null,
+        netProfit: canSeeProfit ? deltaPct(current.netProfit, previous.netProfit) : null,
         totalOrders: deltaPct(
           new Prisma.Decimal(current.totalOrders),
           new Prisma.Decimal(previous.totalOrders),

@@ -55,7 +55,7 @@ export class RegisterDto {
   @ApiProperty({ example: 'a-strong-password', minLength: 8 })
   @IsString()
   @MinLength(8)
-  @MaxLength(128)
+  @MaxLength(72) // bcrypt truncates beyond 72 bytes; cap honestly
   password!: string;
 
   @ApiPropertyOptional({ example: 'Main Branch' })
@@ -74,7 +74,7 @@ export class LoginDto {
   @ApiProperty({ example: 'a-strong-password' })
   @IsString()
   @MinLength(1)
-  @MaxLength(128)
+  @MaxLength(72) // bcrypt truncates beyond 72 bytes; cap honestly
   password!: string;
 }
 
@@ -95,7 +95,7 @@ export class ResetPasswordDto {
   @ApiProperty({ example: 'a-new-strong-password', minLength: 8 })
   @IsString()
   @MinLength(8)
-  @MaxLength(128)
+  @MaxLength(72)
   newPassword!: string;
 }
 
@@ -148,7 +148,7 @@ export class AcceptInvitationDto {
   @IsOptional()
   @IsString()
   @MinLength(8)
-  @MaxLength(128)
+  @MaxLength(72) // bcrypt truncates beyond 72 bytes; cap honestly
   password?: string;
 
   @ApiPropertyOptional({ example: '+8801712345678' })

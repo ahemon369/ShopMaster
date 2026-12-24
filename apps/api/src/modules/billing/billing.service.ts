@@ -297,7 +297,7 @@ export class BillingService {
     if (amount <= 0) throw new BadRequestException('Nothing to pay for this change');
     const tenant = await this.prisma.db.tenant.findUnique({ where: { id: user.tenantId } });
     const owner = await this.prisma.db.user.findUnique({ where: { id: user.userId } });
-    const tranId = `SM-${Date.now().toString(36).toUpperCase()}-${randomBytes(4).toString('hex').toUpperCase()}`;
+    const tranId = `SM-${Date.now().toString(36).toUpperCase()}-${randomBytes(16).toString('hex').toUpperCase()}`;
     const invoiceNo = `SUB-${tranId}`;
     const { invoice, payment } = await this.prisma.db.$transaction(async (tx) => {
       const invoice = await tx.invoice.create({
@@ -376,8 +376,9 @@ export class BillingService {
     const amountOk =
       verified.amount !== undefined &&
       Math.abs(Number(verified.amount) - Number(payment.amount)) < 0.01;
-    const currencyOk = !verified.currency || verified.currency === 'BDT';
-    if (!verified.ok || !amountOk || !currencyOk) {
+    const currencyOk = verified.currency === 'BDT';
+    const gatewayOk = !verified.gateway || verified.gateway === payment.gateway;
+    if (!verified.ok || !amountOk || !currencyOk || !gatewayOk) {
       await this.prisma.db.$transaction([
         this.prisma.db.billingPayment.update({
           where: { id: payment.id },
@@ -403,41 +404,58 @@ export class BillingService {
         entityId: payment.id,
         metadata: {
           gateway: payment.gateway,
-          reason: verified.reason ?? (!amountOk ? 'amount_mismatch' : 'currency_mismatch'),
+          reason:
+            verified.reason ??
+            (!gatewayOk ? 'gateway_mismatch' : !amountOk ? 'amount_mismatch' : 'currency_mismatch'),
         },
       });
       return { status: 'FAILED', alreadyProcessed: false, paymentId: payment.id };
     }
-    await this.activate(payment, verified);
-    return { status: 'PAID', alreadyProcessed: false, paymentId: payment.id };
+    const activated = await this.activate(payment, verified);
+    return { status: 'PAID', alreadyProcessed: !activated, paymentId: payment.id };
   }
 
-  /** Shared activation for verified gateway + super-admin manual payments. */
-  async activate(payment: any, verified: VerifiedPayment) {
-    const sub = await this.subscriptionFor(payment.tenantId);
+  /**
+   * Shared activation for verified gateway + super-admin manual payments.
+   * Phase 15 audit: atomic CAS claim (status != PAID -> PAID) inside the
+   * transaction, so concurrent IPN+success callbacks cannot both extend
+   * the subscription. Returns false when another caller already claimed.
+   */
+  async activate(payment: any, verified: VerifiedPayment): Promise<boolean> {
     const target = await this.planByCode(payment.planCode);
     const prorated = payment.note === 'UPGRADE_PRORATE';
     const now = new Date();
-    const currentEnd = sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd) : now;
-    const periodStart = prorated
-      ? (sub.currentPeriodStart ?? now)
-      : sub.status === 'ACTIVE' && currentEnd > now
-        ? currentEnd
-        : now;
-    const periodEnd = prorated
-      ? currentEnd
-      : new Date(periodStart.getTime() + cycleDays(payment.billingCycle) * DAY);
-    await this.prisma.db.$transaction(async (tx) => {
-      await tx.billingPayment.update({
-        where: { id: payment.id },
+    let periodEnd = now;
+    await this.subscriptionFor(payment.tenantId); // lazily create trial if legacy tenant
+    const claimed = await this.prisma.db.$transaction(async (tx) => {
+      const claim = await tx.billingPayment.updateMany({
+        where: { id: payment.id, status: { not: 'PAID' } },
         data: {
           status: 'PAID',
           paidAt: now,
           gatewayTxnId: verified.gatewayTxnId ?? payment.gatewayTxnId,
-          periodStart,
-          periodEnd,
           rawResponse: verified.raw as never,
         },
+      });
+      if (claim.count !== 1) return false;
+      const sub = await tx.subscription.findFirst({
+        where: { tenantId: payment.tenantId },
+        orderBy: { createdAt: 'desc' },
+        include: { pendingPlan: true },
+      });
+      if (!sub) throw new NotFoundException('Subscription not found');
+      const currentEnd = sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd) : now;
+      const periodStart = prorated
+        ? (sub.currentPeriodStart ?? now)
+        : sub.status === 'ACTIVE' && currentEnd > now
+          ? currentEnd
+          : now;
+      periodEnd = prorated
+        ? currentEnd
+        : new Date(periodStart.getTime() + cycleDays(payment.billingCycle) * DAY);
+      await tx.billingPayment.update({
+        where: { id: payment.id },
+        data: { periodStart, periodEnd },
       });
       if (payment.invoiceId) {
         await tx.invoice.update({
@@ -469,7 +487,9 @@ export class BillingService {
         where: { id: payment.tenantId, status: { in: ['TRIAL', 'PAST_DUE', 'CANCELLED'] } },
         data: { status: 'ACTIVE' },
       });
+      return true;
     });
+    if (!claimed) return false;
     await this.prisma.audit({
       tenantId: payment.tenantId,
       action: 'billing.payment_paid',
@@ -492,6 +512,7 @@ export class BillingService {
       dedupeKey: `subscription-payment:${payment.id}`,
       metadata: { planCode: payment.planCode, gateway: payment.gateway, amount: String(payment.amount) },
     });
+    return true;
   }
 
   async invoices(user: AuthenticatedUser) {

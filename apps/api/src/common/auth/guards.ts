@@ -23,10 +23,13 @@ export class PermissionsGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
-    const required = this.reflector.getAllAndOverride<Permission[] | undefined>(PERMISSIONS_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
+    // Phase 15 audit: merge class + handler permissions (union, all
+    // required) instead of handler silently replacing class-level gates.
+    const required = [
+      ...(this.reflector.get<Permission[] | undefined>(PERMISSIONS_KEY, context.getClass()) ?? []),
+      ...(this.reflector.get<Permission[] | undefined>(PERMISSIONS_KEY, context.getHandler()) ??
+        []),
+    ];
     if (!required || required.length === 0) return true;
     const request = context.switchToHttp().getRequest<{ user?: AuthenticatedUser }>();
     const granted = new Set(request.user?.permissions ?? []);

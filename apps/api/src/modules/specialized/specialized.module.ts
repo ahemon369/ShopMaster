@@ -583,6 +583,15 @@ export class SpecializedService {
     if (dto.type === 'DINE_IN' && !dto.tableId) {
       throw new BadRequestException('tableId is required for dine-in orders');
     }
+    // Phase 15 audit: customerId must belong to this tenant (was stored
+    // unvalidated, allowing cross-tenant FK linkage).
+    if (dto.customerId) {
+      const customer = await this.prisma.tenant(user.tenantId).customer.findFirst({
+        where: { id: dto.customerId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!customer) throw new NotFoundException('Customer not found');
+    }
     const items = await this.resolveMenuItems(user, dto.items);
     const order = await this.prisma.db.$transaction(async (tx) => {
       let table = null;

@@ -124,15 +124,23 @@ export function tenantScopedClient(tenantId: string) {
           const a: Record<string, any> = (args ?? {}) as Record<string, any>;
           if (WHERE_OPERATIONS.has(operation)) {
             a.where = { ...(a.where ?? {}), tenantId };
+            // A row must never be moved between tenants via update data.
+            if (operation === 'updateMany' && a.data && typeof a.data === 'object') {
+              delete a.data.tenantId;
+            }
           } else if (operation === 'create') {
             a.data = { ...(a.data ?? {}), tenantId };
-          } else if (operation === 'createMany') {
+          } else if (operation === 'createMany' || operation === 'createManyAndReturn') {
             const rows = Array.isArray(a.data) ? a.data : [a.data];
             a.data = rows.map((row: Record<string, unknown>) => ({ ...row, tenantId }));
           } else if (operation === 'upsert') {
             a.where = { ...(a.where ?? {}), tenantId };
             a.create = { ...(a.create ?? {}), tenantId };
-          } else if (['findUnique', 'findUniqueOrThrow', 'update', 'delete'].includes(operation)) {
+            if (a.update && typeof a.update === 'object') delete a.update.tenantId;
+          } else {
+            // Phase 15 audit: deny-by-default. findUnique/update/delete by
+            // bare id and any future/unknown operation (updateManyAndReturn,
+            // raw variants, ...) must not pass through unscoped.
             throw new Error(
               `${model}.${operation} is not allowed on tenant-owned models; ` +
                 'use a tenant-scoped findFirst/updateMany/deleteMany instead.',

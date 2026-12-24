@@ -1338,5 +1338,9 @@ body-size limits with proper 413s, Swagger off in production,
 timing-safe gateway hash compare, audit-metadata secret redaction,
 binary-upload rejection, price bounds, public reference-data caching,
 hot-path index migration `20261224130000_phase15_security_perf_indexes`.
-New 12-test security integration suite (IDOR matrix, headers, CORS,
-CSRF, validation, CSV/XSS, payload, throttle); 177 tests green.
+New 13-test security integration suite (IDOR matrix, headers, CORS,
+CSRF, validation, CSV/XSS, payload, throttle, disabled-user switch);
+independent audit follow-up fixes: fail-closed NODE_ENV + explicit
+dev-token opt-in, sandbox-credential boot refusal, atomic payment
+settle/refresh/reset CAS, dashboard profit permission gate, gateway
+binding, 128-bit tranIds; 179 tests green.

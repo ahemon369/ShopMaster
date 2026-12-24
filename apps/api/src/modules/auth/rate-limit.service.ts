@@ -39,6 +39,22 @@ export class RateLimitService implements OnModuleDestroy {
     return this.redis;
   }
 
+  /** Atomic INCR + first-hit EXPIRE (Lua): a crash between the two could
+   * otherwise leave a permanent lockout key (Phase 15 audit). */
+  private async incrWindow(
+    redis: RedisClient,
+    key: string,
+    windowSeconds: number,
+  ): Promise<number> {
+    const count = await redis.eval(
+      "local c = redis.call('INCR', KEYS[1]); if c == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end; return c",
+      1,
+      key,
+      String(windowSeconds),
+    );
+    return Number(count);
+  }
+
   private knob(name: string, fallback: number): number {
     const v = Number(process.env[name]);
     return Number.isFinite(v) && v > 0 ? Math.floor(v) : fallback;
@@ -64,9 +80,16 @@ export class RateLimitService implements OnModuleDestroy {
     if (!redis) return;
     try {
       const key = this.loginKey(ip, email);
-      const count = Number((await redis.get(key)) ?? 0);
-      if (count >= this.knob('AUTH_LOGIN_MAX_FAILURES', 5)) {
-        const ttl = await redis.ttl(key);
+      const accountKey = this.loginKey('account', email);
+      const [count, accountCount] = await Promise.all([
+        redis.get(key).then((v) => Number(v ?? 0)),
+        redis.get(accountKey).then((v) => Number(v ?? 0)),
+      ]);
+      // Account-wide cap is looser (shared NATs) but stops distributed
+      // credential stuffing against one account.
+      const accountMax = this.knob('AUTH_LOGIN_ACCOUNT_MAX_FAILURES', 25);
+      if (count >= this.knob('AUTH_LOGIN_MAX_FAILURES', 5) || accountCount >= accountMax) {
+        const ttl = await redis.ttl(accountCount >= accountMax ? accountKey : key);
         throw this.tooMany(ttl > 0 ? ttl : this.knob('AUTH_LOGIN_WINDOW_SECONDS', 900));
       }
     } catch (err) {
@@ -80,8 +103,15 @@ export class RateLimitService implements OnModuleDestroy {
     if (!redis) return;
     try {
       const key = this.loginKey(ip, email);
-      const count = await redis.incr(key);
-      if (count === 1) await redis.expire(key, this.knob('AUTH_LOGIN_WINDOW_SECONDS', 900));
+      await this.incrWindow(redis, key, this.knob('AUTH_LOGIN_WINDOW_SECONDS', 900));
+      // Per-account counter as well: distributed IPs cannot stuff one
+      // account past the cap (checked in assertLoginAllowed via same key
+      // family with ip='account').
+      await this.incrWindow(
+        redis,
+        this.loginKey('account', email),
+        this.knob('AUTH_LOGIN_WINDOW_SECONDS', 900),
+      );
     } catch (err) {
       this.logger.warn(`rate limit record failed (fail-open): ${(err as Error).message}`);
     }
@@ -91,7 +121,7 @@ export class RateLimitService implements OnModuleDestroy {
     const redis = this.client();
     if (!redis) return;
     try {
-      await redis.del(this.loginKey(ip, email));
+      await redis.del(this.loginKey(ip, email), this.loginKey('account', email));
     } catch {
       /* fail-open */
     }
@@ -115,8 +145,7 @@ export class RateLimitService implements OnModuleDestroy {
     const windowSeconds = this.knob('API_RATE_LIMIT_WINDOW_SECONDS', 60);
     try {
       const key = `rl:api:${bucket}:${ip ?? 'unknown'}`;
-      const count = await redis.incr(key);
-      if (count === 1) await redis.expire(key, windowSeconds);
+      const count = await this.incrWindow(redis, key, windowSeconds);
       if (count > max) {
         const ttl = await redis.ttl(key);
         throw this.tooMany(ttl > 0 ? ttl : windowSeconds);
@@ -133,10 +162,11 @@ export class RateLimitService implements OnModuleDestroy {
     if (!redis) return;
     try {
       const key = `rl:${action}:${ip ?? 'unknown'}`;
-      const count = await redis.incr(key);
-      if (count === 1) {
-        await redis.expire(key, this.knob('AUTH_RATE_LIMIT_WINDOW_SECONDS', 900));
-      }
+      const count = await this.incrWindow(
+        redis,
+        key,
+        this.knob('AUTH_RATE_LIMIT_WINDOW_SECONDS', 900),
+      );
       if (count > this.knob('AUTH_RATE_LIMIT_MAX', 100)) {
         const ttl = await redis.ttl(key);
         throw this.tooMany(ttl > 0 ? ttl : this.knob('AUTH_RATE_LIMIT_WINDOW_SECONDS', 900));

@@ -123,7 +123,7 @@ export class SubscriptionGuard implements CanActivate {
         try {
           const payload = (await new JwtService({
             secret: loadEnv().JWT_ACCESS_SECRET,
-          }).verifyAsync(header.slice(7))) as any;
+          }).verifyAsync(header.slice(7), { algorithms: ['HS256'] })) as any;
           user = {
             userId: payload.sub,
             tenantId: payload.tenantId,
@@ -236,12 +236,14 @@ export class BillingController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   invoices(@CurrentUser() user: AuthenticatedUser) {
+    assertOwnerBilling(user);
     return this.billing.invoices(user);
   }
   @Get('billing/payments')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   payments(@CurrentUser() user: AuthenticatedUser) {
+    assertOwnerBilling(user);
     return this.billing.payments(user);
   }
 
@@ -262,7 +264,9 @@ export class BillingController {
     return this.respond(
       req,
       res,
-      await this.billing.settleVerified(verified.tranId ?? String(body.tran_id ?? ''), verified),
+      verified.tranId
+        ? await this.billing.settleVerified(verified.tranId, verified)
+        : { status: 'FAILED' },
     );
   }
   @Post('billing/callbacks/sslcommerz/success')
@@ -275,20 +279,17 @@ export class BillingController {
     return this.respond(
       req,
       res,
-      await this.billing.settleVerified(verified.tranId ?? String(body.tran_id ?? ''), verified),
+      verified.tranId
+        ? await this.billing.settleVerified(verified.tranId, verified)
+        : { status: 'FAILED' },
     );
   }
   @Post('billing/callbacks/sslcommerz/fail')
-  async sslFail(@Body() body: Record<string, unknown>, @Req() req: Request, @Res() res: Response) {
-    const tranId = String(body.tran_id ?? '');
-    const result = tranId
-      ? await this.billing.settleVerified(tranId, {
-          ok: false,
-          raw: body,
-          reason: 'gateway_failed',
-        })
-      : { status: 'FAILED' };
-    return this.respond(req, res, result);
+  async sslFail(@Body() _body: Record<string, unknown>, @Req() req: Request, @Res() res: Response) {
+    // Phase 15 audit: unauthenticated fail callback must not flip payment
+    // state or act as a tranId existence oracle. A genuine later IPN can
+    // still settle; abandoned payments stay PENDING until expiry review.
+    return this.respond(req, res, { status: 'FAILED' });
   }
   @Get('billing/callbacks/bkash')
   async bkashCallback(
@@ -316,7 +317,7 @@ export class BillingController {
     const ref = q.payment_ref_id ?? q.paymentRefId ?? '';
     if (!ref) return this.respond(req, res, { status: 'FAILED' });
     const verified = await this.gateways.nagadVerify(ref);
-    const tranId = verified.tranId ?? q.order_id ?? '';
+    const tranId = verified.tranId ?? ''; // gateway response only, never caller-supplied
     const result = tranId
       ? await this.billing.settleVerified(tranId, verified)
       : { status: 'FAILED' };

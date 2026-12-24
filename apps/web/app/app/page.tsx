@@ -346,7 +346,7 @@ export default function DashboardPage() {
         />
         <KpiCard
           label="Total Expenses"
-          value={m ? formatTaka(m.totalExpenses) : '—'}
+          value={m?.totalExpenses ? formatTaka(m.totalExpenses) : '—'}
           delta={d?.totalExpenses}
           invertDelta
           icon={Receipt}
@@ -354,8 +354,8 @@ export default function DashboardPage() {
         />
         <KpiCard
           label="Net Profit"
-          value={m ? formatTaka(m.netProfit) : '—'}
-          sub={m ? `After ${formatTaka(m.cogs)} product cost` : undefined}
+          value={m?.netProfit ? formatTaka(m.netProfit) : '—'}
+          sub={m?.cogs ? `After ${formatTaka(m.cogs)} product cost` : undefined}
           delta={d?.netProfit}
           icon={TrendingUp}
           loading={summary.isLoading}

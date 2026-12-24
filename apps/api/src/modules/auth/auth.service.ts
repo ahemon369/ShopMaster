@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { CATEGORY_BY_LEGACY_SHOP_TYPE, PERMISSIONS, type Permission } from '@shopmaster/shared';
-import { loadEnv } from '@shopmaster/config';
+import { devTokensAllowed, loadEnv } from '@shopmaster/config';
 import * as bcrypt from 'bcryptjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { AccessTokenPayload, AuthenticatedUser } from '../../common/auth/auth.types';
@@ -151,7 +151,7 @@ export class AuthService {
       },
       meta,
     );
-    if (loadEnv().NODE_ENV !== 'production') {
+    if (devTokensAllowed(loadEnv())) {
       result.devEmailVerificationToken = verificationToken;
     }
     return result;
@@ -246,16 +246,27 @@ export class AuthService {
     }
 
     const ctx = await this.membershipContext(stored.userId, stored.tenantId ?? undefined);
+    // Phase 15 audit: atomic claim — concurrent refresh with the same
+    // token: exactly one wins, the loser is treated as reuse.
+    const claim = await this.prisma.db.refreshToken.updateMany({
+      where: { id: stored.id, revokedAt: null },
+      data: { revokedAt: new Date(), lastUsedAt: new Date() },
+    });
+    if (claim.count !== 1) {
+      await this.prisma.db.refreshToken.updateMany({
+        where: { familyId: stored.familyId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      throw new UnauthorizedException('Refresh token reuse detected; session revoked');
+    }
     const result = await this.issueTokens(stored.user, ctx, meta, stored.familyId);
-
-    // Mark the presented token rotated (replaced by the new family member).
     const replacement = await this.prisma.db.refreshToken.findUnique({
       where: { tokenHash: hashToken(result.refreshToken) },
       select: { id: true },
     });
     await this.prisma.db.refreshToken.update({
       where: { id: stored.id },
-      data: { revokedAt: new Date(), replacedById: replacement?.id, lastUsedAt: new Date() },
+      data: { replacedById: replacement?.id },
     });
     return result;
   }
@@ -365,7 +376,7 @@ export class AuthService {
       action: 'auth.verification_resent',
       ipAddress,
     });
-    if (loadEnv().NODE_ENV !== 'production') generic.devEmailVerificationToken = raw;
+    if (devTokensAllowed(loadEnv())) generic.devEmailVerificationToken = raw;
     return generic;
   }
 
@@ -397,7 +408,7 @@ export class AuthService {
       action: 'auth.password_reset_requested',
       ipAddress,
     });
-    if (loadEnv().NODE_ENV !== 'production') generic.devPasswordResetToken = raw;
+    if (devTokensAllowed(loadEnv())) generic.devPasswordResetToken = raw;
     return generic;
   }
 
@@ -571,10 +582,13 @@ export class AuthService {
           data: branchIds.map((branchId) => ({ membershipId: membership.id, branchId })),
         });
       }
-      await tx.invitation.update({
-        where: { id: invitation.id },
+      const claim = await tx.invitation.updateMany({
+        where: { id: invitation.id, status: 'PENDING' },
         data: { status: 'ACCEPTED', acceptedAt: new Date(), acceptedByUserId: user.id },
       });
+      if (claim.count !== 1) {
+        throw new BadRequestException('This invitation is invalid or has already been used.');
+      }
       await tx.auditLog.create({
         data: {
           tenantId: invitation.tenantId,
@@ -726,10 +740,13 @@ export class AuthService {
     if (!token || token.type !== type || token.usedAt || token.expiresAt.getTime() < Date.now()) {
       throw new BadRequestException('This link is invalid or has expired. Request a new one.');
     }
-    await this.prisma.db.authToken.update({
-      where: { id: token.id },
+    const claim = await this.prisma.db.authToken.updateMany({
+      where: { id: token.id, usedAt: null },
       data: { usedAt: new Date() },
     });
+    if (claim.count !== 1) {
+      throw new BadRequestException('This link is invalid or has expired. Request a new one.');
+    }
     return { userId: token.userId };
   }
 
@@ -771,8 +788,12 @@ export class AuthService {
     const env = loadEnv();
     const flags = await this.prisma.db.user.findUnique({
       where: { id: user.id },
-      select: { isPlatformAdmin: true, emailVerifiedAt: true },
+      select: { isPlatformAdmin: true, emailVerifiedAt: true, disabledAt: true },
     });
+    // Phase 15 audit: central disabled check — switch-business and
+    // invitation accept mint tokens without a password check, so a
+    // platform-disabled user must be stopped here, not only at login.
+    if (flags?.disabledAt) throw new ForbiddenException('Account is disabled');
     const payload: AccessTokenPayload = {
       sub: user.id,
       tenantId: ctx.tenantId,

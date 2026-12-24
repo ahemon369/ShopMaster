@@ -1066,6 +1066,7 @@ export class ReportsController {
   }
 
   @Get('profit-loss')
+  @RequirePermissions('report.profit.view')
   @ApiOperation({ summary: 'Profit and loss (reuses accounting P&L definitions)' })
   async profitLoss(@CurrentUser() user: AuthenticatedUser, @Query() query: ReportQueryDto, @Res() res: Response) {
     return this.respond(user, query, await this.reports.profitLoss(user, query), res);

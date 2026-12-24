@@ -41,6 +41,7 @@ export class FetchGatewayHttp implements GatewayHttp {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams(form),
+        signal: AbortSignal.timeout(15_000),
       }),
     );
   }
@@ -50,11 +51,17 @@ export class FetchGatewayHttp implements GatewayHttp {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...headers },
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
       }),
     );
   }
   async getJson(url: string, headers: Record<string, string> = {}) {
-    return this.parse(await fetch(url, { headers: { Accept: 'application/json', ...headers } }));
+    return this.parse(
+      await fetch(url, {
+        headers: { Accept: 'application/json', ...headers },
+        signal: AbortSignal.timeout(15_000),
+      }),
+    );
   }
 }
 
@@ -76,6 +83,8 @@ export interface InitiateInput {
 }
 export interface VerifiedPayment {
   ok: boolean;
+  /** Gateway that produced this verification; settle binds it to the payment. */
+  gateway?: string;
   gatewayTxnId?: string;
   amount?: string;
   currency?: string;
@@ -217,11 +226,11 @@ export class GatewaysService {
     const e = this.env();
     if (!this.configured('SSLCOMMERZ')) throw gatewayNotConfigured('SSLCOMMERZ');
     if (body.verify_sign && !verifySslCommerzHash(body, e.SSLCOMMERZ_STORE_PASSWORD!)) {
-      return { ok: false, raw: body, reason: 'hash_mismatch', tranId: String(body.tran_id ?? '') };
+      return { ok: false, gateway: 'SSLCOMMERZ', raw: body, reason: 'hash_mismatch', tranId: undefined };
     }
     const valId = String(body.val_id ?? '');
     if (!valId)
-      return { ok: false, raw: body, reason: 'missing_val_id', tranId: String(body.tran_id ?? '') };
+      return { ok: false, gateway: 'SSLCOMMERZ', raw: body, reason: 'missing_val_id', tranId: undefined };
     const q = new URLSearchParams({
       val_id: valId,
       store_id: e.SSLCOMMERZ_STORE_ID!,
@@ -235,6 +244,7 @@ export class GatewaysService {
     const ok = res?.status === 'VALID' || res?.status === 'VALIDATED';
     return {
       ok,
+      gateway: 'SSLCOMMERZ',
       raw: res,
       tranId: res?.tran_id,
       gatewayTxnId: res?.bank_tran_id ?? res?.val_id,
@@ -309,6 +319,7 @@ export class GatewaysService {
     const ok = res?.transactionStatus === 'Completed';
     return {
       ok,
+      gateway: 'BKASH',
       raw: res,
       tranId: res?.merchantInvoiceNumber,
       gatewayTxnId: res?.trxID ?? paymentId,
@@ -396,6 +407,7 @@ export class GatewaysService {
     const ok = res?.status === 'Success';
     return {
       ok,
+      gateway: 'NAGAD',
       raw: res,
       tranId: res?.orderId,
       gatewayTxnId: res?.issuerPaymentRefNo ?? paymentRefId,

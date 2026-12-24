@@ -269,12 +269,20 @@ describeLocal('Phase 12 subscription + super admin + gateways (integration)', ()
     body.verify_key = Object.keys(body).join(',');
     body.verify_sign = sslHash(body, 'testpass');
     expect(verifySslCommerzHash(body, 'testpass')).toBe(true);
-    const ipn = await http()
-      .post('/api/v1/billing/callbacks/sslcommerz/ipn')
-      .type('form')
-      .send(body)
-      .expect(201);
+    // Phase 15 audit: IPN + success race concurrently — exactly one
+    // caller may claim/activate (atomic CAS), the other is a replay.
+    const [ipn, success] = await Promise.all([
+      http().post('/api/v1/billing/callbacks/sslcommerz/ipn').type('form').send(body),
+      http().post('/api/v1/billing/callbacks/sslcommerz/success').type('form').send(body),
+    ]);
+    expect(ipn.status).toBe(201);
+    expect(success.status).toBe(201);
     expect(ipn.body.status).toBe('PAID');
+    expect(success.body.status).toBe('PAID');
+    expect([ipn.body.alreadyProcessed, success.body.alreadyProcessed].sort()).toEqual([
+      false,
+      true,
+    ]);
     const after = await http().get('/api/v1/billing/subscription').set(auth(a.token)).expect(200);
     expect(after.body.subscription.plan.code).toBe('BUSINESS');
     expect(after.body.subscription.status).toBe('ACTIVE');
