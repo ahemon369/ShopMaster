@@ -38,7 +38,27 @@ export class AllExceptionsFilter implements ExceptionFilter {
       exception && typeof exception === 'object'
         ? (exception as { type?: string }).type
         : undefined;
-    if (rawStatus === 413 || rawType === 'entity.too.large') {
+    // Review fix: database connectivity failures (DB restart/failover,
+    // pool timeout) are transient infrastructure errors — 503 so clients
+    // (incl. offline POS sync) retry instead of treating them as bugs.
+    const prismaCode =
+      exception && typeof exception === 'object'
+        ? (exception as { code?: string }).code
+        : undefined;
+    const errMessage = exception instanceof Error ? exception.message : '';
+    const dbUnavailable =
+      (typeof prismaCode === 'string' &&
+        ['P1000', 'P1001', 'P1002', 'P1008', 'P1017', 'P2024'].includes(prismaCode)) ||
+      errMessage.includes('Server has closed the connection') ||
+      errMessage.includes("Can't reach database server");
+    if (dbUnavailable) {
+      status = HttpStatus.SERVICE_UNAVAILABLE;
+      code = 'DATABASE_UNAVAILABLE';
+      message = 'Database temporarily unavailable, please retry';
+      this.logger.warn(
+        `Database unavailable on ${request.method} ${request.url}: ${prismaCode ?? errMessage.slice(0, 120)}`,
+      );
+    } else if (rawStatus === 413 || rawType === 'entity.too.large') {
       status = HttpStatus.PAYLOAD_TOO_LARGE;
       code = 'PAYLOAD_TOO_LARGE';
       message = 'Request payload too large';
