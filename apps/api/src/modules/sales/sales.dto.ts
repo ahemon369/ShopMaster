@@ -302,6 +302,97 @@ export class PosProductsQueryDto {
   limit = 20;
 }
 
+/**
+ * Phase 14 offline POS contracts.
+ *
+ * Snapshot: GET /pos/snapshot?branchId=&since=<snapshotVersion>. `since`
+ * is the snapshotVersion from the client's cached snapshot; when it still
+ * matches the server's current version the response is the lightweight
+ * { unchanged: true, branchId, serverTime, snapshotVersion, settings }
+ * (no products/customers) so the device keeps its cache. Any other value
+ * (or none) returns the full snapshot with unchanged: false. The version
+ * is an optimistic change token (hash of row counts / max updatedAt /
+ * stock sums / relevant settings), not a content hash — see
+ * offline-pos.service.ts.
+ */
+export class PosSnapshotQueryDto {
+  @ApiProperty({ description: 'Branch the snapshot stock belongs to (access validated)' })
+  @IsString()
+  branchId!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'snapshotVersion of the cached snapshot; exact match returns { unchanged: true } without products/customers',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  since?: string;
+}
+
+/**
+ * One offline-captured sale in a sync batch. Fields are deliberately
+ * loosely typed at the batch level: each item is validated individually
+ * by the sync service so ONE malformed entry yields a per-item REJECTED
+ * result instead of failing the whole batch with a 400. `sale` is the
+ * exact CreateSaleDto payload (its idempotencyKey, when present, must
+ * equal the outer idempotencyKey).
+ */
+export class SyncSaleItemDto {
+  @ApiProperty({ description: 'Client UUID; the idempotency key for this sale (8-128 chars)' })
+  @IsOptional()
+  idempotencyKey?: string;
+
+  @ApiProperty({
+    example: '2026-12-24T10:15:00.000Z',
+    description:
+      'ISO time the sale completed on-device; becomes soldAt. >5 min in the future or >30 days old is REJECTED per item.',
+  })
+  @IsOptional()
+  clientCreatedAt?: string;
+
+  @ApiPropertyOptional({
+    description: 'idempotencyKey of the conflicted entry this sale replaces (recorded on the Sale + audit)',
+  })
+  @IsOptional()
+  supersedesKey?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Force past the negative-stock block. Manager-class only: role OWNER/ADMIN/MANAGER + sale.discount permission, and forceReason is required; otherwise the item is REJECTED.',
+  })
+  @IsOptional()
+  forceOversell?: boolean;
+
+  @ApiPropertyOptional({ description: 'Why overselling was forced; required with forceOversell, audit-logged' })
+  @IsOptional()
+  forceReason?: string;
+
+  @ApiProperty({ type: CreateSaleDto, description: 'The create-sale payload captured offline' })
+  @IsOptional()
+  sale?: CreateSaleDto;
+}
+
+export class SyncSalesDto {
+  @ApiProperty({ description: 'Stable per-device id (recorded on each synced Sale + audit)' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  deviceId!: string;
+
+  @ApiProperty({
+    type: [SyncSaleItemDto],
+    description:
+      'Offline sales, processed sequentially in array order, each in its own transaction. Max 50 per batch. Response is always 200 { results: [...] } when the batch itself is well-formed; per-item outcomes carry SYNCED/DUPLICATE/CONFLICT/REJECTED.',
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => SyncSaleItemDto)
+  sales!: SyncSaleItemDto[];
+}
+
 export class CreateCustomerDto {
   @ApiProperty({ example: 'Rahim Uddin' })
   @IsString()

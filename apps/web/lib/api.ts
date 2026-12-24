@@ -1,4 +1,13 @@
 import { env } from './env';
+import {
+  clearCachedSession,
+  loadCachedSession,
+  saveCachedSession,
+  toCachedSessionProfile,
+} from './offline/cached-session';
+import type { PosSnapshot, PosSnapshotUnchanged } from './offline/types';
+
+export type { PosSnapshot } from './offline/types';
 import { useSessionStore } from '@/stores/session';
 
 export interface AuthResponse {
@@ -130,6 +139,14 @@ async function importProductsCsv(file: File, mode: 'skip' | 'update'): Promise<I
 }
 
 function storeSession(auth: AuthResponse): AuthResponse {
+  // A cached profile belonging to a different user/business (login as
+  // someone else, business switch) must not survive into the new session:
+  // drop it until the next /auth/me saves the fresh one. Same user+business
+  // (plain refresh/revalidation) keeps it as the offline fallback.
+  const cached = loadCachedSession();
+  if (cached && (cached.user.id !== auth.user.id || cached.tenant.id !== auth.tenant.id)) {
+    clearCachedSession();
+  }
   useSessionStore.getState().setSession(auth.accessToken, auth.tenant.id);
   return auth;
 }
@@ -154,19 +171,41 @@ export const api = {
       body: JSON.stringify(input),
     }).then(storeSession),
 
-  /** Refresh-on-load: exchange the httpOnly cookie for a fresh access token. */
+  /**
+   * Refresh-on-load: exchange the httpOnly cookie for a fresh access token.
+   * A definitive 401 means the session is gone, so the offline cached
+   * profile is cleared too (outbox untouched); a network failure keeps it
+   * for the cached-session fallback.
+   */
   refresh: () =>
-    request<AuthResponse>('/auth/refresh', { method: 'POST', body: '{}' }).then(storeSession),
+    request<AuthResponse>('/auth/refresh', { method: 'POST', body: '{}' })
+      .then(storeSession)
+      .catch((err: unknown) => {
+        if (err instanceof ApiError && err.status === 401) clearCachedSession();
+        throw err;
+      }),
 
   logout: async () => {
     try {
       await request('/auth/logout', { method: 'POST', body: '{}' }, true);
     } finally {
+      // Explicit logout clears the cached profile even when the request
+      // itself fails offline. The Dexie outbox is never deleted here —
+      // unsynced sales stay on-device for the next sign-in to sync.
+      clearCachedSession();
       useSessionStore.getState().clearSession();
     }
   },
 
-  me: () => request<MeResponse>('/auth/me', { method: 'GET' }, true),
+  /** Every successful /auth/me refreshes the non-sensitive cached profile
+   * (no tokens/passwords/phone) used by the offline cold-reload fallback. */
+  me: () =>
+    request<MeResponse>('/auth/me', { method: 'GET' }, true).then((me) => {
+      saveCachedSession(
+        toCachedSessionProfile(me, useSessionStore.getState().branchId),
+      );
+      return me;
+    }),
 
   branches: () => request<Branch[]>('/branches', { method: 'GET' }, true),
   createBranch: (input: { name: string; code: string; address?: string; phone?: string }) =>
@@ -395,6 +434,15 @@ export const api = {
   },
   createSale: (input: CreateSaleInput) =>
     request<SaleDetail>('/sales', { method: 'POST', body: JSON.stringify(input) }, true),
+  /** Phase 14: full catalog/customer snapshot cached in IndexedDB for offline POS. */
+  posSnapshot: (branchId: string, since?: string | number) =>
+    request<PosSnapshot | PosSnapshotUnchanged>(
+      `/pos/snapshot?branchId=${encodeURIComponent(branchId)}${
+        since !== undefined ? `&since=${encodeURIComponent(String(since))}` : ''
+      }`,
+      { method: 'GET' },
+      true,
+    ),
   sales: (
     params: {
       search?: string;

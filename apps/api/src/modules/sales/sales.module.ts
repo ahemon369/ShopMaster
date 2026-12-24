@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Headers,
+  HttpCode,
   Module,
   Param,
   Patch,
@@ -19,6 +20,7 @@ import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { CurrentUser, RequirePermissions } from '../../common/auth/decorators';
 import { JwtAuthGuard, PermissionsGuard } from '../../common/auth/guards';
 import { CustomersService } from './customers.service';
+import { OfflinePosService } from './offline-pos.service';
 import {
   CollectDueDto,
   CreateCustomerDto,
@@ -28,6 +30,8 @@ import {
   ListCustomersQueryDto,
   ListSalesQueryDto,
   PosProductsQueryDto,
+  PosSnapshotQueryDto,
+  SyncSalesDto,
   UpdateCustomerDto,
   UpdateCustomerGroupDto,
 } from './sales.dto';
@@ -38,7 +42,20 @@ import { SalesService } from './sales.service';
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller({ path: 'pos', version: '1' })
 export class PosController {
-  constructor(private readonly sales: SalesService) {}
+  constructor(
+    private readonly sales: SalesService,
+    private readonly offline: OfflinePosService,
+  ) {}
+
+  @Get('snapshot')
+  @RequirePermissions('sale.create')
+  @ApiOperation({
+    summary:
+      'Phase 14 offline POS snapshot for one branch: active products (branch + variant stock, resolved wholesale) + customers (baki/credit/group discount) + settings. Caps 10000 products / 5000 customers. Pass ?since=<snapshotVersion> from the cached snapshot: exact match returns { unchanged: true } without products/customers.',
+  })
+  snapshot(@CurrentUser() user: AuthenticatedUser, @Query() query: PosSnapshotQueryDto) {
+    return this.offline.snapshot(user, query);
+  }
 
   @Get('products')
   @RequirePermissions('sale.create')
@@ -56,7 +73,21 @@ export class PosController {
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller({ path: 'sales', version: '1' })
 export class SalesController {
-  constructor(private readonly sales: SalesService) {}
+  constructor(
+    private readonly sales: SalesService,
+    private readonly offline: OfflinePosService,
+  ) {}
+
+  @Post('sync')
+  @HttpCode(200) // batch outcome is per-item in the body, not a creation status
+  @RequirePermissions('sale.create')
+  @ApiOperation({
+    summary:
+      'Phase 14 offline sync: replay up to 50 offline-captured sales sequentially, each in its own transaction through the online create path (soldAt = clientCreatedAt). Always 200 { results } for a well-formed batch; per-item SYNCED/DUPLICATE/CONFLICT (insufficient stock, structured conflictDetails)/REJECTED. forceOversell needs manager/owner role + sale.discount + forceReason. Expired subscription blocks the whole batch with 402, same as POST /sales.',
+  })
+  sync(@CurrentUser() user: AuthenticatedUser, @Body() dto: SyncSalesDto) {
+    return this.offline.sync(user, dto);
+  }
 
   @Post()
   @RequirePermissions('sale.create')
@@ -229,7 +260,7 @@ export class CustomerGroupsController {
 
 @Module({
   controllers: [PosController, SalesController, CustomersController, CustomerGroupsController],
-  providers: [SalesService, CustomersService, BranchAccessService],
+  providers: [SalesService, CustomersService, OfflinePosService, BranchAccessService],
   exports: [SalesService],
 })
 export class SalesModule {}

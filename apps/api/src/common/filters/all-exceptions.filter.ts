@@ -46,6 +46,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
         if (typeof record.error === 'string' && code === 'INTERNAL_ERROR') {
           code = record.error.toUpperCase().replace(/\s+/g, '_');
         }
+        // Phase 14: additive structured details a service attached to an
+        // HttpException (e.g. INSUFFICIENT_STOCK conflict fields). The
+        // envelope shape is unchanged; details simply appears when set.
+        if (details === undefined && record.details !== undefined) {
+          details = record.details;
+        }
       }
       if (code === 'INTERNAL_ERROR') code = HttpStatus[status] ?? 'HTTP_ERROR';
     } else {

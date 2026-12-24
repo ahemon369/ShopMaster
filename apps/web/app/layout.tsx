@@ -1,13 +1,19 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import './globals.css';
+import { ServiceWorkerRegistration } from '@/components/offline/service-worker';
 import { Providers } from './providers';
 
 export const metadata: Metadata = {
   title: 'ShopMaster — Shop management for Bangladesh',
+  manifest: '/manifest.webmanifest',
+  icons: { icon: '/icon.svg', apple: '/icon.svg' },
+  appleWebApp: { capable: true, title: 'ShopMaster', statusBarStyle: 'default' },
   description:
     'Multi-tenant SaaS for managing grocery, pharmacy, fashion, electronics and general shops in Bangladesh. POS, inventory, baki ledger and reports — works offline.',
 };
+
+export const viewport: Viewport = { themeColor: '#0b7a55' };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
@@ -22,6 +28,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         />
       </head>
       <body>
+        <ServiceWorkerRegistration />
         <Providers>{children}</Providers>
       </body>
     </html>

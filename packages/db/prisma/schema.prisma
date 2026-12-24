@@ -886,6 +886,13 @@ model Sale {
   changeAmount           Decimal       @default(0) @db.Decimal(14, 2)
   /// Cumulative value of accepted returns against this sale.
   returnedAmount         Decimal       @default(0) @db.Decimal(14, 2)
+  /// Phase 14 offline POS: device that captured the sale offline, the
+  /// on-device completion time (also used as soldAt), and the
+  /// idempotency key of the conflicted entry this sale supersedes.
+  /// All null for ordinary online sales.
+  deviceId               String?
+  clientCreatedAt        DateTime?
+  supersedesKey          String?
   soldAt                 DateTime      @default(now())
   deletedAt              DateTime?
   createdAt              DateTime      @default(now())
@@ -905,6 +912,7 @@ model Sale {
   @@index([tenantId, branchId, soldAt])
   @@index([tenantId, status, soldAt])
   @@index([tenantId, customerId, soldAt])
+  @@index([tenantId, deviceId])
   @@index([tenantId, paymentStatus])
   @@index([tenantId, deletedAt])
 }

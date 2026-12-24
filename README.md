@@ -1140,6 +1140,101 @@ Deferred: SMS/push channels (enum exists, no provider), per-event email
 templates/digest batching, scheduled report emailing, Bengali PDF font
 embedding, async export jobs for >5,000-row exports.
 
+## Phase 14 — offline-first POS
+
+**Architecture.** While online, the POS caches a branch snapshot
+(`GET /pos/snapshot?branchId=&since=`, `sale.create` permission,
+branch access validated, tenant from JWT): active products with
+retail/wholesale prices, variants, branch stock, weight/batch/serial
+flags, customers (balance, credit limit, group discount) and the
+settings that affect pricing (tax rate, invoice prefix, currency,
+allow-negative-stock). Caps: 10,000 products / 5,000 customers with
+`truncated` flags. `since=<snapshotVersion>` returns
+`{unchanged:true}` when nothing feeding the snapshot changed. The
+snapshot and the sales **outbox** live in IndexedDB via Dexie
+(`apps/web/lib/offline/`), scoped by tenant + branch + user, with a
+persisted per-device UUID. No tokens or passwords are ever stored in
+IndexedDB/localStorage; the access token stays memory-only and the
+refresh token stays in its httpOnly cookie. A non-sensitive cached
+session profile (names/role/branches only) lets a cold offline reload
+render the shell + POS in "Offline — cached session" mode; the server
+revalidates on reconnect and enforces everything at sync time.
+
+**Offline selling.** With no connectivity (or the API unreachable) the
+POS searches the snapshot (exact barcode/SKU first), builds the cart
+from cached prices (variants, weight quantities, wholesale supported;
+serial lines need serials entered; batch FEFO is decided at sync and
+the UI says so), picks cached customers (quick-create is disabled
+offline), and completes the sale into the outbox with a client UUID
+idempotency key. The provisional receipt is marked
+**OFFLINE — PENDING SYNC** with a local reference (first 8 chars of
+the UUID) — never a fake invoice number. If an online checkout fails
+network-wise mid-flight, the same cart + idempotency key is queued to
+the outbox instead of being lost.
+
+**Sync.** `POST /sales/sync` takes batches of ≤50 offline sales
+(`deviceId` + per-sale `idempotencyKey`, `clientCreatedAt`,
+`supersedesKey?`, `forceOversell?`/`forceReason?`, and the normal
+create-sale payload), processes them sequentially, each in its own
+transaction through the shared sales service, and returns per-item
+`SYNCED | DUPLICATE | CONFLICT | REJECTED` with sale id / invoice
+number / structured conflict details. One bad item never blocks the
+batch. Rules:
+
+- *Duplicates:* same key + identical payload → `DUPLICATE` with the
+  original sale/invoice, stock deducted once; same key + different
+  payload → `REJECTED` (`IDEMPOTENCY_PAYLOAD_MISMATCH`, 409).
+- *Timestamps:* `soldAt = clientCreatedAt`; >5 minutes in the future
+  or >30 days old → `REJECTED` with reason.
+- *Stock conflicts:* insufficient stock at sync → `CONFLICT` with every
+  short line `{product, requested, available}`; no sale is created and
+  no invoice number is consumed. The client keeps the sale for human
+  review: retry as-is after restocking, edit quantities (new
+  idempotency key + `supersedesKey` link, audited), or **force-sync**
+  with a reason — force requires OWNER/ADMIN/MANAGER **and**
+  `sale.discount`, bypasses the negative-stock/batch-shortfall block
+  (expired lots and serial validation still apply) and is audited
+  (`sale.offline_sync.force`). Every sync outcome is audited.
+- *Guards:* auth, subscription and plan guards behave exactly like
+  online `POST /sales` (expired subscription blocks the batch 402;
+  snapshot GET stays available read-only). A 401 makes the client
+  refresh once and retry; entries stay queued meanwhile.
+- *Never silently discarded:* pending/conflict/failed entries are
+  never auto-deleted, survive logout and business switching (the UI
+  warns and keeps other businesses' queues on-device, syncing only
+  under that business's session), and only SYNCED entries older than
+  7 days are pruned. Discard is an explicit action requiring a typed
+  reason; the discarded row stays in the local log.
+
+**Service worker & background sync.** `public/sw.js` (versioned cache)
+serves the app shell/static assets stale-while-revalidate with an
+offline navigation fallback to the cached POS shell; it never caches
+`/api/`, auth responses, cross-origin or non-GET requests. It
+registers in production (or `NEXT_PUBLIC_ENABLE_SW=1` for dev testing).
+Background Sync (where supported) uses the `shopmaster-pos-sync` tag:
+the worker cannot call the API itself (the token is page-memory only),
+so it messages open clients to run the sync engine. The engine also
+runs on the `online` event, app/POS load, manual retry, and with
+exponential backoff + jitter (60s cap) after failures. Sync status is
+visible as a shell badge (pending/conflict/failed counts, other-
+business warning) and a POS sync panel with per-entry retry and
+conflict resolution. A web app manifest makes the POS installable.
+
+**Manual offline test:** log in online → open POS once (snapshot +
+session cache populate; note the snapshot age bar) → DevTools →
+Network → *Offline* → reload `/app/pos` → cached-session banner,
+search/sell from snapshot, complete sale → provisional OFFLINE receipt,
+badge shows 1 pending → try Sync (fails, entry stays) → Network →
+*Online* → sale syncs automatically, panel shows SYNCED with the real
+invoice number → sell more than stock offline → sync → CONFLICT with
+requested/available → restock or edit quantity or force-sync as
+manager with a reason → resolved. Also verify: offline logout keeps
+the outbox; discard asks for a reason and keeps the log entry.
+
+Deferred: real-device/browser offline click-through (build + unit/API
+tests here), batch selection on-device (FEFO at sync), offline
+customer quick-create, offline returns, push notifications.
+
 ## Status
 
 Phase 0 (foundation scaffold) complete and verified 2026-12-24: install,
@@ -1217,3 +1312,16 @@ customers, suppliers, employees) with branch/Dhaka filters, CSV (UTF-8
 BOM) + server PDF export and printable web page. Migration
 `20261224110000_phase13_notifications_reports` applied locally;
 126 tests green (114 prior + 12 Phase 13 integration).
+
+Phase 14 (offline-first POS) implemented and verified locally
+2026-12-24: branch snapshot API (versioned, since/unchanged), batch
+sales sync with per-item SYNCED/DUPLICATE/CONFLICT/REJECTED, structured
+stock conflicts, manager force-oversell with reason + audit, supersede
+resolution, Dexie IndexedDB snapshot+outbox (never auto-discards
+unsynced sales), service worker app-shell cache + Background Sync
+wake-up, cached-session offline reload, sync engine with
+backoff/401-refresh/manual retry, sync badge/panel with conflict
+resolution, provisional offline receipt (no fake invoice number).
+Migration `20261224120000_phase14_offline_pos` applied locally;
+164 tests green (126 prior + 9 backend offline integration + 29 web
+offline/cached-session unit tests).

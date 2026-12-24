@@ -2,14 +2,35 @@
 
 import { formatBDT } from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Minus, Plus, Search, ShoppingCart, Trash2, UserPlus, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Minus, Plus, Search, ShoppingCart, Trash2, UserPlus, Wifi, WifiOff, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell } from '@/components/app-shell';
 import { ReceiptModal, taka } from '@/components/receipt';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { api, type Customer, type PosProduct, type SaleDetail } from '@/lib/api';
+import { ProvisionalReceipt, type ProvisionalReceiptData } from '@/components/offline/provisional-receipt';
+import { SyncPanel } from '@/components/offline/sync-panel';
+import { ApiError, api, type Customer, type PosProduct, type SaleDetail } from '@/lib/api';
+import {
+  enqueueSale,
+  getDeviceId,
+  loadSnapshot,
+  newUuid,
+  pruneSynced,
+  registerBackgroundSync,
+  saveSnapshot,
+  searchSnapshotProducts,
+  type OfflineSalePayload,
+  type SnapshotProduct,
+  type SnapshotRecord,
+} from '@/lib/offline/db';
+import {
+  loadCachedSession,
+  updateCachedSessionSelectedBranch,
+} from '@/lib/offline/cached-session';
+import { notifyOutboxChanged } from '@/lib/offline/events';
+import { syncOutbox } from '@/lib/offline/sync';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
@@ -79,11 +100,62 @@ function wholesaleOrRetail(
   return fromTaka > 0 ? fromTaka : retailPoisha;
 }
 
+/** Adapt a cached snapshot product to the existing POS result/cart shape. */
+function snapshotToPosProduct(product: SnapshotProduct, exactMatch: boolean): PosProduct {
+  return {
+    productId: product.id,
+    name: product.name,
+    sku: product.sku,
+    barcode: product.barcode,
+    category: product.categoryName ? { id: '', name: product.categoryName } : null,
+    unitShortCode: product.unitShortCode,
+    salePricePoisha: product.salePricePoisha,
+    salePrice: String(product.salePricePoisha / 100),
+    wholesalePricePoisha: product.wholesalePricePoisha,
+    imageUrl: product.imageUrl,
+    trackStock: product.trackStock,
+    genericName: product.genericName,
+    trackBatchExpiry: product.trackBatchExpiry,
+    sellByWeight: product.sellByWeight,
+    baseUnitCode: product.baseUnitShortCode,
+    displayUnitCode: product.displayUnitShortCode,
+    trackSerial: product.trackSerial,
+    warrantyMonths: product.warrantyMonths ?? undefined,
+    reorderLevel: 0,
+    stockQuantity: product.stockQuantity,
+    exactMatch,
+    variants: product.variants.map((v) => ({
+      variantId: v.id,
+      name: v.name,
+      sku: v.sku,
+      barcode: v.barcode,
+      salePrice: String(v.salePricePoisha / 100),
+      salePricePoisha: v.salePricePoisha,
+      wholesalePricePoisha: v.wholesalePricePoisha,
+      // Extra field read by addToCart for variant-level stock display.
+      ...({ stockQuantity: v.stockQuantity } as object),
+    })),
+  };
+}
+
+function snapshotAgeLabel(cachedAt: number): string {
+  const mins = Math.max(0, Math.floor((Date.now() - cachedAt) / 60_000));
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
 export default function PosPage() {
   const ready = useProtected();
   const queryClient = useQueryClient();
   const shellBranchId = useSessionStore((s) => s.branchId);
   const setBranch = useSessionStore((s) => s.setBranch);
+  // Cached-session mode (cold offline reload): no valid token, tenant /
+  // user / branches come from the cached profile, sales queue offline,
+  // and API/sync stay gated until the session is revalidated.
+  const cachedSession = useSessionStore((s) => s.cachedSession);
   const [branchId, setBranchId] = useState<string>('');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -101,33 +173,184 @@ export default function PosPage() {
   const [references, setReferences] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<SaleDetail | null>(null);
+  // Phase 14 offline POS state.
+  const [online, setOnline] = useState(true);
+  const [snapshot, setSnapshot] = useState<SnapshotRecord | null>(null);
+  const [snapshotMsg, setSnapshotMsg] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [provisional, setProvisional] = useState<ProvisionalReceiptData | null>(null);
+  const [completingOffline, setCompletingOffline] = useState(false);
+  const lastPayloadRef = useRef<OfflineSalePayload | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const idempotencyRef = useRef<string | null>(null);
 
-  const me = useQuery({ queryKey: ['me'], queryFn: api.me, enabled: ready });
+  const me = useQuery({
+    queryKey: ['me'],
+    queryFn: api.me,
+    enabled: ready && !cachedSession,
+  });
   const business = useQuery({
     queryKey: ['businesses', 'current'],
     queryFn: api.currentBusiness,
-    enabled: ready,
+    enabled: ready && !cachedSession,
   });
 
-  // POS needs one concrete branch: shell selection, else main branch.
+  const cachedProfile = useMemo(
+    () => (cachedSession ? loadCachedSession() : null),
+    [cachedSession],
+  );
+  // In cached-session mode these come from the cached profile, which is
+  // what lets the outbox enqueue (tenant/branch/user) work fully offline.
+  const tenantId = me.data?.tenant.id ?? cachedProfile?.tenant.id ?? '';
+  const userId = me.data?.user.id ?? cachedProfile?.user.id ?? '';
+  const branches = me.data?.branches ?? cachedProfile?.branches ?? [];
+
+  // Connectivity: browser online/offline events (snapshot/health below
+  // refine this — a failed product fetch also flips us to offline mode).
   useEffect(() => {
-    if (!me.data) return;
-    const branches = me.data.branches;
+    setOnline(navigator.onLine);
+    const goOnline = () => setOnline(true);
+    const goOffline = () => setOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
+
+  const snapshotRef = useRef<SnapshotRecord | null>(null);
+  snapshotRef.current = snapshot;
+  const refreshSnapshot = useCallback(async () => {
+    if (!tenantId || !branchId || !userId) return;
+    // Cached-session mode has no valid token yet — never call the API
+    // until revalidation lands (the cached snapshot is used as-is).
+    const session = useSessionStore.getState();
+    if (session.cachedSession || !session.accessToken) return;
+    try {
+      const cached = snapshotRef.current;
+      const since =
+        cached && cached.tenantId === tenantId && cached.branchId === branchId
+          ? cached.snapshotVersion
+          : undefined;
+      const data = await api.posSnapshot(branchId, since);
+      if (data.unchanged && cached) {
+        // Server confirmed the cached catalog is current — just re-stamp it.
+        const record = await saveSnapshot({ tenantId, branchId, userId, data: cached.data });
+        setSnapshot(record);
+        setSnapshotMsg(null);
+        return;
+      }
+      if (data.unchanged) return; // no cache to keep; next refresh fetches full
+      const record = await saveSnapshot({ tenantId, branchId, userId, data });
+      setSnapshot(record);
+      setSnapshotMsg(
+        data.truncated?.products || data.truncated?.customers
+          ? 'Catalog too large to cache fully — some products/customers may be missing offline.'
+          : null,
+      );
+    } catch (err) {
+      // Snapshot endpoint unreachable (offline / not deployed yet): keep
+      // using the cached copy and say so — never block the POS.
+      setSnapshotMsg(
+        err instanceof Error
+          ? `Could not refresh offline catalog: ${err.message}`
+          : 'Could not refresh offline catalog',
+      );
+    }
+  }, [tenantId, branchId, userId]);
+
+  const syncNow = useCallback(async () => {
+    if (!tenantId) return;
+    // Sync only when online with a refreshed (revalidated) token: in
+    // cached-session mode queued sales simply wait in the outbox.
+    const session = useSessionStore.getState();
+    if (session.cachedSession || !session.accessToken || !navigator.onLine) return;
+    const summary = await syncOutbox({
+      tenantId,
+      branchId: branchId || undefined,
+      getToken: () => useSessionStore.getState().accessToken,
+      refreshToken: async () => (await api.refresh()).accessToken,
+    }).catch(() => null);
+    notifyOutboxChanged();
+    if (summary && (summary.synced || summary.duplicates)) {
+      // Stock/customers changed on the server — refresh catalog + lists.
+      void refreshSnapshot();
+      for (const key of [['dashboard'], ['pos-products'], ['sales'], ['customers'], ['inventory']]) {
+        queryClient.invalidateQueries({ queryKey: key });
+      }
+    }
+  }, [tenantId, branchId, refreshSnapshot, queryClient]);
+
+  // On POS load: show cached snapshot instantly, refresh it if online,
+  // prune old SYNCED log rows, and flush the outbox (sync trigger).
+  useEffect(() => {
+    if (!tenantId || !branchId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const cached = await loadSnapshot(tenantId, branchId);
+        if (!cancelled && cached) setSnapshot(cached);
+        await pruneSynced();
+      } catch {
+        // IndexedDB unavailable — online POS still works.
+      }
+      if (navigator.onLine) {
+        await refreshSnapshot();
+        await syncNow();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId, branchId]);
+
+  // Reconnect + Background Sync wake-up triggers. cachedSession in deps:
+  // when revalidation clears it (token refreshed) while already online,
+  // flush the outbox + refresh the snapshot without waiting for another
+  // online event.
+  useEffect(() => {
+    if (!online || !tenantId || cachedSession) return;
+    void refreshSnapshot();
+    void syncNow();
+  }, [online, tenantId, cachedSession]);
+  useEffect(() => {
+    const onSwMessage = (event: MessageEvent) => {
+      if ((event.data as { type?: string } | null)?.type === 'POS_SYNC_REQUEST') {
+        void syncNow();
+      }
+    };
+    navigator.serviceWorker?.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker?.removeEventListener('message', onSwMessage);
+  }, [syncNow]);
+
+  // POS needs one concrete branch: shell selection, else main branch.
+  // `branches` falls back to the cached profile in cached-session mode,
+  // so offline enqueue always has a concrete tenant branch.
+  useEffect(() => {
+    if (branches.length === 0) return;
     const chosen =
       branches.find((b) => b.id === shellBranchId) ?? branches.find((b) => b.isMain) ?? branches[0];
     if (chosen && chosen.id !== branchId) {
       setBranchId(chosen.id);
-      if (!shellBranchId) setBranch(chosen.id);
+      if (!shellBranchId) {
+        setBranch(chosen.id);
+        if (tenantId) updateCachedSessionSelectedBranch(chosen.id, tenantId);
+      }
     }
-  }, [me.data, shellBranchId]);
+  }, [branches, shellBranchId, tenantId]);
 
   useEffect(() => {
     if (business.data && taxRate === '') {
       setTaxRate(String(business.data.settings.taxRatePercent));
     }
   }, [business.data, taxRate]);
+
+  useEffect(() => {
+    if (snapshot && taxRate === '') {
+      setTaxRate(String(snapshot.data.settings.taxRatePercent));
+    }
+  }, [snapshot, taxRate]);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search.trim()), 200);
@@ -137,16 +360,52 @@ export default function PosPage() {
   const results = useQuery({
     queryKey: ['pos-products', branchId, debouncedSearch],
     queryFn: () => api.posProducts(branchId, debouncedSearch || undefined),
-    enabled: ready && !!branchId,
+    enabled: ready && !!branchId && !cachedSession,
   });
-  const items = useMemo(() => results.data?.items ?? [], [results.data]);
+  // Cached-session mode is offline mode even if the browser reports a
+  // connection (API unreachable / session not yet revalidated): catalog
+  // from snapshot, checkout enqueues instead of POSTing without a token.
+  const offlineMode = !online || cachedSession || results.isError;
+  const items = useMemo<PosProduct[]>(() => {
+    if (offlineMode && snapshot) {
+      return searchSnapshotProducts(snapshot.data.products, debouncedSearch).map(
+        ({ product, exactMatch }) => snapshotToPosProduct(product, exactMatch),
+      );
+    }
+    return results.data?.items ?? [];
+  }, [offlineMode, snapshot, debouncedSearch, results.data]);
   useEffect(() => setHighlight(0), [debouncedSearch, branchId]);
 
   const customerResults = useQuery({
     queryKey: ['customers', customerSearch],
     queryFn: () => api.customers(customerSearch || undefined),
-    enabled: ready && customerSearch.trim().length >= 2 && !customer,
+    enabled: ready && online && !cachedSession && customerSearch.trim().length >= 2 && !customer,
   });
+  const offlineCustomers = useMemo<Customer[]>(() => {
+    if (!offlineMode || !snapshot || customer || customerSearch.trim().length < 1) return [];
+    const q = customerSearch.trim().toLowerCase();
+    return snapshot.data.customers
+      .filter(
+        (c) => c.name.toLowerCase().includes(q) || (c.phone ?? '').includes(customerSearch.trim()),
+      )
+      .slice(0, 20)
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        phone: c.phone,
+        email: null,
+        address: null,
+        group:
+          c.groupDiscountPercent && c.groupDiscountPercent > 0
+            ? { id: '', name: 'Group', discountPercent: c.groupDiscountPercent, isActive: true }
+            : null,
+        creditLimit: String(c.creditLimit ?? 0),
+        currentBalance: String(c.currentBalance),
+        isActive: true,
+        createdAt: '',
+      }));
+  }, [offlineMode, snapshot, customer, customerSearch]);
+  const customerItems = offlineMode ? offlineCustomers : (customerResults.data?.items ?? []);
 
   const unitPrice = (line: CartLine) =>
     priceType === 'WHOLESALE' ? line.wholesalePoisha : line.retailPoisha;
@@ -205,7 +464,9 @@ export default function PosPage() {
           retailPoisha,
           wholesalePoisha,
           imageUrl: product.imageUrl ?? product.images?.[0] ?? null,
-          stockQuantity: product.stockQuantity,
+          stockQuantity:
+            (variant as { stockQuantity?: number | null } | undefined)?.stockQuantity ??
+            product.stockQuantity,
           trackStock: product.trackStock,
           quantity: 1,
           discountPercent: '',
@@ -271,54 +532,133 @@ export default function PosPage() {
     onError: (err: Error) => setError(err.message),
   });
 
+  /** Exact create-sale payload; identical online, offline-queued, or synced. */
+  function buildSalePayload(): OfflineSalePayload {
+    if (!idempotencyRef.current) idempotencyRef.current = newUuid();
+    const paymentEntries = METHODS.filter((m) => toPoisha(payments[m.key] ?? '') > 0).map(
+      (m) => ({
+        method: m.key as string,
+        amount: toPoisha(payments[m.key] ?? '') / 100,
+        reference: references[m.key]?.trim() || undefined,
+      }),
+    );
+    if (totals.due > 0) {
+      paymentEntries.push({ method: 'CREDIT', amount: totals.due / 100, reference: undefined });
+    }
+    return {
+      branchId,
+      customerId: customer?.id,
+      items: cart.map((l) => ({
+        productId: l.productId,
+        variantId: l.variantId,
+        ...(l.sellByWeight
+          ? { quantityDecimal: l.quantity, displayUnit: l.displayUnit }
+          : { quantity: l.quantity }),
+        ...(l.trackSerial
+          ? {
+              serialNos: (l.serialNos ?? '')
+                .split(/[\n,]+/)
+                .map((x) => x.trim())
+                .filter(Boolean),
+            }
+          : {}),
+        discountPercent: Number(l.discountPercent) || undefined,
+        priceType,
+      })),
+      invoiceDiscountAmount:
+        toPoisha(invoiceDiscount) > 0 ? toPoisha(invoiceDiscount) / 100 : undefined,
+      taxRatePercent: taxRate === '' ? undefined : Number(taxRate),
+      payments: paymentEntries,
+      idempotencyKey: idempotencyRef.current,
+    };
+  }
+
+  /**
+   * Offline serial rule (kept simple, documented in the UI): serial-tracked
+   * lines may only be queued when exactly one serial per unit is entered.
+   * Batch/expiry FEFO is applied by the server at sync time.
+   */
+  function serialProblem(): string | null {
+    for (const line of cart) {
+      if (!line.trackSerial) continue;
+      const serials = (line.serialNos ?? '')
+        .split(/[\n,]+/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+      if (serials.length !== Math.floor(line.quantity)) {
+        return `${line.name}: enter exactly ${Math.floor(line.quantity)} serial/IMEI number(s) before completing offline (got ${serials.length}).`;
+      }
+    }
+    return null;
+  }
+
+  async function enqueueOffline(payload: OfflineSalePayload, reason: string) {
+    if (!tenantId || !userId) {
+      setError('Session not loaded yet — cannot queue offline sale safely.');
+      return;
+    }
+    const problem = serialProblem();
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setCompletingOffline(true);
+    try {
+      const deviceId = await getDeviceId();
+      const itemSummary = `${cart.length} item(s): ${cart
+        .map((l) => `${l.name} x${l.quantity}`)
+        .join(', ')}`.slice(0, 160);
+      const receiptData: ProvisionalReceiptData = {
+        localRef: payload.idempotencyKey.slice(0, 8),
+        createdAt: new Date().toISOString(),
+        customerName: customer?.name ?? null,
+        lines: cart.map((l) => {
+          const gross = Math.round(unitPrice(l) * l.quantity);
+          return {
+            name: l.name,
+            quantity: l.quantity,
+            unitLabel: l.sellByWeight ? (l.displayUnit ?? 'kg') : l.unitShortCode,
+            lineTotalPoisha: gross - pct(gross, Number(l.discountPercent) || 0),
+          };
+        }),
+        totalPoisha: totals.total,
+        paidPoisha: totals.paid,
+        duePoisha: totals.due,
+        changePoisha: totals.change,
+      };
+      await enqueueSale({
+        tenantId,
+        branchId,
+        userId,
+        deviceId,
+        payload,
+        totalPoisha: totals.total,
+        itemSummary,
+      });
+      await registerBackgroundSync();
+      notifyOutboxChanged();
+      setProvisional(receiptData);
+      clearCart();
+      setNotice(
+        `${reason} Sale saved on this device (ref ${receiptData.localRef}) and will sync automatically when internet returns. No invoice number yet — the server assigns it on sync.`,
+      );
+    } catch (err) {
+      // Cart is NOT cleared on failure — the cashier loses nothing.
+      setError(
+        err instanceof Error
+          ? `Could not save offline sale: ${err.message}. Cart kept — try again.`
+          : 'Could not save offline sale. Cart kept — try again.',
+      );
+    } finally {
+      setCompletingOffline(false);
+    }
+  }
+
   const checkout = useMutation({
     mutationFn: () => {
-      if (!idempotencyRef.current) {
-        idempotencyRef.current =
-          typeof crypto !== 'undefined' && 'randomUUID' in crypto
-            ? crypto.randomUUID()
-            : `pos-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      }
-      const paymentEntries = METHODS.filter((m) => toPoisha(payments[m.key] ?? '') > 0).map(
-        (m) => ({
-          method: m.key,
-          amount: toPoisha(payments[m.key] ?? '') / 100,
-          reference: references[m.key]?.trim() || undefined,
-        }),
-      );
-      if (totals.due > 0) {
-        paymentEntries.push({
-          method: 'CREDIT' as never,
-          amount: totals.due / 100,
-          reference: undefined,
-        });
-      }
-      return api.createSale({
-        branchId,
-        customerId: customer?.id,
-        items: cart.map((l) => ({
-          productId: l.productId,
-          variantId: l.variantId,
-          ...(l.sellByWeight
-            ? { quantityDecimal: l.quantity, displayUnit: l.displayUnit }
-            : { quantity: l.quantity }),
-          ...(l.trackSerial
-            ? {
-                serialNos: (l.serialNos ?? '')
-                  .split(/[\n,]+/)
-                  .map((x) => x.trim())
-                  .filter(Boolean),
-              }
-            : {}),
-          discountPercent: Number(l.discountPercent) || undefined,
-          priceType,
-        })),
-        invoiceDiscountAmount:
-          toPoisha(invoiceDiscount) > 0 ? toPoisha(invoiceDiscount) / 100 : undefined,
-        taxRatePercent: taxRate === '' ? undefined : Number(taxRate),
-        payments: paymentEntries,
-        idempotencyKey: idempotencyRef.current,
-      });
+      const payload = buildSalePayload();
+      lastPayloadRef.current = payload;
+      return api.createSale(payload);
     },
     onSuccess: (sale) => {
       setReceipt(sale);
@@ -334,17 +674,40 @@ export default function PosPage() {
       ]) {
         queryClient.invalidateQueries({ queryKey: key });
       }
+      void refreshSnapshot();
     },
-    // Keep the same idempotency key on failure: a retry can never double-post.
-    onError: (err: Error) => setError(err.message),
+    onError: (err: Error) => {
+      // Network failure (fetch TypeError) or gateway 502/503/504: the sale
+      // may or may not have landed. Queue it with the SAME idempotency key
+      // — sync returns DUPLICATE if it did — instead of losing the cart.
+      const networkFailure =
+        !(err instanceof ApiError) || [502, 503, 504].includes(err.status);
+      if (networkFailure && lastPayloadRef.current) {
+        void enqueueOffline(lastPayloadRef.current, 'Connection lost during checkout.');
+        return;
+      }
+      // Keep the same idempotency key on failure: a retry can never double-post.
+      setError(err.message);
+    },
   });
+
+  function completeSale() {
+    setError(null);
+    setNotice(null);
+    if (offlineMode || !navigator.onLine) {
+      void enqueueOffline(buildSalePayload(), 'You are offline.');
+      return;
+    }
+    checkout.mutate();
+  }
+  const completeSaleRef = useRef(completeSale);
+  completeSaleRef.current = completeSale;
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.key === 'Enter' && cart.length > 0 && !checkout.isPending) {
         e.preventDefault();
-        setError(null);
-        checkout.mutate();
+        completeSaleRef.current();
       }
     };
     window.addEventListener('keydown', handler);
@@ -355,7 +718,7 @@ export default function PosPage() {
     searchRef.current?.focus();
   }, [ready, branchId]);
 
-  const branchName = me.data?.branches.find((b) => b.id === branchId)?.name;
+  const branchName = branches.find((b) => b.id === branchId)?.name;
 
   return (
     <AppShell>
@@ -366,7 +729,7 @@ export default function PosPage() {
           </h1>
           <span className="text-sm text-muted-foreground">
             Branch: <strong className="text-foreground">{branchName ?? '—'}</strong>
-            {!shellBranchId && me.data && me.data.branches.length > 1
+            {!shellBranchId && branches.length > 1
               ? ' (select a branch in the top bar to change)'
               : ''}
           </span>
@@ -383,6 +746,67 @@ export default function PosPage() {
             {error}
           </p>
         ) : null}
+        {notice ? (
+          <p
+            role="status"
+            className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            {notice}
+          </p>
+        ) : null}
+
+        {/* Phase 14: connectivity + offline catalog status */}
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2 text-sm">
+          <span
+            className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-semibold ${
+              offlineMode
+                ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200'
+                : 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200'
+            }`}
+          >
+            {offlineMode ? (
+              <WifiOff className="h-3.5 w-3.5" aria-hidden />
+            ) : (
+              <Wifi className="h-3.5 w-3.5" aria-hidden />
+            )}
+            {offlineMode ? 'Offline mode — sales queue on this device' : 'Online'}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {snapshot
+              ? `Offline catalog: ${snapshot.data.products.length} products, ${snapshot.data.customers.length} customers · cached ${snapshotAgeLabel(snapshot.cachedAt)} (${new Date(snapshot.cachedAt).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })})`
+              : 'Offline catalog: not cached yet — connect once to download it for offline use.'}
+          </span>
+          {snapshot && Date.now() - snapshot.cachedAt > 4 * 60 * 60 * 1000 ? (
+            <span className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+              Stale catalog — prices/stock may have changed since it was cached.
+            </span>
+          ) : null}
+          {snapshotMsg ? <span className="text-xs text-muted-foreground">{snapshotMsg}</span> : null}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="ml-auto"
+            disabled={!online || cachedSession}
+            title={
+              cachedSession
+                ? 'Available after your session is revalidated'
+                : online
+                  ? 'Re-download products/customers for offline use'
+                  : 'Needs internet'
+            }
+            onClick={() => void refreshSnapshot()}
+          >
+            Refresh offline catalog
+          </Button>
+          {offlineMode ? (
+            <p className="w-full text-xs text-muted-foreground">
+              Serial/IMEI items: enter exactly one serial per unit or the sale cannot be queued.
+              Batch/expiry (FEFO) is applied by the server when the sale syncs — check the expiry
+              date on the shelf before selling.
+            </p>
+          ) : null}
+        </div>
 
         <div className="grid gap-4 xl:grid-cols-[1.2fr_1fr]">
           {/* ------------------------------------------------ search + cart */}
@@ -433,18 +857,21 @@ export default function PosPage() {
                 aria-label="Product search or barcode"
               />
             </div>
-            {results.isLoading ? (
+            {results.isLoading && !offlineMode ? (
               <p className="text-sm text-muted-foreground">Loading products…</p>
-            ) : results.isError ? (
+            ) : offlineMode && !snapshot ? (
               <p className="text-sm text-destructive">
-                Could not load products.{' '}
+                Offline and no cached catalog on this device yet. Connect to the internet once so
+                products/customers download, then offline POS will work.{' '}
                 <button type="button" className="underline" onClick={() => results.refetch()}>
                   Retry
                 </button>
               </p>
             ) : items.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                No products match. Add products from Products &amp; stock first.
+                {offlineMode
+                  ? 'No cached products match this search.'
+                  : 'No products match. Add products from Products & stock first.'}
               </p>
             ) : (
               <ul
@@ -698,14 +1125,26 @@ export default function PosPage() {
                     <Button
                       type="button"
                       variant="outline"
+                      disabled={offlineMode}
+                      title={
+                        offlineMode
+                          ? 'New customers cannot be created offline — pick a cached customer or sell as walk-in'
+                          : undefined
+                      }
                       onClick={() => setShowNewCustomer((v) => !v)}
                     >
                       <UserPlus className="mr-1 h-4 w-4" aria-hidden /> New
                     </Button>
                   </div>
-                  {customerResults.data && customerResults.data.items.length > 0 ? (
+                  {offlineMode ? (
+                    <p className="text-xs text-muted-foreground">
+                      Offline: customers come from the cached catalog (balance/credit as of last
+                      sync). Creating a new customer needs internet.
+                    </p>
+                  ) : null}
+                  {customerItems.length > 0 ? (
                     <ul className="divide-y rounded-lg border text-sm">
-                      {customerResults.data.items.map((c) => (
+                      {customerItems.map((c) => (
                         <li key={c.id}>
                           <button
                             type="button"
@@ -720,6 +1159,12 @@ export default function PosPage() {
                             </span>
                             <span className="text-muted-foreground">
                               due {taka(c.currentBalance)}
+                              {offlineMode && Number(c.creditLimit) > 0
+                                ? ` · credit limit ${taka(c.creditLimit)}`
+                                : ''}
+                              {c.group && c.group.discountPercent > 0
+                                ? ` · group -${c.group.discountPercent}%`
+                                : ''}
                             </span>
                           </button>
                         </li>
@@ -881,16 +1326,16 @@ export default function PosPage() {
                   cart.length === 0 ||
                   !branchId ||
                   checkout.isPending ||
+                  completingOffline ||
                   (totals.due > 0 && !customer)
                 }
-                onClick={() => {
-                  setError(null);
-                  checkout.mutate();
-                }}
+                onClick={completeSale}
               >
-                {checkout.isPending
+                {checkout.isPending || completingOffline
                   ? 'Completing…'
-                  : `Complete sale · ${formatBDT(totals.total)} (Ctrl+Enter)`}
+                  : offlineMode
+                    ? `Save offline sale · ${formatBDT(totals.total)} (Ctrl+Enter)`
+                    : `Complete sale · ${formatBDT(totals.total)} (Ctrl+Enter)`}
               </Button>
               <Button
                 variant="outline"
@@ -910,7 +1355,24 @@ export default function PosPage() {
           </section>
         </div>
       </div>
+      <SyncPanel
+        tenantId={tenantId}
+        branchId={branchId}
+        userId={userId}
+        productNames={
+          snapshot ? new Map(snapshot.data.products.map((prod) => [prod.id, prod.name])) : undefined
+        }
+        onSynced={() => {
+          void refreshSnapshot();
+          queryClient.invalidateQueries({ queryKey: ['pos-products'] });
+          queryClient.invalidateQueries({ queryKey: ['sales'] });
+          queryClient.invalidateQueries({ queryKey: ['customers'] });
+        }}
+      />
       {receipt ? <ReceiptModal sale={receipt} onClose={() => setReceipt(null)} /> : null}
+      {provisional ? (
+        <ProvisionalReceipt data={provisional} onClose={() => setProvisional(null)} />
+      ) : null}
     </AppShell>
   );
 }

@@ -108,6 +108,9 @@ export async function applyStockDelta(
     allowNegative: boolean;
     /** Human label for the insufficient-stock error, e.g. product name. */
     label: string;
+    /** Phase 14: display name for the structured conflict detail
+     * (defaults to label). productId/variantId come from the args. */
+    productName?: string;
   },
 ): Promise<StockDeltaResult> {
   const variantId = args.variantId ?? null;
@@ -122,9 +125,20 @@ export async function applyStockDelta(
   const before = row.quantity;
   const after = before + args.delta;
   if (after < 0 && !args.allowNegative) {
-    throw new UnprocessableEntityException(
-      `Insufficient stock for ${args.label}: have ${before}, need ${-args.delta}`,
-    );
+    // Phase 14: same 422 + message as before, plus additive structured
+    // details (surfaced as error.details by AllExceptionsFilter) so the
+    // offline sync endpoint can report a machine-readable CONFLICT.
+    throw new UnprocessableEntityException({
+      message: `Insufficient stock for ${args.label}: have ${before}, need ${-args.delta}`,
+      details: {
+        code: 'INSUFFICIENT_STOCK',
+        productId: args.productId,
+        variantId,
+        productName: args.productName ?? args.label,
+        requested: -args.delta,
+        available: before,
+      },
+    });
   }
   if (branchId) {
     await tx.branchStock.update({ where: { id: row.id }, data: { quantity: after } });

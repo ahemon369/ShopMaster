@@ -427,7 +427,7 @@ erDiagram
 | `StockMovement`       | yes               | never (append-only)      | `(tenantId, branchId, productId, createdAt)`                                                        |
 | `Customer`            | yes               | `isActive` + `deletedAt` | `(tenantId, phone)` unique                                                                          |
 | `Supplier`            | yes               | `isActive` + `deletedAt` | `(tenantId, phone)` unique                                                                          |
-| `Sale`                | yes               | `deletedAt`              | `(tenantId, invoiceNo)`, `(tenantId, idempotencyKey)` unique; branch/status/customer + `soldAt` idx |
+| `Sale`                | yes               | `deletedAt`              | `(tenantId, invoiceNo)`, `(tenantId, idempotencyKey)` unique; branch/status/customer/device + `soldAt` idx |
 | `SaleItem`            | yes               | — (follows Sale)         | `(tenantId, saleId)`, `(tenantId, productId)`                                                       |
 | `Purchase`            | yes               | `deletedAt`              | `(tenantId, purchaseNo)` unique; supplier/branch/status + date idx                                  |
 | `PurchaseItem`        | yes               | — (follows Purchase)     | `(tenantId, purchaseId)`, `(tenantId, productId)`                                                   |
@@ -772,3 +772,44 @@ row is created for Phase 13 notifications and legacy auth-email records
 are FAILED, never fake-SENT. Reports add no tables: they aggregate the
 existing Sale/Purchase/StockMovement/Attendance/SalaryPayment ledgers
 with Dhaka-date bucketing (see README Phase 13 for definitions).
+
+## Phase 14 — offline POS notes
+
+Migration `20261224120000_phase14_offline_pos` adds three nullable columns
+to `Sale` (no new tables; `TENANT_OWNED_MODELS` unchanged) plus index
+`(tenantId, deviceId)`:
+
+- `Sale.deviceId` — stable per-device id that captured the sale offline.
+- `Sale.clientCreatedAt` — on-device completion time; the same instant is
+  stored as `soldAt`, so dashboard/report date bucketing reflects when
+  the sale actually happened, not when it synced.
+- `Sale.supersedesKey` — idempotency key of the conflicted outbox entry
+  this sale replaces (after a stock CONFLICT the client edits quantities
+  and resubmits under a NEW key; the superseded key never created a sale).
+
+Online sales leave all three null. Offline replay
+(`POST /api/v1/sales/sync`, max 50/batch, sequential) goes through the
+same `SalesService.create` transaction as online POS, so invoice
+sequence, stock ledger, credit limits and the
+`(tenantId, idempotencyKey)` unique + payload-hash rules are identical:
+identical replay = DUPLICATE (original sale, no double stock), same key
+with a different payload = REJECTED 409-code, insufficient stock =
+CONFLICT with structured `conflictDetails` and no sale row, entries
+>5 min in the future or >30 days old = REJECTED. `forceOversell`
+(manager/owner role + `sale.discount` + reason) bypasses the
+negative-stock block for that sale only and writes a
+`sale.offline_sync.force` audit row inside the sale transaction; every
+sync outcome is audit-logged (`sale.offline_sync`,
+`sale.offline_sync.conflict`, `sale.offline_sync.rejected`). The global
+subscription guard blocks the whole sync batch with 402 on an
+expired/cancelled subscription, exactly like an online sale write.
+
+`GET /api/v1/pos/snapshot?branchId=` serves the offline catalog:
+active products (cap 10,000) with product-level branch stock and
+per-variant stock, resolved wholesale poisha, active customers
+(cap 5,000) with baki balance/credit limit/group discount, and POS
+settings. `snapshotVersion` is an optimistic change token (hash of
+counts/max `updatedAt`/sums of the feeding tables + branch stock +
+settings, computed before rows are fetched); sending it back as
+`?since=` returns `{ unchanged: true }` without products/customers when
+nothing changed.

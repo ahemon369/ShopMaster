@@ -116,6 +116,36 @@ export function serializeSale(sale: any) {
   return out;
 }
 
+/**
+ * Phase 14 offline sync replays through the exact same create() path as
+ * online POS (pricing, stock, invoice sequence, idempotency) with these
+ * extra options. Online callers pass none and behavior is unchanged.
+ */
+export interface CreateSaleOptions {
+  /** soldAt override: the on-device completion time of an offline sale. */
+  soldAt?: Date;
+  /** Manager-approved forced oversell: bypass the negative-stock block
+   * (branch stock and batch shortfall) for this sale only. Serial-tracked
+   * lines still require real in-stock serials. */
+  allowOversellOverride?: boolean;
+  /** Offline provenance recorded on the Sale row + audit metadata. */
+  offlineMeta?: {
+    deviceId?: string;
+    clientCreatedAt?: Date;
+    supersedesKey?: string;
+    forceOversell?: boolean;
+    forceReason?: string;
+  };
+}
+
+/** Canonical idempotency payload hash (Phase 7), shared with offline sync
+ * so a replayed offline sale hashes identically to the original submit. */
+export function hashSalePayload(dto: CreateSaleDto): string {
+  return createHash('sha256')
+    .update(JSON.stringify({ ...dto, idempotencyKey: undefined }))
+    .digest('hex');
+}
+
 const SALE_INCLUDE = {
   items: { orderBy: { createdAt: 'asc' } },
   payments: { orderBy: { createdAt: 'asc' } },
@@ -305,7 +335,12 @@ export class SalesService {
     };
   }
 
-  async create(user: AuthenticatedUser, dto: CreateSaleDto, headerKey?: string) {
+  async create(
+    user: AuthenticatedUser,
+    dto: CreateSaleDto,
+    headerKey?: string,
+    options: CreateSaleOptions = {},
+  ) {
     const idempotencyKey = (headerKey || dto.idempotencyKey || '').trim();
     if (!idempotencyKey || idempotencyKey.length < 8) {
       throw new BadRequestException(
@@ -332,9 +367,7 @@ export class SalesService {
     ) {
       throw new ForbiddenException('You do not have permission to sell at wholesale prices');
     }
-    const payloadHash = createHash('sha256')
-      .update(JSON.stringify({ ...dto, idempotencyKey: undefined }))
-      .digest('hex');
+    const payloadHash = hashSalePayload(dto);
 
     const existing = await this.tenant(user).sale.findFirst({
       where: { idempotencyKey },
@@ -641,8 +674,12 @@ export class SalesService {
             variantId: need.variantId,
             delta: -need.qty,
             // Phase 8: settings.allowNegativeStock (default false).
-            allowNegative: settings.allowNegativeStock === true,
+            // Phase 14: a manager-approved forced oversell overrides it
+            // for this sale only (permission checked by the sync service).
+            allowNegative:
+              settings.allowNegativeStock === true || options.allowOversellOverride === true,
             label: `${need.name} at ${branch.name}`,
+            productName: need.name,
           });
           const needProduct = productById.get(need.productId)!;
           const batchAllocations = needProduct.trackBatchExpiry
@@ -655,6 +692,9 @@ export class SalesService {
                 branchStockBefore: before,
                 allowExpired: settings.allowExpiredSale === true,
                 label: need.name,
+                // Forced oversell allocates what batches exist; expired
+                // lots are still never sold.
+                allowShortfall: options.allowOversellOverride === true,
               })
             : [];
           movements.push({ ...need, before, after, batchAllocations });
@@ -680,6 +720,11 @@ export class SalesService {
             note: dto.note?.trim() || null,
             idempotencyKey,
             idempotencyPayloadHash: payloadHash,
+            // Phase 14 offline provenance (null/now for online sales).
+            ...(options.soldAt ? { soldAt: options.soldAt } : {}),
+            deviceId: options.offlineMeta?.deviceId ?? null,
+            clientCreatedAt: options.offlineMeta?.clientCreatedAt ?? null,
+            supersedesKey: options.offlineMeta?.supersedesKey ?? null,
             items: {
               create: lines.map((l, lineIndex) => ({
                 tenantId: user.tenantId,
@@ -822,9 +867,49 @@ export class SalesService {
               paid: dec(paid),
               due: dec(due),
               items: lines.length,
+              ...(options.offlineMeta
+                ? {
+                    offline: true,
+                    deviceId: options.offlineMeta.deviceId ?? null,
+                    clientCreatedAt:
+                      options.offlineMeta.clientCreatedAt?.toISOString() ?? null,
+                    supersedesKey: options.offlineMeta.supersedesKey ?? null,
+                    forceOversell: options.offlineMeta.forceOversell === true,
+                    forceReason: options.offlineMeta.forceReason ?? null,
+                  }
+                : {}),
             },
           },
         });
+        // Phase 14: forced oversell gets its own audit row in the SAME
+        // transaction as the sale, with the manager's reason.
+        if (options.offlineMeta?.forceOversell) {
+          await tx.auditLog.create({
+            data: {
+              tenantId: user.tenantId,
+              actorUserId: user.userId,
+              action: 'sale.offline_sync.force',
+              entityType: 'Sale',
+              entityId: sale.id,
+              metadata: {
+                invoiceNo,
+                branchId: branch.id,
+                deviceId: options.offlineMeta.deviceId ?? null,
+                clientCreatedAt: options.offlineMeta.clientCreatedAt?.toISOString() ?? null,
+                supersedesKey: options.offlineMeta.supersedesKey ?? null,
+                forceReason: options.offlineMeta.forceReason ?? null,
+                actorRole: user.role,
+                movements: movements.map((m) => ({
+                  productId: m.productId,
+                  variantId: m.variantId,
+                  name: m.name,
+                  before: m.before,
+                  after: m.after,
+                })),
+              },
+            },
+          });
+        }
         return sale.id;
       });
       const sale = await this.detail(user, saleId);

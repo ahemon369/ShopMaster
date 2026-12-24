@@ -36,14 +36,24 @@ import {
   Sun,
   Users,
   Warehouse,
+  WifiOff,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ROLE_LABELS } from '@shopmaster/shared';
+import { SyncBadge } from '@/components/offline/sync-badge';
 import { Button } from '@/components/ui/button';
-import { api } from '@/lib/api';
+import { ApiError, api } from '@/lib/api';
+import {
+  REVALIDATE_SESSION_EVENT,
+  cachedProfileToMe,
+  isNetworkLikeError,
+  loadCachedSession,
+  updateCachedSessionSelectedBranch,
+} from '@/lib/offline/cached-session';
+import { outboxCounts } from '@/lib/offline/db';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
@@ -107,26 +117,41 @@ export function AppShell({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const branchId = useSessionStore((s) => s.branchId);
   const setBranch = useSessionStore((s) => s.setBranch);
+  const cachedSession = useSessionStore((s) => s.cachedSession);
+  const storeTenantId = useSessionStore((s) => s.tenantId);
   const { dark, toggle: toggleTheme } = useTheme();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [panel, setPanel] = useState<'notifications' | 'profile' | null>(null);
 
-  const me = useQuery({ queryKey: ['me'], queryFn: api.me, enabled: ready });
+  // Phase 14 follow-up: in cached-session mode (cold offline reload) the
+  // shell renders from the non-sensitive cached profile and every API
+  // query stays disabled until useProtected revalidates the session.
+  const cachedProfile = useMemo(
+    () => (cachedSession ? loadCachedSession() : null),
+    [cachedSession],
+  );
+  const cachedMe =
+    cachedProfile && (!storeTenantId || cachedProfile.tenant.id === storeTenantId)
+      ? cachedProfileToMe(cachedProfile)
+      : null;
+  const apiReady = ready && !cachedSession;
+
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me, enabled: apiReady });
   const businesses = useQuery({
     queryKey: ['businesses'],
     queryFn: api.businesses,
-    enabled: ready,
+    enabled: apiReady,
   });
   const features = useQuery({
     queryKey: ['business-features'],
     queryFn: api.currentFeatures,
-    enabled: ready,
+    enabled: apiReady,
   });
   const unread = useQuery({
     queryKey: ['notifications', 'unread-count'],
     queryFn: api.unreadNotificationCount,
-    enabled: ready,
+    enabled: apiReady,
     refetchInterval: 60_000,
   });
   // Phase 12: expired/suspended banner. Failure (e.g. billing not yet
@@ -134,15 +159,66 @@ export function AppShell({ children }: { children: ReactNode }) {
   const billing = useQuery({
     queryKey: ['billing-subscription'],
     queryFn: api.billingSubscription,
-    enabled: ready,
+    enabled: apiReady,
     retry: false,
     staleTime: 60_000,
   });
   const notifications = useQuery({
     queryKey: ['notifications', 'list'],
     queryFn: () => api.notifications(1, 20),
-    enabled: ready && panel === 'notifications',
+    enabled: apiReady && panel === 'notifications',
   });
+
+  // Warm-path fallback: token in memory but /auth/me fails on the network
+  // with nothing cached in the query cache (e.g. went offline right after
+  // login, or revalidation refresh landed but me flaked) — drop into
+  // cached-session mode instead of the login error screen. A 401 gets one
+  // refresh-and-retry (access token expired in-tab); if the refresh itself
+  // 401s the session is gone: cache already cleared by api.refresh, go to
+  // login with the outbox kept.
+  const me401RetryRef = useRef<{ successAt: number; attempts: number }>({
+    successAt: 0,
+    attempts: 0,
+  });
+  const [meAuthFailed, setMeAuthFailed] = useState(false);
+  useEffect(() => {
+    if (!me.isError || cachedSession) return;
+    if (isNetworkLikeError(me.error) && !me.data) {
+      const profile = loadCachedSession();
+      const currentTenantId = useSessionStore.getState().tenantId;
+      if (profile && (!currentTenantId || profile.tenant.id === currentTenantId)) {
+        useSessionStore.getState().activateCachedSession(profile);
+      }
+      return;
+    }
+    if (me.error instanceof ApiError && me.error.status === 401) {
+      const guard = me401RetryRef.current;
+      if (guard.successAt !== me.dataUpdatedAt) {
+        guard.successAt = me.dataUpdatedAt;
+        guard.attempts = 0;
+      }
+      if (guard.attempts >= 1) {
+        // Refresh worked but me still 401s (e.g. membership revoked):
+        // fall back to the original error screen instead of stale data.
+        setMeAuthFailed(true);
+        return;
+      }
+      guard.attempts += 1;
+      api
+        .refresh()
+        .then(() => queryClient.invalidateQueries({ queryKey: ['me'] }))
+        .catch((err: unknown) => {
+          if (err instanceof ApiError && err.status === 401) {
+            useSessionStore.getState().clearSession();
+            router.replace('/login');
+          }
+        });
+    }
+  }, [me.isError, me.error, me.data, me.dataUpdatedAt, cachedSession, queryClient, router]);
+
+  // What the shell renders from: live /auth/me normally, the cached
+  // profile in cached-session mode.
+  const effectiveMe = cachedSession ? cachedMe : me.data;
 
   const switchBusiness = useMutation({
     mutationFn: (tenantId: string) => api.switchBusiness(tenantId),
@@ -157,7 +233,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     onSettled: () => router.replace('/login'),
   });
   const resend = useMutation({
-    mutationFn: () => api.resendVerification(me.data!.user.email),
+    mutationFn: () => api.resendVerification(effectiveMe!.user.email),
   });
   const markRead = useMutation({
     mutationFn: api.markNotificationRead,
@@ -168,19 +244,48 @@ export function AppShell({ children }: { children: ReactNode }) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] }),
   });
 
+  // Phase 14: unsynced offline sales are KEPT on this device across logout /
+  // business switch (never deleted) — warn so the cashier knows to come back
+  // to this business to sync them.
+  const confirmDespitePending = async (action: string): Promise<boolean> => {
+    try {
+      const counts = await outboxCounts(effectiveMe?.tenant.id ?? storeTenantId ?? '');
+      const unsynced = counts.pending + counts.conflict + counts.failed;
+      if (unsynced === 0) return true;
+      return window.confirm(
+        `${unsynced} offline sale(s) for this business have not synced yet. ` +
+          `They will stay safely on this device — ${action} now and sync them ` +
+          `when you are back in this business?`,
+      );
+    } catch {
+      return true; // IndexedDB unavailable — never block logout/switch
+    }
+  };
+
   useEffect(() => {
     setMobileOpen(false);
     setPanel(null);
   }, [pathname]);
 
-  if (!ready || me.isLoading) {
+  // While the warm-path fallback effect above is about to enter
+  // cached-session mode, show loading rather than flashing the error.
+  const enteringCachedMode =
+    !cachedSession &&
+    me.isError &&
+    !me.data &&
+    isNetworkLikeError(me.error) &&
+    (() => {
+      const profile = loadCachedSession();
+      return profile && (!storeTenantId || profile.tenant.id === storeTenantId);
+    })();
+  if (!ready || (!cachedSession && me.isLoading) || enteringCachedMode) {
     return (
       <main className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
         Loading your shop…
       </main>
     );
   }
-  if (me.isError || !me.data) {
+  if (!effectiveMe || (meAuthFailed && me.isError && !cachedSession)) {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
         <p className="text-sm text-destructive">Could not load your shop. Please login again.</p>
@@ -189,7 +294,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     );
   }
 
-  const { user, tenant, role, branches } = me.data;
+  const { user, tenant, role, branches } = effectiveMe;
   const roleLabel = ROLE_LABELS[role] ?? role;
   const unreadCount = unread.data?.unreadCount ?? 0;
   const initials = user.fullName
@@ -340,8 +445,14 @@ export function AppShell({ children }: { children: ReactNode }) {
                 className={selectClass}
                 value={tenant.id}
                 disabled={switchBusiness.isPending || !businesses.data}
-                onChange={(e) => {
-                  if (e.target.value !== tenant.id) switchBusiness.mutate(e.target.value);
+                onChange={async (e) => {
+                  const target = e.target.value;
+                  if (target === tenant.id) return;
+                  if (await confirmDespitePending('switch business')) {
+                    switchBusiness.mutate(target);
+                  } else {
+                    e.target.value = tenant.id;
+                  }
                 }}
               >
                 {(businesses.data ?? []).map((b) => (
@@ -359,7 +470,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                 id="branch-switcher"
                 className={selectClass}
                 value={branchId ?? ''}
-                onChange={(e) => setBranch(e.target.value || null)}
+                onChange={(e) => {
+                  const next = e.target.value || null;
+                  setBranch(next);
+                  // Keep the cached profile's selected branch fresh so a
+                  // cold offline reload restores this exact branch.
+                  updateCachedSessionSelectedBranch(next, tenant.id);
+                }}
               >
                 <option value="">All branches</option>
                 {branches.map((b) => (
@@ -369,6 +486,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </option>
                 ))}
               </select>
+
+              <SyncBadge tenantId={tenant.id} />
 
               <button
                 type="button"
@@ -387,8 +506,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <button
                   type="button"
                   aria-label={`Notifications${unreadCount ? ` (${unreadCount} unread)` : ''}`}
+                  title={cachedSession ? 'Notifications need a connection' : undefined}
+                  disabled={cachedSession}
                   onClick={() => setPanel(panel === 'notifications' ? null : 'notifications')}
-                  className="relative rounded-md border border-input bg-background p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="relative rounded-md border border-input bg-background p-2 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
                 >
                   <Bell className="h-4 w-4" aria-hidden />
                   {unreadCount > 0 && (
@@ -535,7 +656,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                         </Link>
                         <button
                           type="button"
-                          onClick={() => logout.mutate()}
+                          onClick={async () => {
+                            if (await confirmDespitePending('logout')) logout.mutate();
+                          }}
                           disabled={logout.isPending}
                           className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-destructive hover:bg-destructive/10"
                         >
@@ -556,6 +679,34 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
 
         <main className="mx-auto w-full max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+          {cachedSession && (
+            <section
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40"
+            >
+              <p className="flex items-start gap-2 text-sm">
+                <WifiOff className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                <span>
+                  <span className="font-medium">Offline — cached session.</span> Showing{' '}
+                  {tenant.name} as {user.fullName} from this device&apos;s last sign-in
+                  {cachedProfile && cachedProfile.cachedAt > 0
+                    ? ` (${new Date(cachedProfile.cachedAt).toLocaleString('en-GB', {
+                        timeZone: 'Asia/Dhaka',
+                      })})`
+                    : ''}
+                  . POS sales queue on this device and sync automatically once you reconnect
+                  and your session is revalidated.
+                </span>
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => window.dispatchEvent(new Event(REVALIDATE_SESSION_EVENT))}
+              >
+                Retry connection
+              </Button>
+            </section>
+          )}
           {(() => {
             const subStatus = billing.data?.subscription?.status?.toUpperCase();
             const tenantStatus = billing.data?.tenantStatus?.toUpperCase();
@@ -590,7 +741,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </section>
             );
           })()}
-          {!user.emailVerified && (
+          {!cachedSession && !user.emailVerified && (
             <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40">
               <p className="text-sm">
                 <span className="font-medium">Verify your email.</span> We sent a link to{' '}

@@ -87,6 +87,10 @@ export async function deductBatchesFefo(
     branchStockBefore: number;
     allowExpired: boolean;
     label: string;
+    /** Phase 14 forced oversell: allocate whatever usable batches exist
+     * and record the shortfall as a null-batch allocation instead of
+     * rejecting. Expired lots are still never allocated. */
+    allowShortfall?: boolean;
   },
 ): Promise<BatchAllocation[]> {
   const batches = await tx.stockBatch.findMany({
@@ -111,15 +115,25 @@ export async function deductBatchesFefo(
     batches
       .filter((b) => args.allowExpired || !isExpired(b.expiryDate))
       .reduce((s, b) => s + b.quantity, 0) + unbatched;
-  if (usable < args.quantity) {
+  if (usable < args.quantity && !args.allowShortfall) {
     const expiredQty = batches
       .filter((b) => isExpired(b.expiryDate))
       .reduce((s, b) => s + b.quantity, 0);
-    throw new UnprocessableEntityException(
-      expiredQty > 0 && !args.allowExpired
-        ? `Only expired stock remains for ${args.label} (${expiredQty} expired); sale blocked`
-        : `Insufficient batch stock for ${args.label}: have ${usable}, need ${args.quantity}`,
-    );
+    throw new UnprocessableEntityException({
+      message:
+        expiredQty > 0 && !args.allowExpired
+          ? `Only expired stock remains for ${args.label} (${expiredQty} expired); sale blocked`
+          : `Insufficient batch stock for ${args.label}: have ${usable}, need ${args.quantity}`,
+      // Phase 14 additive structured detail (see stock-ledger).
+      details: {
+        code: 'INSUFFICIENT_STOCK',
+        productId: args.productId,
+        variantId: args.variantId ?? null,
+        productName: args.label,
+        requested: args.quantity,
+        available: usable,
+      },
+    });
   }
   const allocations: BatchAllocation[] = [];
   let remaining = args.quantity;
