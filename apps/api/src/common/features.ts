@@ -6,7 +6,7 @@ import {
   SetMetadata,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { resolveFeatures, type FeatureKey, type FeatureMap } from '@shopmaster/shared';
+import { FEATURE_KEYS, resolveFeatures, type FeatureKey, type FeatureMap } from '@shopmaster/shared';
 import { PrismaService } from '../modules/prisma/prisma.service';
 import type { AuthenticatedUser } from './auth/auth.types';
 import { mergedBusinessSettings } from './business-settings';
@@ -36,15 +36,23 @@ export async function tenantFeatures(
     },
   });
   const settings = mergedBusinessSettings(tenant?.settings);
-  return {
-    categoryCode: tenant?.businessType?.code ?? null,
-    settings,
-    features: resolveFeatures({
-      categoryCode: tenant?.businessType?.code,
-      featureFlags: tenant?.businessType?.featureFlags,
-      settingsFeatures: settings.features,
-    }),
-  };
+  const features = resolveFeatures({
+    categoryCode: tenant?.businessType?.code,
+    featureFlags: tenant?.businessType?.featureFlags,
+    settingsFeatures: settings.features,
+  });
+  // Phase 12: plan features intersect category/settings — a settings
+  // override can never enable a module the paid plan excludes. Tenants
+  // without a subscription row (legacy) keep category features.
+  const sub = await prisma.db.subscription.findFirst({
+    where: { tenantId }, orderBy: { createdAt: 'desc' },
+    select: { plan: { select: { features: true } } },
+  });
+  const planFeatures = (sub?.plan.features ?? null) as Record<string, unknown> | null;
+  if (planFeatures) {
+    for (const key of FEATURE_KEYS) if (planFeatures[key] === false) features[key] = false;
+  }
+  return { categoryCode: tenant?.businessType?.code ?? null, settings, features };
 }
 
 export function featureDisabled(feature: FeatureKey): ForbiddenException {

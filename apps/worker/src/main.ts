@@ -2,7 +2,8 @@ import 'reflect-metadata';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { createRedisConnection, loadEnv } from '@shopmaster/config';
-import { Worker } from 'bullmq';
+import { Queue, Worker } from 'bullmq';
+import { processBillingJob } from './processors/billing.processor';
 import { processSystemJob } from './processors/system.processor';
 import { WorkerModule } from './worker.module';
 
@@ -26,6 +27,14 @@ async function bootstrap(): Promise<void> {
 
   const connection = createRedisConnection(env.REDIS_URL, 'worker');
   const worker = new Worker('system', processSystemJob, { connection });
+  // Phase 12: daily subscription expiry sweep (02:00 Asia/Dhaka).
+  const billingWorker = new Worker('billing', processBillingJob, { connection });
+  const billingQueue = new Queue('billing', { connection });
+  await billingQueue.add('subscription-expiry', {}, {
+    repeat: { pattern: '0 2 * * *', tz: 'Asia/Dhaka' },
+    jobId: 'subscription-expiry-daily',
+  }).catch((err) => logger.warn(`billing repeat job not scheduled: ${err.message}`));
+  billingWorker.on('error', (err) => logger.error(`billing worker error: ${err.message}`));
 
   worker.on('failed', (job, err) => {
     logger.error(`system job ${job?.name} (${job?.id}) failed: ${err.message}`);
@@ -39,6 +48,8 @@ async function bootstrap(): Promise<void> {
   const shutdown = async (): Promise<void> => {
     logger.log('Shutting down worker…');
     await worker.close();
+    await billingWorker.close();
+    await billingQueue.close();
     connection.disconnect();
     await app.close();
     process.exit(0);
@@ -46,7 +57,7 @@ async function bootstrap(): Promise<void> {
   process.on('SIGTERM', () => void shutdown());
   process.on('SIGINT', () => void shutdown());
 
-  logger.log('ShopMaster worker ready (queue: system)');
+  logger.log('ShopMaster worker ready (queues: system, billing)');
 }
 
 void bootstrap();

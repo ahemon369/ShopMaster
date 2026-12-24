@@ -712,3 +712,23 @@ points at the shared-service Sale (invoice/stock/payments live there,
 never duplicated); table code is unique per `(tenantId, branchId)`.
 Feature resolution (category → BusinessType flags → tenant
 `settings.features` override) is application-level; no feature table.
+
+
+## Phase 12 — subscription / super-admin notes
+
+Migration `20261224100000_phase12_subscription_super_admin_gateways` adds
+`BillingPayment` (tenant-owned; `tranId` unique idempotency key, gateway,
+amount/currency, status PENDING/PAID/FAILED/REFUNDED, period snapshot,
+`manual` + `recordedByUserId` for Super Admin manual collections,
+`rawResponse` verification payload), `Subscription.cancelAtPeriodEnd/
+pendingPlanId/pendingCycle`, billing fields on `Invoice`
+(`planCode/billingCycle/gateway/periodStart/periodEnd`, statuses
+PENDING/FAILED/REFUNDED added), and `User.disabledAt`. It seeds
+Starter/Basic/Business/Enterprise plans (annual = 10× monthly, limits
+`maxBranches/maxUsers/maxProducts/maxWarehouses`, -1 = unlimited),
+deactivates FREE/PRO (subscriptions remapped FREE→Starter, PRO→Business),
+and backfills tenants without a subscription as ACTIVE Business +30 days.
+Tenant suspension reuses `Tenant.status=SUSPENDED`. A `BillingPayment`
+becomes PAID only via server-side gateway verification or audited manual
+recording; MRR is computed from ACTIVE subscriptions (annual price/12),
+revenue from PAID billing payments. See `docs/PAYMENTS.md`.

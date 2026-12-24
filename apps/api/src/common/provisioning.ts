@@ -3,7 +3,9 @@ import {
   DEFAULT_EXPENSE_CATEGORIES,
   DEFAULT_ROLES,
   DEFAULT_ROLE_PERMISSIONS,
+  DEFAULT_PLANS,
   DEFAULT_UNITS,
+  TRIAL_PLAN_CODE,
   LEGACY_SHOP_TYPE_BY_CATEGORY,
   PERMISSIONS,
   type BusinessCategoryCode,
@@ -147,6 +149,31 @@ export async function provisionBusiness(tx: Tx, input: ProvisionBusinessInput) {
       address: input.branchAddress || null,
       phone: input.branchPhone || null,
       isMain: true,
+    },
+  });
+
+  // Phase 12: every new business starts a 14-day trial (Business plan so
+  // all specialized modules can be evaluated). Plans are upserted so a
+  // fresh database works without running the seed first.
+  let trialPlanId = '';
+  for (const plan of DEFAULT_PLANS) {
+    const row = await tx.subscriptionPlan.upsert({
+      where: { code: plan.code },
+      update: {},
+      create: { ...plan, limits: plan.limits, features: plan.features },
+    });
+    if (plan.code === TRIAL_PLAN_CODE) trialPlanId = row.id;
+  }
+  const trialEndsAt = new Date(Date.now() + 14 * 24 * 3600 * 1000);
+  await tx.subscription.create({
+    data: {
+      tenantId: tenant.id,
+      planId: trialPlanId,
+      status: 'TRIAL',
+      billingCycle: 'MONTHLY',
+      currentPeriodStart: new Date(),
+      currentPeriodEnd: trialEndsAt,
+      trialEndsAt,
     },
   });
 

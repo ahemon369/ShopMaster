@@ -50,6 +50,7 @@ import { takaOf, toCsv } from '../../common/csv';
 import { applyStockDelta, type StockLocation } from '../../common/stock-ledger';
 import { deductBatchesFefo, receiveBatch, receiveSerials } from '../../common/specialized-stock';
 import { mergedBusinessSettings } from '../../common/business-settings';
+import { assertPlanLimit } from '../../common/plan-limits';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -793,6 +794,7 @@ export class InventoryService {
   }
 
   async createWarehouse(user: AuthenticatedUser, dto: CreateWarehouseDto) {
+    await assertPlanLimit(this.prisma, user.tenantId, 'warehouses');
     if (dto.branchId) {
       await this.branchAccess.assertBranchAccess(user, dto.branchId);
       const branch = await this.tenant(user).branch.findFirst({

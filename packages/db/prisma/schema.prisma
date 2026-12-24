@@ -99,6 +99,7 @@ model Tenant {
   employees          Employee[]
   subscriptions      Subscription[]
   invoices           Invoice[]
+  billingPayments    BillingPayment[]
   notifications      Notification[]
   invitations        Invitation[]
   counters           TenantCounter[]
@@ -134,6 +135,7 @@ model User {
   /// Super Admin (platform-level). Set ONLY via DB/seed by an operator;
   /// no API can grant it. Exposed as `isSuperAdmin` claim in the access JWT.
   isPlatformAdmin Boolean   @default(false)
+  disabledAt      DateTime?
   emailVerifiedAt DateTime?
   lastLoginAt     DateTime?
   createdAt       DateTime  @default(now())
@@ -627,8 +629,18 @@ enum SubscriptionStatus {
 enum InvoiceStatus {
   DRAFT
   ISSUED
+  PENDING
   PAID
+  FAILED
+  REFUNDED
   VOID
+}
+
+enum BillingPaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
 }
 
 enum NotificationChannel {
@@ -1158,6 +1170,7 @@ model SubscriptionPlan {
   updatedAt    DateTime @updatedAt
 
   subscriptions Subscription[]
+  pendingSubscriptions Subscription[] @relation("PendingPlan")
 
   @@index([isActive, sortOrder])
 }
@@ -1172,12 +1185,17 @@ model Subscription {
   currentPeriodEnd   DateTime?
   trialEndsAt        DateTime?
   cancelledAt        DateTime?
+  cancelAtPeriodEnd  Boolean            @default(false)
+  pendingPlanId      String?
+  pendingCycle       String?
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
   tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   plan     SubscriptionPlan @relation(fields: [planId], references: [id])
+  pendingPlan SubscriptionPlan? @relation("PendingPlan", fields: [pendingPlanId], references: [id], onDelete: SetNull)
   invoices Invoice[]
+  billingPayments BillingPayment[]
 
   @@index([tenantId, status])
   @@index([planId])
@@ -1200,16 +1218,59 @@ model Invoice {
   dueAmount      Decimal       @default(0) @db.Decimal(14, 2)
   issuedAt       DateTime      @default(now())
   dueAt          DateTime?
+  // Phase 12 subscription billing (null on sales invoices)
+  planCode       String?
+  billingCycle   String?
+  gateway        String?
+  periodStart    DateTime?
+  periodEnd      DateTime?
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   sale         Sale?         @relation(fields: [saleId], references: [id], onDelete: SetNull)
   subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  billingPayments BillingPayment[]
 
   @@unique([tenantId, invoiceNo])
   @@index([tenantId, status, issuedAt])
   @@index([tenantId, subscriptionId])
+}
+
+/// Phase 12: one subscription payment attempt / manual collection.
+/// A row becomes PAID only after server-side gateway verification
+/// (or explicit Super Admin manual recording) — never from a browser
+/// callback alone. tranId is our idempotency/reference key.
+model BillingPayment {
+  id             String               @id @default(cuid())
+  tenantId       String
+  subscriptionId String?
+  invoiceId      String?
+  planCode       String
+  billingCycle   String               @default("MONTHLY")
+  gateway        String // SSLCOMMERZ | BKASH | NAGAD | MANUAL
+  amount         Decimal              @db.Decimal(14, 2)
+  currency       String               @default("BDT")
+  status         BillingPaymentStatus @default(PENDING)
+  tranId         String               @unique
+  gatewayTxnId   String?
+  periodStart    DateTime?
+  periodEnd      DateTime?
+  paidAt         DateTime?
+  manual         Boolean              @default(false)
+  recordedByUserId String?
+  note           String?
+  rawResponse    Json?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  invoice      Invoice?      @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status, createdAt])
+  @@index([gateway, status, createdAt])
+  @@index([subscriptionId])
 }
 
 model Notification {

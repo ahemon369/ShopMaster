@@ -25,6 +25,7 @@ import { BranchAccessService } from '../../common/auth/branch-access.service';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { CurrentUser, RequirePermissions } from '../../common/auth/decorators';
 import { JwtAuthGuard, PermissionsGuard } from '../../common/auth/guards';
+import { assertPlanLimit } from '../../common/plan-limits';
 import { PrismaService } from '../prisma/prisma.service';
 
 export class CreateBranchDto {
@@ -120,6 +121,7 @@ export class BranchesService {
       select: { id: true },
     });
     if (existing) throw new ConflictException(`Branch code ${dto.code} already exists`);
+    await assertPlanLimit(this.prisma, user.tenantId, 'branches');
     const branch = await this.prisma.tenant(user.tenantId).branch.create({
       data: {
         tenantId: user.tenantId, // stamped/overridden by tenant-scoped client

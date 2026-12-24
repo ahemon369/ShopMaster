@@ -41,6 +41,22 @@ const envSchema = z.object({
   S3_ACCESS_KEY_ID: z.string().optional(),
   S3_SECRET_ACCESS_KEY: z.string().optional(),
   S3_PUBLIC_BASE_URL: z.string().url().optional().or(z.literal('')),
+  // Phase 12 payment gateways. All optional: without merchant credentials
+  // checkout returns 503 GATEWAY_NOT_CONFIGURED and never activates a plan.
+  PUBLIC_API_URL: z.string().url().default('http://localhost:4000'),
+  PUBLIC_WEB_URL: z.string().url().default('http://localhost:3000'),
+  SSLCOMMERZ_STORE_ID: z.string().optional(),
+  SSLCOMMERZ_STORE_PASSWORD: z.string().optional(),
+  SSLCOMMERZ_IS_SANDBOX: z.enum(['true','false']).default('true').transform(v=>v==='true'),
+  BKASH_APP_KEY: z.string().optional(),
+  BKASH_APP_SECRET: z.string().optional(),
+  BKASH_USERNAME: z.string().optional(),
+  BKASH_PASSWORD: z.string().optional(),
+  BKASH_IS_SANDBOX: z.enum(['true','false']).default('true').transform(v=>v==='true'),
+  NAGAD_MERCHANT_ID: z.string().optional(),
+  NAGAD_PUBLIC_KEY: z.string().optional(),
+  NAGAD_PRIVATE_KEY: z.string().optional(),
+  NAGAD_IS_SANDBOX: z.enum(['true','false']).default('true').transform(v=>v==='true'),
 });
 
 export type Env = z.infer<typeof envSchema>;

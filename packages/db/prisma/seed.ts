@@ -91,39 +91,18 @@ const LEGACY_BACKFILL: Array<{ shopType: ShopType; code: string }> = [
 ];
 
 const PLANS = [
-  {
-    code: 'FREE',
-    name: 'Free Trial',
-    description: '14-day trial for new shops',
-    priceMonthly: '0',
-    priceYearly: '0',
-    trialDays: 14,
-    sortOrder: 0,
-    limits: { branches: 1, users: 2, products: 200 },
-    features: { pos: true, inventory: true, reports: false, offlinePos: false },
-  },
-  {
-    code: 'BASIC',
-    name: 'Basic',
-    description: 'For single-branch shops',
-    priceMonthly: '499',
-    priceYearly: '4990',
-    trialDays: 14,
-    sortOrder: 1,
-    limits: { branches: 1, users: 5, products: 5000 },
-    features: { pos: true, inventory: true, reports: true, offlinePos: true },
-  },
-  {
-    code: 'PRO',
-    name: 'Pro',
-    description: 'For multi-branch businesses',
-    priceMonthly: '999',
-    priceYearly: '9990',
-    trialDays: 14,
-    sortOrder: 2,
-    limits: { branches: 10, users: 50, products: 100000 },
-    features: { pos: true, inventory: true, reports: true, offlinePos: true, warehouse: true },
-  },
+  { code: 'STARTER', name: 'Starter', description: 'For a single small shop', priceMonthly: '299', priceYearly: '2990', trialDays: 14, sortOrder: 0,
+    limits: { maxBranches: 1, maxUsers: 3, maxProducts: 1000, maxWarehouses: 0 },
+    features: { 'pharmacy.batchExpiry': false, 'clothing.variants': true, 'grocery.weightUnits': true, 'restaurant.tables': false, 'restaurant.kitchen': false, 'electronics.serialWarranty': false, reports: 'basic' } },
+  { code: 'BASIC', name: 'Basic', description: 'For growing shops', priceMonthly: '499', priceYearly: '4990', trialDays: 14, sortOrder: 1,
+    limits: { maxBranches: 2, maxUsers: 10, maxProducts: 5000, maxWarehouses: 1 },
+    features: { 'pharmacy.batchExpiry': true, 'clothing.variants': true, 'grocery.weightUnits': true, 'restaurant.tables': false, 'restaurant.kitchen': false, 'electronics.serialWarranty': false, reports: 'standard' } },
+  { code: 'BUSINESS', name: 'Business', description: 'Multi-branch with all specialized modules', priceMonthly: '999', priceYearly: '9990', trialDays: 14, sortOrder: 2,
+    limits: { maxBranches: 10, maxUsers: 50, maxProducts: 50000, maxWarehouses: 5 },
+    features: { 'pharmacy.batchExpiry': true, 'clothing.variants': true, 'grocery.weightUnits': true, 'restaurant.tables': true, 'restaurant.kitchen': true, 'electronics.serialWarranty': true, reports: 'advanced' } },
+  { code: 'ENTERPRISE', name: 'Enterprise', description: 'Unlimited scale and priority support', priceMonthly: '2999', priceYearly: '29990', trialDays: 14, sortOrder: 3,
+    limits: { maxBranches: -1, maxUsers: -1, maxProducts: -1, maxWarehouses: -1 },
+    features: { 'pharmacy.batchExpiry': true, 'clothing.variants': true, 'grocery.weightUnits': true, 'restaurant.tables': true, 'restaurant.kitchen': true, 'electronics.serialWarranty': true, reports: 'advanced' } },
 ];
 
 async function main(): Promise<void> {
@@ -162,6 +141,10 @@ async function main(): Promise<void> {
     });
   }
 
+  // Retire Phase 3 placeholder plans (subscriptions remapped in migration).
+  await prisma.subscriptionPlan.updateMany({
+    where: { code: { in: ['FREE', 'PRO'] } }, data: { isActive: false },
+  });
   const [types, plans] = await Promise.all([
     prisma.businessType.count({ where: { isActive: true } }),
     prisma.subscriptionPlan.count(),

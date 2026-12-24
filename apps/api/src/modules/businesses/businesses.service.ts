@@ -9,6 +9,7 @@ import {
 } from '@shopmaster/shared';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { ensureBusinessTypes, provisionBusiness } from '../../common/provisioning';
+import { tenantFeatures } from '../../common/features';
 import { PrismaService } from '../prisma/prisma.service';
 import type { CreateBusinessDto, UpdateBusinessDto } from './businesses.dto';
 
@@ -168,9 +169,10 @@ export class BusinessesService {
     });
     if (!tenant) throw new NotFoundException('Business not found');
     const profile = profileOf(tenant);
+    const resolved = await tenantFeatures(this.prisma, user.tenantId);
     return {
       businessType: profile.businessType,
-      features: profile.features,
+      features: resolved.features,
       allowExpiredSale: profile.settings.allowExpiredSale,
     };
   }

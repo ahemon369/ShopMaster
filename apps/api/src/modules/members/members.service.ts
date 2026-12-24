@@ -20,6 +20,7 @@ import {
 import { createHash, randomBytes } from 'node:crypto';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { MailService } from '../auth/mail.service';
+import { assertPlanLimit } from '../../common/plan-limits';
 import { PrismaService } from '../prisma/prisma.service';
 
 const INVITATION_TTL_MS = 7 * 24 * 3600_000;
@@ -256,6 +257,7 @@ export class MembersService {
    * works. Raw token goes by email; dev response field outside production.
    */
   async invite(user: AuthenticatedUser, dto: InviteMemberDto, ipAddress?: string) {
+    await assertPlanLimit(this.prisma, user.tenantId, 'users');
     const email = dto.email.trim().toLowerCase();
     const role = await this.tenantRole(user, dto.roleId);
     if (role.name === 'OWNER' && user.role !== 'OWNER') {

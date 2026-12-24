@@ -910,6 +910,97 @@ export const api = {
   menuProducts: () =>
     request<{ items: Product[]; total: number }>('/products?menuOnly=true&pageSize=100', { method: 'GET' }, true),
 
+  // ------------------------------------- Phase 12 billing / subscription
+  // Plans are public (landing pricing); auth=true only attaches the token
+  // when one exists, so the same call works logged-out and in /app/billing.
+  billingPlans: () => request<BillingPlan[]>('/billing/plans', { method: 'GET' }, true),
+  billingSubscription: () =>
+    request<BillingSubscriptionResponse>('/billing/subscription', { method: 'GET' }, true),
+  changePlan: (input: { planCode: string; cycle: BillingCycle }) =>
+    request<ChangePlanResponse>(
+      '/billing/change-plan',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  renewSubscription: (input: { cycle?: BillingCycle } = {}) =>
+    request<RenewResponse>('/billing/renew', { method: 'POST', body: JSON.stringify(input) }, true),
+  cancelSubscription: () =>
+    request<BillingSubscription>('/billing/cancel', { method: 'POST', body: '{}' }, true),
+  billingCheckout: (input: { planCode: string; cycle: BillingCycle; gateway: BillingGateway }) =>
+    request<BillingCheckoutResponse>(
+      '/billing/checkout',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  billingInvoices: () => request<BillingInvoice[]>('/billing/invoices', { method: 'GET' }, true),
+  billingPayments: () => request<BillingPayment[]>('/billing/payments', { method: 'GET' }, true),
+
+  // ------------------------------------- Phase 12 platform (super admin)
+  platformOverview: () => request<PlatformOverview>('/platform/overview', { method: 'GET' }, true),
+  platformAnalytics: (months = 12) =>
+    request<PlatformAnalytics>(`/platform/analytics?months=${months}`, { method: 'GET' }, true),
+  platformBusinesses: (
+    params: { search?: string; status?: string; page?: number; pageSize?: number } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, String(v));
+    return request<PlatformBusinessesResponse>(
+      `/platform/businesses?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  platformSuspendBusiness: (id: string) =>
+    request(`/platform/businesses/${id}/suspend`, { method: 'POST', body: '{}' }, true),
+  platformReactivateBusiness: (id: string) =>
+    request(`/platform/businesses/${id}/reactivate`, { method: 'POST', body: '{}' }, true),
+  platformExtendTrial: (id: string, days: number) =>
+    request(
+      `/platform/businesses/${id}/extend-trial`,
+      { method: 'POST', body: JSON.stringify({ days }) },
+      true,
+    ),
+  platformGrantPlan: (
+    id: string,
+    input: { planCode: string; cycle: BillingCycle; months?: number },
+  ) =>
+    request(
+      `/platform/businesses/${id}/grant-plan`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  platformPlans: () => request<BillingPlan[]>('/platform/plans', { method: 'GET' }, true),
+  platformCreatePlan: (input: PlatformPlanInput) =>
+    request<BillingPlan>('/platform/plans', { method: 'POST', body: JSON.stringify(input) }, true),
+  platformUpdatePlan: (id: string, input: Partial<PlatformPlanInput>) =>
+    request<BillingPlan>(
+      `/platform/plans/${id}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
+  platformDeletePlan: (id: string) => request(`/platform/plans/${id}`, { method: 'DELETE' }, true),
+  platformUsers: (params: { search?: string; page?: number; pageSize?: number } = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, String(v));
+    return request<PlatformUsersResponse>(
+      `/platform/users?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  platformDisableUser: (id: string) =>
+    request(`/platform/users/${id}/disable`, { method: 'POST', body: '{}' }, true),
+  platformEnableUser: (id: string) =>
+    request(`/platform/users/${id}/enable`, { method: 'POST', body: '{}' }, true),
+  platformAuditLogs: (params: { page?: number; pageSize?: number; action?: string } = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, String(v));
+    return request<PlatformAuditLogsResponse>(
+      `/platform/audit-logs?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
 };
 
 export type DashboardPreset = 'today' | 'yesterday' | 'last7' | 'last30' | 'custom';
@@ -2252,4 +2343,208 @@ export interface RestaurantOrder {
   createdAt: string;
   table: RestaurantTable | null;
   items: RestaurantOrderItem[];
+}
+
+// ---------------------------------------- Phase 12 billing / platform types
+export type BillingCycle = 'MONTHLY' | 'ANNUAL';
+export type BillingGateway = 'SSLCOMMERZ' | 'BKASH' | 'NAGAD';
+/** Taka amount; backend Decimal fields serialize as strings ("499.00"). */
+export type MoneyAmount = string | number;
+
+export interface PlanLimits {
+  maxBranches: number | null;
+  maxUsers: number | null;
+  maxProducts: number | null;
+  maxWarehouses: number | null;
+}
+
+export interface BillingPlan {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  priceMonthly: MoneyAmount;
+  priceYearly: MoneyAmount;
+  trialDays: number;
+  limits: PlanLimits;
+  features: string[] | Record<string, unknown> | null;
+  sortOrder: number;
+  isActive?: boolean;
+}
+
+export interface BillingSubscription {
+  id: string;
+  status: string;
+  billingCycle: BillingCycle | string;
+  currentPeriodStart: string | null;
+  currentPeriodEnd: string | null;
+  trialEndsAt: string | null;
+  cancelAtPeriodEnd: boolean;
+  pendingPlan: { code: string; name: string } | null;
+  plan: BillingPlan;
+}
+
+export interface BillingUsage {
+  branches: number;
+  users: number;
+  products: number;
+  warehouses: number;
+}
+
+export interface BillingSubscriptionResponse {
+  subscription: BillingSubscription | null;
+  usage: BillingUsage;
+  limits: PlanLimits;
+  graceEndsAt: string | null;
+  tenantStatus: string;
+}
+
+export interface ChangePlanResponse {
+  action: 'UPGRADE' | 'DOWNGRADE_SCHEDULED' | 'UNCHANGED';
+  amountDue: MoneyAmount;
+  subscription: BillingSubscription;
+  message: string;
+}
+
+export interface RenewResponse {
+  amountDue: MoneyAmount;
+  planCode?: string;
+  cycle?: BillingCycle;
+  subscription: BillingSubscription;
+}
+
+export interface BillingCheckoutResponse {
+  paymentId: string;
+  redirectUrl: string;
+  gateway: BillingGateway | string;
+  amount: MoneyAmount;
+}
+
+/** Invoice/payment rows: field names beyond id/status/amount may vary. */
+export interface BillingInvoice {
+  id: string;
+  invoiceNo?: string | null;
+  number?: string | null;
+  reference?: string | null;
+  amount?: MoneyAmount;
+  total?: MoneyAmount;
+  totalAmount?: MoneyAmount;
+  status: string;
+  planCode?: string | null;
+  billingCycle?: string | null;
+  periodStart?: string | null;
+  periodEnd?: string | null;
+  issuedAt?: string | null;
+  dueAt?: string | null;
+  paidAt?: string | null;
+  createdAt: string;
+}
+
+export interface BillingPayment {
+  id: string;
+  reference?: string | null;
+  transactionId?: string | null;
+  tranId?: string | null;
+  gatewayTxnId?: string | null;
+  gateway?: string | null;
+  method?: string | null;
+  amount: MoneyAmount;
+  status: string;
+  invoiceId?: string | null;
+  paidAt?: string | null;
+  createdAt: string;
+}
+
+export interface PlatformOverview {
+  businesses: { total: number; active: number; suspended: number; trial: number };
+  subscriptions: {
+    active: number;
+    trial: number;
+    pastDue: number;
+    expired: number;
+    cancelled: number;
+    byPlan: { planCode: string; count: number }[];
+  };
+  revenue: { totalCollected: MoneyAmount; mrr: MoneyAmount };
+  trialsExpiringSoon: number;
+  newBusinesses30d: number;
+}
+
+export interface PlatformAnalytics {
+  months: { month: string; revenue: MoneyAmount; newBusinesses: number; cancellations: number }[];
+  planDistribution: { planCode: string; count: number }[];
+}
+
+export interface PlatformBusiness {
+  id: string;
+  name: string;
+  slug: string;
+  status: string;
+  createdAt: string;
+  owner: { email: string; fullName: string } | null;
+  plan: { code: string; name: string } | null;
+  subscriptionStatus: string | null;
+  usage: Partial<BillingUsage> | Record<string, number> | null;
+}
+
+export interface PlatformBusinessesResponse {
+  items: PlatformBusiness[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface PlatformPlanInput {
+  code: string;
+  name: string;
+  description?: string;
+  priceMonthly: number;
+  priceYearly: number;
+  trialDays: number;
+  limits: PlanLimits;
+  features?: Record<string, unknown>;
+  sortOrder: number;
+  isActive?: boolean;
+}
+
+export interface PlatformUser {
+  id: string;
+  email: string;
+  fullName: string;
+  emailVerified: boolean;
+  isPlatformAdmin: boolean;
+  disabledAt: string | null;
+  businesses: number | { id: string; name: string }[];
+  createdAt: string;
+}
+
+export interface PlatformUsersResponse {
+  items: PlatformUser[];
+  total: number;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface PlatformAuditLog {
+  id: string;
+  action: string;
+  actor?: { email?: string; fullName?: string } | null;
+  user?: { email?: string; fullName?: string } | null;
+  actorEmail?: string | null;
+  tenant?: { id: string; name: string } | null;
+  tenantId?: string | null;
+  targetType?: string | null;
+  targetId?: string | null;
+  entityType?: string | null;
+  entityId?: string | null;
+  metadata?: Record<string, unknown> | null;
+  details?: Record<string, unknown> | string | null;
+  createdAt: string;
+}
+
+export interface PlatformAuditLogsResponse {
+  items: PlatformAuditLog[];
+  total: number;
+  page?: number;
+  pageSize?: number;
 }

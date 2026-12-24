@@ -170,7 +170,8 @@ export class AuthService {
       return null;
     }
     const ok = await bcrypt.compare(password, user.passwordHash);
-    return ok ? user : null;
+    if (!ok || user.disabledAt) return null;
+    return user;
   }
 
   async login(
@@ -237,6 +238,9 @@ export class AuthService {
     }
     if (stored.expiresAt.getTime() < Date.now()) {
       throw new UnauthorizedException('Refresh token expired');
+    }
+    if ((stored.user as { disabledAt?: Date | null }).disabledAt) {
+      throw new ForbiddenException('This account has been disabled');
     }
 
     const ctx = await this.membershipContext(stored.userId, stored.tenantId ?? undefined);

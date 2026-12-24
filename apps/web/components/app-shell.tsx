@@ -9,6 +9,8 @@ import {
   Check,
   ChevronDown,
   ClipboardList,
+  CreditCard,
+  AlertTriangle,
   ChevronsLeft,
   ChevronsRight,
   FolderTree,
@@ -22,6 +24,7 @@ import {
   Plus,
   ReceiptText,
   Settings,
+  ShieldCheck,
   Pill,
   ScanBarcode,
   ShoppingCart,
@@ -64,6 +67,7 @@ const NAV: NavItem[] = [
   { href: '/app/employees', label: 'Employees', icon: Briefcase },
   { href: '/app/members', label: 'Members', icon: Users },
   { href: '/app/settings', label: 'Settings', icon: Settings },
+  { href: '/app/billing', label: 'Billing', icon: CreditCard },
   { href: '/app/sessions', label: 'Sessions', icon: MonitorSmartphone },
 ];
 
@@ -120,6 +124,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     queryFn: api.unreadNotificationCount,
     enabled: ready,
     refetchInterval: 60_000,
+  });
+  // Phase 12: expired/suspended banner. Failure (e.g. billing not yet
+  // deployed) must never break the shell, so no retries and errors ignored.
+  const billing = useQuery({
+    queryKey: ['billing-subscription'],
+    queryFn: api.billingSubscription,
+    enabled: ready,
+    retry: false,
+    staleTime: 60_000,
   });
   const notifications = useQuery({
     queryKey: ['notifications', 'list'],
@@ -232,6 +245,20 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Link>
           );
         })}
+        {user.isSuperAdmin && (
+          <Link
+            href="/admin"
+            title={collapsed ? 'Platform admin' : undefined}
+            className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+              pathname.startsWith('/admin')
+                ? 'bg-primary/10 font-medium text-primary'
+                : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+            } ${collapsed ? 'justify-center px-0' : ''}`}
+          >
+            <ShieldCheck className="h-[18px] w-[18px] shrink-0" aria-hidden />
+            {!collapsed && <span className="truncate">Platform admin</span>}
+          </Link>
+        )}
       </nav>
 
       <div className="space-y-2 border-t p-3">
@@ -518,6 +545,40 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
 
         <main className="mx-auto w-full max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+          {(() => {
+            const subStatus = billing.data?.subscription?.status?.toUpperCase();
+            const tenantStatus = billing.data?.tenantStatus?.toUpperCase();
+            const blocked = ['EXPIRED', 'SUSPENDED', 'PAST_DUE'];
+            if (
+              pathname === '/app/billing' ||
+              (!blocked.includes(subStatus ?? '') && !blocked.includes(tenantStatus ?? ''))
+            )
+              return null;
+            const suspended = subStatus === 'SUSPENDED' || tenantStatus === 'SUSPENDED';
+            return (
+              <section
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4"
+              >
+                <p className="flex items-center gap-2 text-sm">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
+                  <span>
+                    <span className="font-medium">
+                      {suspended
+                        ? 'This business is suspended.'
+                        : subStatus === 'PAST_DUE' || tenantStatus === 'PAST_DUE'
+                          ? 'Your subscription payment is overdue.'
+                          : 'Your subscription has expired.'}
+                    </span>{' '}
+                    Renew your plan to restore full access.
+                  </span>
+                </p>
+                <Button size="sm" asChild>
+                  <Link href="/app/billing">Manage billing</Link>
+                </Button>
+              </section>
+            );
+          })()}
           {!user.emailVerified && (
             <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40">
               <p className="text-sm">

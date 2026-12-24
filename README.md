@@ -973,6 +973,80 @@ job, kitchen display auto-refresh beyond polling, table reservations UI
 (status exists), weight pricing at variant level, restaurant split
 billing / service charge, warranty claim workflow beyond CLAIMED status.
 
+## Phase 12 — SaaS subscription, Super Admin & BD payment gateways
+
+**Plans** (BDT placeholders, annual = 10× monthly; edit via Super Admin or
+seed): Starter ৳299/mo (1 branch, 3 users, 1,000 products, 0 warehouses),
+Basic ৳499 (2/10/5,000/1), Business ৳999 (10/50/50,000/5, all specialized
+modules), Enterprise ৳2,999 (unlimited). Phase 3 FREE/PRO rows are
+deactivated; existing subscriptions were remapped FREE→Starter,
+PRO→Business, and pre-Phase-12 tenants without a subscription were
+backfilled ACTIVE Business for 30 days so enforcement never locks anyone
+out without warning. New registrations start a **14-day Business trial**
+(all modules evaluable).
+
+**Lifecycle.** `GET /billing/plans` (public), `GET /billing/subscription`
+(plan/status/period/trial/usage vs limits/grace), `POST
+/billing/change-plan`, `/billing/renew`, `/billing/cancel`,
+`/billing/checkout`, `GET /billing/invoices`, `GET /billing/payments`.
+Billing mutations are owner/admin only. Upgrade charge is prorated:
+`newCyclePrice − currentCyclePrice × remainingDays/periodDays` (trial
+credit 0) and the plan switches **only after verified payment**, keeping
+the period end. Downgrade is scheduled (`pendingPlan`) for period end and
+applies when renewed on the new plan; usage above new limits is warned,
+existing data stays, further creation is blocked. Cancel sets
+`cancelAtPeriodEnd` (access until period end). Past period end:
+`PAST_DUE` for a 3-day grace, then `EXPIRED` — expired/cancelled tenants
+are **read-only** (writes `402 SUBSCRIPTION_EXPIRED`, GETs and billing
+allowed). Expiry transitions run lazily on reads/guard and daily via the
+worker BullMQ `billing` queue (02:00 Asia/Dhaka). Renewal extends from
+`max(now, currentPeriodEnd)` for active subscriptions.
+
+**Limits & features.** Branch/product/warehouse creation and member
+invites check plan limits → `403 PLAN_LIMIT_EXCEEDED` with
+limit/current. Resolved specialized features are now
+category ∩ **plan features** ∩ settings override — a settings override
+cannot enable a module the plan excludes (e.g. Starter has no
+restaurant/electronics; Basic adds pharmacy).
+
+**Gateways — never fake a payment.** SSLCommerz, bKash PGW and Nagad are
+implemented against their official APIs with server-side verification
+(SSLCommerz validation API + IPN `verify_sign` hash; bKash
+execute+query; Nagad RSA sensitiveData + verify API). Browser callbacks
+alone never activate; amount/currency mismatch or bad hash marks the
+payment `FAILED` with an audit log; verified replays are idempotent.
+Without merchant credentials checkout returns
+`503 GATEWAY_NOT_CONFIGURED` and creates nothing. Full env matrix,
+sandbox account steps and callback URLs: [`docs/PAYMENTS.md`](docs/PAYMENTS.md).
+
+**Super Admin** (`User.isPlatformAdmin`, `SuperAdminGuard` on every
+`/platform/*` route; non-admins get 403): `GET /platform/overview`
+(businesses, subscriptions by plan/status, total collected, **MRR** =
+Σ active monthly price + annual/12, trials expiring, new 30d),
+`GET /platform/analytics?months=` (monthly revenue/new/cancellations +
+plan distribution), businesses list/detail, suspend/reactivate
+(suspended tenant: all API blocked except auth/me, billing and
+current-business reads), extend-trial, grant-plan (comped, audited, no
+fake payment row), manual payment recording (`manual=true`, audited),
+plan CRUD, users list + disable/enable (disabled users cannot log in;
+sessions revoked), global audit logs. Web: `/app/billing` (plan/usage/
+comparison/checkout/history), `/admin` panel (super admin only), landing
+pricing from `/billing/plans`, shell expired/suspended banner.
+
+**Manual test:** register → Billing shows Business trial + usage →
+checkout with Nagad (unconfigured) → honest 503, nothing activates →
+make yourself super admin in DB (`User.isPlatformAdmin=true`), re-login →
+`/admin` overview/MRR → grant Starter to your business → second branch
+creation 403 plan limit, restaurant API 403 → grant Business back →
+suspend another business → its API 403 `TENANT_SUSPENDED`, billing read
+still works → reactivate. With sandbox credentials in `.env`, checkout
+via SSLCommerz/bKash/Nagad and confirm activation only after the
+verified callback; replay the callback — period must not extend twice.
+
+Deferred: real sandbox/production gateway runs (need merchant accounts —
+see `docs/PAYMENTS.md`), refunds via gateway APIs (status field exists),
+dunning emails, coupons, usage-based billing, per-seat pricing.
+
 ## Status
 
 Phase 0 (foundation scaffold) complete and verified 2026-12-24: install,
@@ -1027,3 +1101,15 @@ clothing bulk matrix, grocery weight conversion, restaurant
 tables/orders/kitchen/billing via shared sales service, electronics
 serial/IMEI + warranty. Migration
 `20261224090000_phase11_specialized_modules` applied locally.
+
+Phase 12 (SaaS subscription, Super Admin, BD gateways) implemented and
+verified locally 2026-12-24: Starter/Basic/Business/Enterprise plans,
+Business trial on registration, prorated upgrade/scheduled downgrade/
+renewal/cancel, grace+expiry read-only enforcement, plan limits and
+plan-feature intersection, SSLCommerz/bKash/Nagad official-API clients
+with server-side callback verification (mocked-HTTP integration tests;
+unconfigured gateway 503, never fake-paid), Super Admin
+overview/MRR/analytics/businesses/plans/users/audit, billing + admin web
+UI, landing pricing. Migration
+`20261224100000_phase12_subscription_super_admin_gateways` applied
+locally; 114 tests green (105 prior + 9 Phase 12 integration).

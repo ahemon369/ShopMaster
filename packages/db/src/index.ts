@@ -83,6 +83,8 @@ export const TENANT_OWNED_MODELS = [
   'RestaurantTable',
   'RestaurantOrder',
   'RestaurantOrderItem',
+  // Phase 12
+  'BillingPayment',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

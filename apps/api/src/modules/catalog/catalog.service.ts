@@ -10,6 +10,7 @@ import { BranchAccessService } from '../../common/auth/branch-access.service';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { applyStockDelta } from '../../common/stock-ledger';
 import { receiveBatch, receiveSerials } from '../../common/specialized-stock';
+import { assertPlanLimit } from '../../common/plan-limits';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
   CreateBrandDto,
@@ -331,6 +332,7 @@ export class CatalogService {
   }
 
   async createProduct(user: AuthenticatedUser, dto: CreateProductDto) {
+    await assertPlanLimit(this.prisma, user.tenantId, 'products');
     await this.ensureDefaultUnits(user.tenantId);
     if (dto.categoryId) await this.assertCategory(user, dto.categoryId);
     if (dto.brandId) await this.assertBrand(user, dto.brandId);
