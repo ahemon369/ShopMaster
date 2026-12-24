@@ -1352,3 +1352,41 @@ One critical resilience fix (DB outage now returns 503
 DATABASE_UNAVAILABLE instead of 500). Detailed per-area verdicts and
 remaining issues: [`docs/REVIEW_REPORT.md`](docs/REVIEW_REPORT.md).
 Awaiting approval before the next phase.
+
+## Phase 16 — production deployment preparation (staging live, production not yet)
+
+Cloud **staging is live** (2026-12-24): web
+https://shopmaster-web.vercel.app (Vercel `shopmaster-web`, root `apps/web`),
+API https://shopmaster-api-production.up.railway.app + BullMQ worker
+(Railway `shopmaster`, Singapore), Neon PostgreSQL (Singapore, migrations +
+seed via pre-deploy), Upstash Redis (Singapore, TLS, noeviction). Push to
+`main` auto-deploys all three. **This is not production**: no custom domain,
+SMTP, gateway merchant credentials, R2 bucket, paid Railway plan,
+backups/monitoring yet — see status table below.
+
+Phase 16 code: `APP_ENV` (staging|production, default production) gateway
+credential guard — staging may test sandbox credentials, production refuses
+them, staging refuses live credentials; S3-compatible (Cloudflare R2)
+presigned uploads (`POST /uploads/presign`, tenant-prefixed keys, purpose
+permissions, type/size caps, 503 `STORAGE_NOT_CONFIGURED` until `S3_*` env
+set) + product-form upload button with URL-paste fallback;
+`scripts/verify-production.mjs` (read-only 13 checks; `--smoke` opt-in
+creates a disposable tenant). Guides: [`docs/deployment/`](docs/deployment/)
+(VERCEL, BACKEND, DATABASE, ENVIRONMENT, ROLLBACK, TROUBLESHOOTING, CICD).
+
+| Production item | Status |
+| --- | --- |
+| Web on Vercel + GitHub auto-deploy | ✅ staging live |
+| API + worker long-running (Railway) | ✅ staging live (trial plan) |
+| Managed PostgreSQL + migrations | ✅ Neon staging |
+| Managed Redis | ✅ Upstash staging |
+| HTTPS (provider domains) | ✅ |
+| CORS exact origin, secure cookies, env validation | ✅ verified |
+| CI (lint/typecheck/test/build) | ✅; E2E job + branch protection pending owner |
+| Custom domain | ⏳ owner decision/purchase |
+| SMTP (reset/verify email) | ⏳ credentials needed |
+| Payment gateways sandbox → live | ⏳ merchant accounts needed |
+| R2 bucket + token (uploads) | ⏳ code ready, bucket/token needed |
+| DB backups/PITR + restore drill | ⏳ Neon paid plan or pg_dump schedule |
+| Monitoring/alerting | ⏳ uptime check to configure |
+| Railway paid plan | ⏳ trial expires ~30 days from 2026-12-24 |

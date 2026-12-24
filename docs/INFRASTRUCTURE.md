@@ -1,5 +1,12 @@
 # ShopMaster — Infrastructure & Integration Runbook (Phase 0.5)
 
+> **Update (Phase 16, 2026-12-24): cloud staging is live** — Vercel web
+> https://shopmaster-web.vercel.app, Railway API + worker (Singapore), Neon
+> PostgreSQL, Upstash Redis. Current deployment guides live in
+> [`docs/deployment/`](deployment/) (VERCEL, BACKEND, DATABASE, ENVIRONMENT,
+> ROLLBACK, TROUBLESHOOTING, CICD). This file is kept as the original
+> Phase 0.5 runbook/history.
+
 Target topology (no production deploy yet):
 
 | Piece                      | Provider      | Service name (suggested)                            |

@@ -18,6 +18,7 @@ import { PrismaModule } from './modules/prisma/prisma.module';
 import { PurchasesModule } from './modules/purchases/purchases.module';
 import { SalesModule } from './modules/sales/sales.module';
 import { SpecializedModule } from './modules/specialized/specialized.module';
+import { UploadsModule } from './modules/uploads/uploads.module';
 
 /**
  * Modular monolith root. Domain modules are added phase by phase —
@@ -42,6 +43,7 @@ import { SpecializedModule } from './modules/specialized/specialized.module';
     BillingModule,
     NotificationsModule,
     ReportsModule,
+    UploadsModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: GlobalThrottleGuard }],
 })

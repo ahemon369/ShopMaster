@@ -2,7 +2,7 @@
 
 import { formatBDT, parseTakaToPoisha } from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, PackagePlus, Search, Tags } from 'lucide-react';
+import { Download, ImagePlus, PackagePlus, Search, Tags } from 'lucide-react';
 import Link from 'next/link';
 import { Fragment, useMemo, useState, type FormEvent } from 'react';
 import { z } from 'zod';
@@ -44,6 +44,22 @@ export default function ProductsPage() {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [brandFilter, setBrandFilter] = useState('');
   const [imageUrl, setImageUrl] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  async function onPickImage(file: File | undefined) {
+    if (!file) return;
+    setUploadingImage(true);
+    setUploadError(null);
+    try {
+      setImageUrl(await api.uploadProductImage(file));
+    } catch (err) {
+      // Includes 503 STORAGE_NOT_CONFIGURED — URL paste keeps working.
+      setUploadError(err instanceof Error ? err.message : 'Image upload failed');
+    } finally {
+      setUploadingImage(false);
+    }
+  }
   const [brandName, setBrandName] = useState('');
   const [expandedVariants, setExpandedVariants] = useState<string | null>(null);
   const [branchId, setBranchId] = useState('');
@@ -333,7 +349,25 @@ export default function ProductsPage() {
                   className="h-10 w-10 shrink-0 rounded-md border object-cover"
                 />
               )}
+              <label className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-md border border-input bg-background px-3 text-sm hover:bg-accent">
+                <ImagePlus className="h-4 w-4" />
+                {uploadingImage ? 'Uploading…' : 'Upload'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  disabled={uploadingImage}
+                  onChange={(e) => {
+                    void onPickImage(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
             </div>
+            {uploadError && <p className="text-sm text-destructive">{uploadError}</p>}
+            <p className="text-xs text-muted-foreground">
+              Upload a JPG/PNG/WebP (max 5MB) or paste an image URL.
+            </p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="reorderLevel">Low-stock level</Label>

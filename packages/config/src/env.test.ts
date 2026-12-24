@@ -43,6 +43,8 @@ describe('loadEnv', () => {
     expect(() =>
       loadEnv({ ...strong, SSLCOMMERZ_STORE_ID: 'live-store', SSLCOMMERZ_IS_SANDBOX: 'true' }),
     ).toThrow(/SSLCOMMERZ_IS_SANDBOX/);
+    // APP_ENV defaults to production (fail-closed) even when unset.
+    expect(loadEnv(strong).APP_ENV).toBe('production');
     expect(
       loadEnv({ ...strong, SSLCOMMERZ_STORE_ID: 'live-store', SSLCOMMERZ_IS_SANDBOX: 'false' })
         .SSLCOMMERZ_IS_SANDBOX,
@@ -56,5 +58,47 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ PORT: 'not-a-number' } as NodeJS.ProcessEnv)).toThrow(
       /Invalid environment/,
     );
+  });
+});
+
+describe('APP_ENV gateway credential matrix (Phase 16)', () => {
+  const strong = {
+    NODE_ENV: 'production',
+    DATABASE_URL: 'postgresql://u:p@db.example.com:5432/shopmaster?sslmode=require',
+    REDIS_URL: 'rediss://u:p@redis.example.com:6379',
+    JWT_ACCESS_SECRET: 'a'.repeat(48),
+    JWT_REFRESH_SECRET: 'b'.repeat(48),
+    WEB_ORIGIN: 'https://app.shopmaster.example',
+  } as NodeJS.ProcessEnv;
+  const gateways = [
+    ['SSLCOMMERZ_STORE_ID', 'SSLCOMMERZ_IS_SANDBOX'],
+    ['BKASH_APP_KEY', 'BKASH_IS_SANDBOX'],
+    ['NAGAD_MERCHANT_ID', 'NAGAD_IS_SANDBOX'],
+  ] as const;
+
+  it.each(gateways)('%s: all four APP_ENV x sandbox combinations', (credKey, flagKey) => {
+    // production + sandbox credentials => refused (fake money, real plans)
+    expect(() =>
+      loadEnv({ ...strong, APP_ENV: 'production', [credKey]: 'store', [flagKey]: 'true' }),
+    ).toThrow(new RegExp(flagKey));
+    // production + live credentials => allowed
+    expect(
+      loadEnv({ ...strong, APP_ENV: 'production', [credKey]: 'store', [flagKey]: 'false' })
+        .APP_ENV,
+    ).toBe('production');
+    // staging + sandbox credentials => allowed (sandbox testing on staging)
+    expect(
+      loadEnv({ ...strong, APP_ENV: 'staging', [credKey]: 'store', [flagKey]: 'true' }).APP_ENV,
+    ).toBe('staging');
+    // staging + live credentials => refused (real money on staging)
+    expect(() =>
+      loadEnv({ ...strong, APP_ENV: 'staging', [credKey]: 'store', [flagKey]: 'false' }),
+    ).toThrow(new RegExp(flagKey));
+    // no credentials boots in either APP_ENV (checkout 503s, never fakes)
+    expect(loadEnv({ ...strong, APP_ENV: 'staging' }).APP_ENV).toBe('staging');
+  });
+
+  it('rejects unknown APP_ENV values', () => {
+    expect(() => loadEnv({ ...strong, APP_ENV: 'qa' })).toThrow(/APP_ENV/);
   });
 });

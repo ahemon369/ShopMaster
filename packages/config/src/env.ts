@@ -11,6 +11,12 @@ const envSchema = z
     // NODE_ENV fails closed (no dev tokens, Secure cookie, secret checks)
     // instead of leaking password-reset tokens.
     NODE_ENV: z.enum(['development', 'test', 'production']).default('production'),
+    // Phase 16: deployment environment, distinct from NODE_ENV. The cloud
+    // staging deployment runs NODE_ENV=production (hardening on) with
+    // APP_ENV=staging so gateway SANDBOX credentials can be tested there,
+    // while real production (APP_ENV=production, the fail-closed default)
+    // refuses sandbox credentials and staging refuses LIVE credentials.
+    APP_ENV: z.enum(['staging', 'production']).default('production'),
     // Dev-only response tokens (reset/verify/invite) require this explicit
     // opt-in on top of non-production NODE_ENV; refused in production.
     ALLOW_DEV_TOKENS: z
@@ -106,23 +112,28 @@ const envSchema = z
       o.startsWith('https://'),
     ), 'WEB_ORIGIN', 'production origins must be https:// (no wildcard/localhost)');
     require(!env.ALLOW_DEV_TOKENS, 'ALLOW_DEV_TOKENS', 'must not be enabled in production');
-    // Phase 15 audit: live credentials + sandbox flag would let fake
-    // sandbox money activate real plans. Refuse that combination.
-    require(
-      !(env.SSLCOMMERZ_STORE_ID && env.SSLCOMMERZ_IS_SANDBOX),
-      'SSLCOMMERZ_IS_SANDBOX',
-      'set false when live SSLCommerz credentials are configured in production',
-    );
-    require(
-      !(env.BKASH_APP_KEY && env.BKASH_IS_SANDBOX),
-      'BKASH_IS_SANDBOX',
-      'set false when live bKash credentials are configured in production',
-    );
-    require(
-      !(env.NAGAD_MERCHANT_ID && env.NAGAD_IS_SANDBOX),
-      'NAGAD_IS_SANDBOX',
-      'set false when live Nagad credentials are configured in production',
-    );
+    // Phase 15 audit + Phase 16 APP_ENV matrix: sandbox credentials +
+    // APP_ENV=production would let fake sandbox money activate real plans;
+    // LIVE credentials + APP_ENV=staging would move real money on staging.
+    // Refuse both mismatches; matched pairs (prod+live, staging+sandbox)
+    // boot. No credentials at all always boots (checkout returns 503).
+    const gateways = [
+      ['SSLCOMMERZ_IS_SANDBOX', 'SSLCommerz', env.SSLCOMMERZ_STORE_ID, env.SSLCOMMERZ_IS_SANDBOX],
+      ['BKASH_IS_SANDBOX', 'bKash', env.BKASH_APP_KEY, env.BKASH_IS_SANDBOX],
+      ['NAGAD_IS_SANDBOX', 'Nagad', env.NAGAD_MERCHANT_ID, env.NAGAD_IS_SANDBOX],
+    ] as const;
+    for (const [path, name, credential, isSandbox] of gateways) {
+      require(
+        !(credential && isSandbox && env.APP_ENV === 'production'),
+        path,
+        `sandbox ${name} credentials are refused when APP_ENV=production (use APP_ENV=staging for sandbox testing)`,
+      );
+      require(
+        !(credential && !isSandbox && env.APP_ENV === 'staging'),
+        path,
+        `live ${name} credentials are refused when APP_ENV=staging (real money must never move on staging)`,
+      );
+    }
   });
 
 export type Env = z.infer<typeof envSchema>;

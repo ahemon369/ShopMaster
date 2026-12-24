@@ -1,0 +1,76 @@
+# Database setup — Neon PostgreSQL
+
+Actual staging setup: Neon project **`shopmaster`**, region **AWS Asia
+Pacific 1 (Singapore) `ap-southeast-1`**, PostgreSQL 18, database `neondb`,
+free plan. Schema: Prisma (`packages/db/prisma/schema.prisma`), 15 migrations
+applied via the Railway API pre-deploy command, seed applied (11 business
+types, subscription plans).
+
+## Connection strings (two, both secret)
+
+| Variable | Which string | Used by |
+| --- | --- | --- |
+| `DATABASE_URL` | **Pooled** (host contains `-pooler`) | running API + worker |
+| `DIRECT_URL` | **Direct** (no `-pooler`) | Prisma migrations/introspection only |
+
+Pooled URL adjustments that staging needed: remove `channel_binding=require`
+if present, append `&pgbouncer=true&connection_limit=10`. Keep
+`sslmode=require` on both (secure connections; never disable TLS).
+`pgbouncer=true` tells Prisma the pooler is in transaction mode (no prepared
+statements). `connection_limit=10` per process keeps API + worker + pre-deploy
+inside Neon free-tier connection caps — raise deliberately on paid plans.
+
+Credentials live only in Railway variables / local gitignored `.env`. Never in
+git, chat, docs, or the frontend bundle. Rotate in Neon → Roles if leaked,
+then update Railway variables and redeploy.
+
+## Migrations (production rules)
+
+- Deploy path: Railway API **pre-deploy command**
+  `cd packages/db && ./node_modules/.bin/prisma migrate deploy && node prisma/seed.ts`
+  runs before the new API version starts. Seed is idempotent (upserts).
+- `prisma migrate deploy` only ever applies committed migrations. **Never**
+  run `prisma migrate dev` / `db push` against staging or production.
+- New migration workflow: change schema locally → `pnpm db:migrate` locally →
+  review generated SQL → commit → CI validates → push `main` → pre-deploy
+  applies it. Worker service has no pre-deploy (no double migration).
+- Write migrations expand/contract style (add nullable → backfill → constrain
+  in a later release) so the previous app version can run against the new
+  schema during rollout and rollback stays possible (ROLLBACK.md).
+
+## Backups
+
+Current state (honest): Neon free plan point-in-time restore window is short
+(hours–1 day depending on plan); no scheduled logical backups yet. Before real
+customers, do at least one of:
+
+1. **Neon paid plan** with longer PITR/history retention (recommended), and
+   test a branch restore (below).
+2. **Scheduled `pg_dump`** (e.g. GitHub Actions cron or Railway cron service)
+   using `DIRECT_URL`, uploaded to R2/S3 with lifecycle expiry:
+   `pg_dump "$DIRECT_URL" --format=custom --file=shopmaster-$(date +%F).dump`
+   Restore: `pg_restore --clean --if-exists --dbname "$DIRECT_URL" <file>`.
+   Store dumps encrypted, in a different provider/account than Neon.
+
+Backup rule: an untested backup is not a backup. Run the restore drill
+quarterly and after any plan change.
+
+## Restore drill (Neon branch)
+
+1. Neon console → project `shopmaster` → Branches → create branch from a
+   point in time (or restore the production branch to a timestamp — this is
+   destructive; prefer branching first).
+2. Point a throwaway API instance (or local `.env`) at the branch's pooled
+   URL; run `scripts/verify-production.mjs` read-only checks + spot-check
+   row counts (tenants, sales, payments) against expectations.
+3. Only after verification, promote: either update Railway `DATABASE_URL`/
+   `DIRECT_URL` to the restored branch and redeploy, or restore in place.
+4. Record drill date/result in the ops log.
+
+## Redis (Upstash)
+
+Database `shopmaster-staging`, Singapore, TLS (`rediss://`), eviction
+**disabled** (`noeviction` — BullMQ requirement; never enable allkeys-lru on
+the jobs database). The URL is a secret: Railway variables only. Redis loss
+degrades rate limiting (fail-open) and queues; it never loses sales data
+(PostgreSQL is the source of truth, offline POS outbox is on-device).

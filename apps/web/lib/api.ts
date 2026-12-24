@@ -299,6 +299,39 @@ export const api = {
   },
   createProduct: (input: CreateProductInput) =>
     request<Product>('/products', { method: 'POST', body: JSON.stringify(input) }, true),
+
+  // Phase 16 — direct-to-R2 presigned uploads. The file goes browser -> R2;
+  // the API only signs. 503 STORAGE_NOT_CONFIGURED surfaces as ApiError with
+  // a paste-a-URL hint from the server.
+  uploadsStatus: () => request<{ configured: boolean }>('/uploads/status', { method: 'GET' }, true),
+  uploadProductImage: async (file: File): Promise<string> => {
+    const presign = await request<{
+      uploadUrl: string;
+      objectKey: string;
+      publicUrl?: string;
+      requiredHeaders: Record<string, string>;
+    }>(
+      '/uploads/presign',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          purpose: 'product-image',
+          contentType: file.type,
+          sizeBytes: file.size,
+        }),
+      },
+      true,
+    );
+    const put = await fetch(presign.uploadUrl, {
+      method: 'PUT',
+      headers: presign.requiredHeaders,
+      body: file,
+    });
+    if (!put.ok) throw new ApiError(`Image upload failed (${put.status})`, put.status);
+    // Prefer the public CDN URL; without one the object key URL only works
+    // if the bucket itself is public — the server documents this.
+    return presign.publicUrl ?? presign.uploadUrl.split('?')[0] ?? presign.objectKey;
+  },
   archiveProduct: (id: string) => request(`/products/${id}`, { method: 'DELETE' }, true),
 
   inventory: (branchId?: string) =>
