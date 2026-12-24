@@ -32,6 +32,7 @@ const schema = z.object({
   receiptFooter: z.string().max(255),
   timezone: z.string().min(1).max(64),
   lowStockAlerts: z.boolean(),
+  allowNegativeStock: z.boolean(),
 });
 
 type FormState = z.infer<typeof schema>;
@@ -51,6 +52,7 @@ function toForm(profile: BusinessProfile): FormState {
     receiptFooter: profile.settings.receiptFooter,
     timezone: profile.settings.timezone,
     lowStockAlerts: profile.settings.lowStockAlerts,
+    allowNegativeStock: profile.settings.allowNegativeStock ?? false,
   };
 }
 
@@ -91,6 +93,7 @@ export default function SettingsPage() {
           taxRatePercent: input.taxRatePercent,
           receiptFooter: input.receiptFooter,
           lowStockAlerts: input.lowStockAlerts,
+          allowNegativeStock: input.allowNegativeStock,
         },
       }),
     onSuccess: async (data) => {
@@ -255,6 +258,32 @@ export default function SettingsPage() {
                 />
                 Low-stock alerts
               </label>
+              <div
+                className={`rounded-lg border p-3 sm:col-span-2 ${
+                  form.allowNegativeStock
+                    ? 'border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/40'
+                    : ''
+                }`}
+              >
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={form.allowNegativeStock}
+                    onChange={(e) => update('allowNegativeStock', e.target.checked)}
+                  />
+                  Allow negative stock
+                </label>
+                <p className="mt-1 pl-6 text-sm text-muted-foreground">
+                  When on, POS sales and stock-outs can take quantity below zero instead of being
+                  blocked — useful when goods arrive before they are entered, but stock reports and
+                  valuation can go negative until you stock in. Leave off to block overselling.
+                </p>
+                {form.allowNegativeStock && (
+                  <p className="mt-1 pl-6 text-sm font-medium text-amber-700 dark:text-amber-400">
+                    ⚠ Overselling will no longer be blocked at checkout.
+                  </p>
+                )}
+              </div>
               <p className="text-sm text-muted-foreground">Currency: BDT (৳)</p>
             </div>
 

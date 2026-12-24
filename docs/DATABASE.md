@@ -456,16 +456,15 @@ must be unique per tenant.
 - `BranchStock` is the sellable quantity per branch+product; it is a cache
   whose invariant is `quantity == SUM(StockMovement.quantityDelta) ==
 last balanceAfter`, maintained in row-locked transactions (Phase 2).
+  Since Phase 8 the identity is (location, product, variant) — see
+  "Phase 8 additions" below.
 - `StockMovement` (StockTransaction) is the append-only ledger: rows are
-  never updated/deleted; corrections are new `ADJUSTMENT_*` rows. Sale and
-  purchase posting (later phases) will write `SALE` / `PURCHASE` movements
-  with `referenceType`/`referenceId` pointing at the document.
-- `Warehouse` + `WarehouseStock` hold bulk stock separately so Phase 2
-  branch behaviour is untouched; transfers warehouse → branch will write
-  `TRANSFER_OUT`/`TRANSFER_IN` movements (enum values already reserved).
-- Variant-level stock is intentionally not modelled yet: stock is tracked
-  per product; variants affect price/identity. Revisit if fashion tenants
-  need per-size quantities (would add `variantId` to stock tables + ledger).
+  never updated/deleted; corrections are new `ADJUSTMENT_*` rows. Sales
+  write `SALE` / `RETURN_IN` movements with `referenceType`/`referenceId`
+  pointing at the document.
+- `Warehouse` + `WarehouseStock` hold bulk stock separately; transfers
+  between any branch/warehouse pair write `TRANSFER_OUT`/`TRANSFER_IN`
+  movements (Phase 8).
 
 ## Money convention
 
@@ -534,8 +533,8 @@ Migration history: `20261224000000_init` (tenancy/auth/RBAC),
 ## Deferred / not in schema yet
 
 - Batch/expiry stock lots (fields exist on `PurchaseItem`; lot-level stock
-  table lands with pharmacy inventory), serial/IMEI tracking, variant-level
-  stock, customer/supplier ledger entry tables (balances are cached columns
+  table lands with pharmacy inventory), serial/IMEI tracking,
+  customer/supplier ledger entry tables (balances are cached columns
   until baki/payable modules post `Payment` rows against them), tax/VAT
   rate tables (amounts stored per document), file attachments (S3 keys),
   platform admin/billing provider fields (SSLCommerz etc. in billing phase).
@@ -593,3 +592,46 @@ Both new tables are in `TENANT_OWNED_MODELS`. Stock effects of sales,
 returns and voids are ordinary append-only `StockMovement` rows
 (`SALE` / `RETURN_IN`) so `BranchStock.quantity` always equals the ledger
 sum. See README Phase 7 for formulas and settlement order.
+
+## Phase 8 additions (inventory & product management)
+
+Migration `20261224062112_phase8_inventory`:
+
+- **Variant-level stock.** `variantId` (nullable FK) added to
+  `BranchStock`, `WarehouseStock` and `StockMovement`; `StockMovement`
+  also gains `warehouseId` and `branchId` becomes nullable — exactly one
+  of branch/warehouse is set per movement. Stock identity is
+  (location, product, variant): null variant = product-level row/ledger,
+  set variant = that variant's own. Variant operations never touch the
+  product-level row or sibling variants; the ledger invariant
+  (`quantity == SUM(deltas) == last balanceAfter`) holds per identity.
+- **Partial unique indexes** (raw SQL in the migration) replace the old
+  `@@unique([branchId, productId])` / `@@unique([warehouseId, productId])`:
+  `(branchId, productId) WHERE variantId IS NULL` +
+  `(branchId, productId, variantId) WHERE variantId IS NOT NULL` (same for
+  warehouse). A plain unique including `variantId` cannot prevent
+  duplicate product-level rows because Postgres treats NULLs as distinct.
+  Prisma schema keeps plain `@@index`es; services find-or-create via
+  INSERT … ON CONFLICT (partial predicate) DO NOTHING + row lock
+  (`apps/api/src/common/stock-ledger.ts`).
+- `StockMovementType` gains `STOCK_IN` / `STOCK_OUT` (explicit stock
+  in/out at branch or warehouse, distinct from signed adjustments).
+- `StockTransfer` + `StockTransferItem` (tenant-owned, in
+  `TENANT_OWNED_MODELS`): `fromType/toType` (`BRANCH|WAREHOUSE` enum) +
+  scalar `fromId/toId` (history survives location archival; both sides
+  tenant-validated in the service), `status`, `note`,
+  `createdByMembershipId` scalar. Ledger rows carry
+  `referenceType='STOCK_TRANSFER'`, `referenceId`=transfer id. A transfer
+  is one transaction — insufficient source stock rolls back everything.
+- `Product.wholesalePricePoisha` (nullable int), `imageUrl`, `images`
+  (JSON gallery). `ProductVariant` gains exact poisha overrides
+  (`salePricePoisha`/`costPricePoisha`/`wholesalePricePoisha`, backfilled
+  from the Decimal columns in the migration) plus `wholesalePrice`
+  Decimal; poisha is authoritative, Decimal columns stay synced
+  (poisha / 100). Variant size/color live in `attributes` JSON.
+- `SaleItem.priceType` (`RETAIL|WHOLESALE`, default RETAIL). Wholesale
+  price chain: variant wholesale ?? product wholesale ?? retail;
+  wholesale lines require the `sale.discount` permission.
+- Business setting `allowNegativeStock` (default false) in
+  `Tenant.settings` / `DEFAULT_BUSINESS_SETTINGS`: when false, adjust /
+  stock-out / transfer / POS reject below-zero balances with 422.

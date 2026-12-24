@@ -2,8 +2,9 @@
 
 import { formatBDT, parseTakaToPoisha } from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { PackagePlus, Search } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { Download, PackagePlus, Search, Tags } from 'lucide-react';
+import Link from 'next/link';
+import { Fragment, useMemo, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
@@ -23,9 +24,12 @@ const productSchema = z.object({
   sku: z.string().max(64).optional(),
   barcode: z.string().max(64).optional(),
   categoryId: z.string().optional(),
+  brandId: z.string().optional(),
   unitId: z.string().min(1, 'Choose a unit'),
   costPrice: taka,
   salePrice: taka,
+  wholesalePrice: taka,
+  imageUrl: z.string().url('Image must be a valid URL').optional().or(z.literal('')),
   reorderLevel: z.coerce.number().int().min(0),
   openingQuantity: z.coerce.number().int().min(0),
 });
@@ -38,6 +42,10 @@ export default function ProductsPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [brandFilter, setBrandFilter] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [brandName, setBrandName] = useState('');
+  const [expandedVariants, setExpandedVariants] = useState<string | null>(null);
   const [branchId, setBranchId] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [adjusting, setAdjusting] = useState<string | null>(null);
@@ -51,10 +59,15 @@ export default function ProductsPage() {
     enabled: ready,
   });
   const units = useQuery({ queryKey: ['units'], queryFn: api.units, enabled: ready });
+  const brands = useQuery({ queryKey: ['brands'], queryFn: api.brands, enabled: ready });
   const products = useQuery({
-    queryKey: ['products', search, categoryFilter],
+    queryKey: ['products', search, categoryFilter, brandFilter],
     queryFn: () =>
-      api.products({ search: search || undefined, categoryId: categoryFilter || undefined }),
+      api.products({
+        search: search || undefined,
+        categoryId: categoryFilter || undefined,
+        brandId: brandFilter || undefined,
+      }),
     enabled: ready,
   });
   const shellBranchId = useSessionStore((s) => s.branchId);
@@ -69,10 +82,17 @@ export default function ProductsPage() {
     enabled: ready && Boolean(selectedBranch),
   });
 
-  const stockByProduct = useMemo(
-    () => new Map((inventory.data?.items ?? []).map((i) => [i.productId, i])),
-    [inventory.data],
-  );
+  const stockByProduct = useMemo(() => {
+    const map = new Map<string, { quantity: number; lowStock: boolean }>();
+    for (const item of inventory.data?.items ?? []) {
+      const prev = map.get(item.productId);
+      map.set(item.productId, {
+        quantity: (prev?.quantity ?? 0) + item.quantity,
+        lowStock: (prev?.lowStock ?? false) || item.lowStock,
+      });
+    }
+    return map;
+  }, [inventory.data]);
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['products'] });
@@ -99,6 +119,30 @@ export default function ProductsPage() {
     onError: (err) => setFormError(err instanceof Error ? err.message : 'Adjustment failed'),
   });
 
+  const createBrand = useMutation({
+    mutationFn: api.createBrand,
+    onSuccess: () => {
+      setBrandName('');
+      setFormError(null);
+      void queryClient.invalidateQueries({ queryKey: ['brands'] });
+    },
+    onError: (err) => setFormError(err instanceof Error ? err.message : 'Could not create brand'),
+  });
+
+  const archiveBrand = useMutation({
+    mutationFn: api.archiveBrand,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['brands'] });
+      invalidate();
+    },
+    onError: (err) => setFormError(err instanceof Error ? err.message : 'Brand archive failed'),
+  });
+
+  const exportCsv = useMutation({
+    mutationFn: api.exportProductsCsv,
+    onError: (err) => setFormError(err instanceof Error ? err.message : 'Export failed'),
+  });
+
   const archiveProduct = useMutation({
     mutationFn: api.archiveProduct,
     onSuccess: invalidate,
@@ -113,9 +157,12 @@ export default function ProductsPage() {
       sku: form.get('sku') || undefined,
       barcode: form.get('barcode') || undefined,
       categoryId: form.get('categoryId') || undefined,
+      brandId: form.get('brandId') || undefined,
       unitId: form.get('unitId'),
       costPrice: form.get('costPrice') ?? '',
       salePrice: form.get('salePrice') ?? '',
+      wholesalePrice: form.get('wholesalePrice') ?? '',
+      imageUrl: form.get('imageUrl') ?? '',
       reorderLevel: form.get('reorderLevel') || 0,
       openingQuantity: form.get('openingQuantity') || 0,
     });
@@ -130,15 +177,23 @@ export default function ProductsPage() {
         sku: v.sku,
         barcode: v.barcode,
         categoryId: v.categoryId,
+        brandId: v.brandId,
         unitId: v.unitId,
         costPricePoisha: v.costPrice ? parseTakaToPoisha(v.costPrice) : 0,
         salePricePoisha: v.salePrice ? parseTakaToPoisha(v.salePrice) : 0,
+        ...(v.wholesalePrice ? { wholesalePricePoisha: parseTakaToPoisha(v.wholesalePrice) } : {}),
+        ...(v.imageUrl ? { imageUrl: v.imageUrl, images: [v.imageUrl] } : {}),
         reorderLevel: v.reorderLevel,
         ...(v.openingQuantity > 0
           ? { branchId: selectedBranch, openingQuantity: v.openingQuantity }
           : {}),
       },
-      { onSuccess: () => event.currentTarget.reset() },
+      {
+        onSuccess: () => {
+          event.currentTarget.reset();
+          setImageUrl('');
+        },
+      },
     );
   }
 
@@ -154,150 +209,307 @@ export default function ProductsPage() {
     <AppShell>
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Products &amp; stock</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Catalog, branch stock and adjustments. Stock changes are written to the append-only ledger.</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Catalog, branch stock and adjustments. Stock changes are written to the append-only
+          ledger.
+        </p>
       </div>
-        {formError && (
-          <p className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-            {formError}
-          </p>
-        )}
+      {formError && (
+        <p className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          {formError}
+        </p>
+      )}
 
-        <section className="rounded-lg border bg-card p-5">
-          <h2 className="flex items-center gap-2 font-semibold">
-            <PackagePlus className="h-4 w-4" aria-hidden /> Add product
-          </h2>
-          <form onSubmit={onCreate} className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label htmlFor="name">Name *</Label>
-              <Input id="name" name="name" placeholder="Miniket Rice 5kg" required />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="sku">SKU</Label>
-              <Input id="sku" name="sku" placeholder="RICE-5KG" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="barcode">Barcode</Label>
-              <Input id="barcode" name="barcode" placeholder="8941100123456" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="categoryId">Category</Label>
-              <select id="categoryId" name="categoryId" className={selectClass} defaultValue="">
-                <option value="">No category</option>
-                {(categories.data ?? []).map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="unitId">Unit *</Label>
-              <select id="unitId" name="unitId" className={selectClass} required defaultValue="">
-                <option value="" disabled>
-                  Choose unit
-                </option>
-                {(units.data ?? []).map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name} ({u.shortCode})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="costPrice">Cost price (৳)</Label>
-              <Input id="costPrice" name="costPrice" inputMode="decimal" placeholder="420" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="salePrice">Sale price (৳)</Label>
-              <Input id="salePrice" name="salePrice" inputMode="decimal" placeholder="480" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="reorderLevel">Low-stock level</Label>
-              <Input id="reorderLevel" name="reorderLevel" type="number" min={0} defaultValue={0} />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="openingQuantity">Opening stock (selected branch)</Label>
-              <Input
-                id="openingQuantity"
-                name="openingQuantity"
-                type="number"
-                min={0}
-                defaultValue={0}
-              />
-            </div>
-            <div className="flex items-end">
-              <Button type="submit" disabled={createProduct.isPending} className="w-full sm:w-auto">
-                {createProduct.isPending ? 'Adding…' : 'Add product'}
-              </Button>
-            </div>
-          </form>
-        </section>
-
-        <section className="rounded-lg border bg-card p-5">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative min-w-52 flex-1">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden
-              />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search name, SKU or barcode"
-                className="pl-9"
-              />
-            </div>
-            <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              className={`${selectClass} w-auto`}
-              aria-label="Filter by category"
-            >
-              <option value="">All categories</option>
+      <section className="rounded-lg border bg-card p-5">
+        <h2 className="flex items-center gap-2 font-semibold">
+          <PackagePlus className="h-4 w-4" aria-hidden /> Add product
+        </h2>
+        <form onSubmit={onCreate} className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1.5 sm:col-span-2">
+            <Label htmlFor="name">Name *</Label>
+            <Input id="name" name="name" placeholder="Miniket Rice 5kg" required />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="sku">SKU</Label>
+            <Input id="sku" name="sku" placeholder="RICE-5KG" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="barcode">Barcode</Label>
+            <Input id="barcode" name="barcode" placeholder="8941100123456" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="categoryId">Category</Label>
+            <select id="categoryId" name="categoryId" className={selectClass} defaultValue="">
+              <option value="">No category</option>
               {(categories.data ?? []).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
               ))}
             </select>
-            <select
-              value={selectedBranch}
-              onChange={(e) => setBranchId(e.target.value)}
-              className={`${selectClass} w-auto`}
-              aria-label="Branch for stock"
-            >
-              {(me.data?.branches ?? []).map((b) => (
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="brandId">Brand</Label>
+            <select id="brandId" name="brandId" className={selectClass} defaultValue="">
+              <option value="">No brand</option>
+              {(brands.data ?? []).map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.name}
                 </option>
               ))}
             </select>
           </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="unitId">Unit *</Label>
+            <select id="unitId" name="unitId" className={selectClass} required defaultValue="">
+              <option value="" disabled>
+                Choose unit
+              </option>
+              {(units.data ?? []).map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name} ({u.shortCode})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="costPrice">Cost price (৳)</Label>
+            <Input id="costPrice" name="costPrice" inputMode="decimal" placeholder="420" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="salePrice">Sale price (৳)</Label>
+            <Input id="salePrice" name="salePrice" inputMode="decimal" placeholder="480" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="wholesalePrice">Wholesale price (৳)</Label>
+            <Input
+              id="wholesalePrice"
+              name="wholesalePrice"
+              inputMode="decimal"
+              placeholder="450"
+            />
+          </div>
+          <div className="space-y-1.5 sm:col-span-2">
+            <Label htmlFor="imageUrl">Image URL</Label>
+            <div className="flex items-center gap-3">
+              <Input
+                id="imageUrl"
+                name="imageUrl"
+                type="url"
+                placeholder="https://example.com/product.jpg"
+                value={imageUrl}
+                onChange={(e) => setImageUrl(e.target.value)}
+              />
+              {imageUrl.trim() && (
+                <img
+                  src={imageUrl.trim()}
+                  alt="Product preview"
+                  className="h-10 w-10 shrink-0 rounded-md border object-cover"
+                />
+              )}
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="reorderLevel">Low-stock level</Label>
+            <Input id="reorderLevel" name="reorderLevel" type="number" min={0} defaultValue={0} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="openingQuantity">Opening stock (selected branch)</Label>
+            <Input
+              id="openingQuantity"
+              name="openingQuantity"
+              type="number"
+              min={0}
+              defaultValue={0}
+            />
+          </div>
+          <div className="flex items-end">
+            <Button type="submit" disabled={createProduct.isPending} className="w-full sm:w-auto">
+              {createProduct.isPending ? 'Adding…' : 'Add product'}
+            </Button>
+          </div>
+        </form>
+      </section>
 
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-[640px] text-sm">
-              <thead>
-                <tr className="border-b text-left text-muted-foreground">
-                  <th className="py-2 pr-3 font-medium">Product</th>
-                  <th className="py-2 pr-3 font-medium">Category</th>
-                  <th className="py-2 pr-3 font-medium">Sale price</th>
-                  <th className="py-2 pr-3 font-medium">Stock</th>
-                  <th className="py-2 font-medium">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(products.data?.items ?? []).map((p) => {
-                  const stock = stockByProduct.get(p.id);
-                  return (
-                    <tr key={p.id} className="border-b last:border-0">
+      <section className="rounded-lg border bg-card p-5">
+        <h2 className="flex items-center gap-2 font-semibold">
+          <Tags className="h-4 w-4" aria-hidden /> Brands
+        </h2>
+        <form
+          className="mt-4 flex flex-wrap gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (brandName.trim()) createBrand.mutate({ name: brandName.trim() });
+          }}
+        >
+          <Input
+            value={brandName}
+            onChange={(e) => setBrandName(e.target.value)}
+            placeholder="New brand name"
+            aria-label="New brand name"
+            className="max-w-xs"
+          />
+          <Button
+            type="submit"
+            variant="outline"
+            disabled={createBrand.isPending || !brandName.trim()}
+          >
+            {createBrand.isPending ? 'Adding…' : 'Add brand'}
+          </Button>
+        </form>
+        {brands.isLoading && <p className="mt-3 text-sm text-muted-foreground">Loading brands…</p>}
+        {brands.isError && (
+          <p className="mt-3 text-sm text-destructive">
+            Could not load brands: {(brands.error as Error).message}
+          </p>
+        )}
+        {brands.data && brands.data.length === 0 && (
+          <p className="mt-3 text-sm text-muted-foreground">
+            No brands yet — add one above, then pick it when creating a product.
+          </p>
+        )}
+        <ul className="mt-3 flex flex-wrap gap-2">
+          {(brands.data ?? []).map((b) => (
+            <li
+              key={b.id}
+              className="flex items-center gap-2 rounded-full border bg-muted/40 py-1 pl-3 pr-1 text-sm"
+            >
+              <button
+                type="button"
+                className="font-medium hover:underline"
+                title="Filter products by this brand"
+                onClick={() => setBrandFilter(brandFilter === b.id ? '' : b.id)}
+              >
+                {b.name}
+                {b._count ? (
+                  <span className="ml-1 text-xs text-muted-foreground">({b._count.products})</span>
+                ) : null}
+              </button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 rounded-full px-2 text-xs"
+                disabled={archiveBrand.isPending}
+                onClick={() => {
+                  if (window.confirm(`Archive brand “${b.name}”?`)) archiveBrand.mutate(b.id);
+                }}
+              >
+                Archive
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="rounded-lg border bg-card p-5">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-52 flex-1">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden
+            />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search name, SKU or barcode"
+              className="pl-9"
+            />
+          </div>
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className={`${selectClass} w-auto`}
+            aria-label="Filter by category"
+          >
+            <option value="">All categories</option>
+            {(categories.data ?? []).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={brandFilter}
+            onChange={(e) => setBrandFilter(e.target.value)}
+            className={`${selectClass} w-auto`}
+            aria-label="Filter by brand"
+          >
+            <option value="">All brands</option>
+            {(brands.data ?? []).map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={selectedBranch}
+            onChange={(e) => setBranchId(e.target.value)}
+            className={`${selectClass} w-auto`}
+            aria-label="Branch for stock"
+          >
+            {(me.data?.branches ?? []).map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={exportCsv.isPending}
+            onClick={() => exportCsv.mutate()}
+          >
+            <Download className="h-4 w-4" aria-hidden /> Export CSV
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/app/inventory">Import CSV</Link>
+          </Button>
+        </div>
+
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full min-w-[640px] text-sm">
+            <thead>
+              <tr className="border-b text-left text-muted-foreground">
+                <th className="py-2 pr-3 font-medium">Product</th>
+                <th className="py-2 pr-3 font-medium">Category</th>
+                <th className="py-2 pr-3 font-medium">Sale price</th>
+                <th className="py-2 pr-3 font-medium">Stock</th>
+                <th className="py-2 font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(products.data?.items ?? []).map((p) => {
+                const stock = stockByProduct.get(p.id);
+                return (
+                  <Fragment key={p.id}>
+                    <tr className="border-b last:border-0">
                       <td className="py-3 pr-3">
-                        <p className="font-medium">{p.name}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {p.sku ?? p.barcode ?? '—'} · {p.unit.shortCode}
-                        </p>
+                        <div className="flex items-center gap-3">
+                          {(p.imageUrl || p.images?.[0]) && (
+                            <img
+                              src={p.imageUrl ?? p.images?.[0]}
+                              alt=""
+                              className="h-10 w-10 shrink-0 rounded-md border object-cover"
+                            />
+                          )}
+                          <div>
+                            <p className="font-medium">{p.name}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {p.sku ?? p.barcode ?? '—'} · {p.unit.shortCode}
+                              {p.brand ? ` · ${p.brand.name}` : ''}
+                            </p>
+                          </div>
+                        </div>
                       </td>
                       <td className="py-3 pr-3">{p.category?.name ?? '—'}</td>
-                      <td className="py-3 pr-3">{formatBDT(p.salePricePoisha)}</td>
+                      <td className="py-3 pr-3">
+                        {formatBDT(p.salePricePoisha)}
+                        {p.wholesalePricePoisha ? (
+                          <span className="block text-xs text-muted-foreground">
+                            wholesale {formatBDT(p.wholesalePricePoisha)}
+                          </span>
+                        ) : null}
+                      </td>
                       <td className="py-3 pr-3">
                         {p.trackStock ? (
                           <span className="inline-flex items-center gap-2">
@@ -323,6 +535,15 @@ export default function ProductsPage() {
                               Adjust
                             </Button>
                           )}
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              setExpandedVariants(expandedVariants === p.id ? null : p.id)
+                            }
+                          >
+                            Variants
+                          </Button>
                           <Button
                             variant="ghost"
                             size="sm"
@@ -371,18 +592,249 @@ export default function ProductsPage() {
                         )}
                       </td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            {products.isLoading && <p className="py-6 text-sm text-muted-foreground">Loading…</p>}
-            {products.data && products.data.items.length === 0 && (
-              <p className="py-6 text-sm text-muted-foreground">
-                No products yet. Add your first product above.
-              </p>
-            )}
-          </div>
-        </section>
+                    {expandedVariants === p.id && (
+                      <tr className="border-b bg-muted/30 last:border-0">
+                        <td colSpan={5} className="px-3 py-4">
+                          <VariantEditor productId={p.id} productName={p.name} />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+          {products.isLoading && <p className="py-6 text-sm text-muted-foreground">Loading…</p>}
+          {products.isError && (
+            <p className="py-6 text-sm text-destructive">
+              Could not load products: {(products.error as Error).message}{' '}
+              <button type="button" className="underline" onClick={() => products.refetch()}>
+                Retry
+              </button>
+            </p>
+          )}
+          {products.data && products.data.items.length === 0 && (
+            <p className="py-6 text-sm text-muted-foreground">
+              No products match. Add your first product above, or clear the filters.
+            </p>
+          )}
+        </div>
+      </section>
     </AppShell>
+  );
+}
+
+/** Per-product variant editor (Phase 8): size/color variants with their own
+ * SKU/barcode/prices. Blank prices are omitted so the variant inherits the
+ * product price server-side. */
+function VariantEditor({ productId, productName }: { productId: string; productName: string }) {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const variants = useQuery({
+    queryKey: ['products', productId, 'variants'],
+    queryFn: () => api.productVariants(productId),
+  });
+
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ['products', productId, 'variants'] });
+    void queryClient.invalidateQueries({ queryKey: ['inventory'] });
+    void queryClient.invalidateQueries({ queryKey: ['pos-products'] });
+  };
+  const fail = (err: unknown) =>
+    setError(err instanceof Error ? err.message : 'Variant update failed');
+
+  const createVariant = useMutation({
+    mutationFn: (input: Parameters<typeof api.createVariant>[1]) =>
+      api.createVariant(productId, input),
+    onSuccess: () => {
+      setError(null);
+      invalidate();
+    },
+    onError: fail,
+  });
+  const updateVariant = useMutation({
+    mutationFn: (input: { variantId: string; isActive: boolean }) =>
+      api.updateVariant(productId, input.variantId, { isActive: input.isActive }),
+    onSuccess: invalidate,
+    onError: fail,
+  });
+  const archiveVariant = useMutation({
+    mutationFn: (variantId: string) => api.archiveVariant(productId, variantId),
+    onSuccess: invalidate,
+    onError: fail,
+  });
+
+  function priceOrUndefined(value: FormDataEntryValue | null): number | undefined {
+    const text = String(value ?? '').trim();
+    if (!text) return undefined;
+    if (!/^\d+(\.\d{1,2})?$/.test(text)) throw new Error('Prices must look like 480 or 480.50');
+    return parseTakaToPoisha(text);
+  }
+
+  function onAdd(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const size = String(form.get('size') ?? '').trim();
+    const color = String(form.get('color') ?? '').trim();
+    const name = String(form.get('name') ?? '').trim() || [size, color].filter(Boolean).join(' / ');
+    if (!name) {
+      setError('Give the variant a name, or a size/color to build one from');
+      return;
+    }
+    try {
+      createVariant.mutate(
+        {
+          name,
+          size: size || undefined,
+          color: color || undefined,
+          sku: String(form.get('sku') ?? '').trim() || undefined,
+          barcode: String(form.get('barcode') ?? '').trim() || undefined,
+          salePricePoisha: priceOrUndefined(form.get('salePrice')),
+          costPricePoisha: priceOrUndefined(form.get('costPrice')),
+          wholesalePricePoisha: priceOrUndefined(form.get('wholesalePrice')),
+          reorderLevel: Number(form.get('reorderLevel') || 0),
+        },
+        { onSuccess: () => event.currentTarget.reset() },
+      );
+    } catch (err) {
+      fail(err);
+    }
+  }
+
+  const priceText = (poisha: number | null | undefined) =>
+    poisha === null || poisha === undefined ? 'inherit' : formatBDT(poisha);
+
+  return (
+    <div>
+      <h3 className="text-sm font-semibold">Variants of {productName}</h3>
+      {error && (
+        <p
+          role="alert"
+          className="mt-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        >
+          {error}
+        </p>
+      )}
+      {variants.isLoading && (
+        <p className="mt-2 text-sm text-muted-foreground">Loading variants…</p>
+      )}
+      {variants.isError && (
+        <p className="mt-2 text-sm text-destructive">
+          Could not load variants: {(variants.error as Error).message}{' '}
+          <button type="button" className="underline" onClick={() => variants.refetch()}>
+            Retry
+          </button>
+        </p>
+      )}
+      {variants.data && variants.data.length === 0 && (
+        <p className="mt-2 text-sm text-muted-foreground">
+          No variants yet — add size/color variants below (e.g. M / Red). Each variant tracks its
+          own stock.
+        </p>
+      )}
+      <ul className="mt-2 divide-y">
+        {(variants.data ?? []).map((v) => (
+          <li key={v.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
+            <span className="min-w-40 flex-1">
+              <span className="font-medium">{v.name}</span>
+              {v.isActive === false && (
+                <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                  inactive
+                </span>
+              )}
+              <span className="block text-xs text-muted-foreground">
+                {[v.size, v.color, v.sku, v.barcode].filter(Boolean).join(' · ') || '—'} · sale{' '}
+                {priceText(v.salePricePoisha)} · wholesale {priceText(v.wholesalePricePoisha)} ·
+                cost {priceText(v.costPricePoisha)} · low-stock {v.reorderLevel ?? 0}
+              </span>
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={updateVariant.isPending}
+              onClick={() =>
+                updateVariant.mutate({ variantId: v.id, isActive: v.isActive === false })
+              }
+            >
+              {v.isActive === false ? 'Reactivate' : 'Deactivate'}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={archiveVariant.isPending}
+              onClick={() => {
+                if (window.confirm(`Archive variant “${v.name}”?`)) archiveVariant.mutate(v.id);
+              }}
+            >
+              Archive
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <form onSubmit={onAdd} className="mt-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="space-y-1.5">
+          <Label htmlFor={`variant-name-${productId}`}>Variant name</Label>
+          <Input id={`variant-name-${productId}`} name="name" placeholder="M / Red" />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`variant-size-${productId}`}>Size</Label>
+          <Input id={`variant-size-${productId}`} name="size" placeholder="M" />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`variant-color-${productId}`}>Color</Label>
+          <Input id={`variant-color-${productId}`} name="color" placeholder="Red" />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`variant-sku-${productId}`}>SKU</Label>
+          <Input id={`variant-sku-${productId}`} name="sku" placeholder="TEE-M-RED" />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`variant-barcode-${productId}`}>Barcode</Label>
+          <Input id={`variant-barcode-${productId}`} name="barcode" placeholder="8941…" />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`variant-sale-${productId}`}>Sale price (৳)</Label>
+          <Input
+            id={`variant-sale-${productId}`}
+            name="salePrice"
+            inputMode="decimal"
+            placeholder="inherit"
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`variant-wholesale-${productId}`}>Wholesale (৳)</Label>
+          <Input
+            id={`variant-wholesale-${productId}`}
+            name="wholesalePrice"
+            inputMode="decimal"
+            placeholder="inherit"
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`variant-cost-${productId}`}>Cost price (৳)</Label>
+          <Input
+            id={`variant-cost-${productId}`}
+            name="costPrice"
+            inputMode="decimal"
+            placeholder="inherit"
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`variant-reorder-${productId}`}>Low-stock level</Label>
+          <Input
+            id={`variant-reorder-${productId}`}
+            name="reorderLevel"
+            type="number"
+            min={0}
+            defaultValue={0}
+          />
+        </div>
+        <div className="flex items-end">
+          <Button type="submit" size="sm" disabled={createVariant.isPending}>
+            {createVariant.isPending ? 'Adding…' : 'Add variant'}
+          </Button>
+        </div>
+      </form>
+    </div>
   );
 }

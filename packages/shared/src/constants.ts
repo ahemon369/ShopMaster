@@ -291,6 +291,9 @@ export const DEFAULT_BUSINESS_SETTINGS = {
   taxRatePercent: 0,
   receiptFooter: '',
   lowStockAlerts: true,
+  // Phase 8: when false (default) stock can never go below zero —
+  // adjustments, stock-out, transfers and POS sales are rejected instead.
+  allowNegativeStock: false,
 } as const;
 export interface BusinessSettings {
   currency: string;
@@ -299,4 +302,5 @@ export interface BusinessSettings {
   taxRatePercent: number;
   receiptFooter: string;
   lowStockAlerts: boolean;
+  allowNegativeStock: boolean;
 }

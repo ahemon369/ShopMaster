@@ -19,7 +19,10 @@ interface CartLine {
   variantId?: string;
   name: string;
   unitShortCode: string;
-  unitPricePoisha: number;
+  retailPoisha: number;
+  /** Falls back to retail when the product/variant has no wholesale price. */
+  wholesalePoisha: number;
+  imageUrl?: string | null;
   stockQuantity: number | null;
   trackStock: boolean;
   quantity: number;
@@ -40,6 +43,17 @@ const toPoisha = (value: string): number => {
 };
 const pct = (base: number, percent: number) => Math.round((base * percent) / 100);
 
+/** Wholesale may arrive as poisha and/or a taka string; 0/missing = use retail. */
+function wholesaleOrRetail(
+  wholesalePoisha: number | null | undefined,
+  wholesaleTaka: string | null | undefined,
+  retailPoisha: number,
+): number {
+  if (wholesalePoisha && wholesalePoisha > 0) return wholesalePoisha;
+  const fromTaka = wholesaleTaka ? Math.round(Number(wholesaleTaka) * 100) : 0;
+  return fromTaka > 0 ? fromTaka : retailPoisha;
+}
+
 export default function PosPage() {
   const ready = useProtected();
   const queryClient = useQueryClient();
@@ -50,6 +64,7 @@ export default function PosPage() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [highlight, setHighlight] = useState(0);
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [priceType, setPriceType] = useState<'RETAIL' | 'WHOLESALE'>('RETAIL');
   const [invoiceDiscount, setInvoiceDiscount] = useState('');
   const [taxRate, setTaxRate] = useState<string>('');
   const [customer, setCustomer] = useState<Customer | null>(null);
@@ -108,10 +123,14 @@ export default function PosPage() {
     enabled: ready && customerSearch.trim().length >= 2 && !customer,
   });
 
+  const unitPrice = (line: CartLine) =>
+    priceType === 'WHOLESALE' ? line.wholesalePoisha : line.retailPoisha;
+
   const totals = useMemo(() => {
-    const subtotal = cart.reduce((s, l) => s + l.unitPricePoisha * l.quantity, 0);
+    const price = (l: CartLine) => (priceType === 'WHOLESALE' ? l.wholesalePoisha : l.retailPoisha);
+    const subtotal = cart.reduce((s, l) => s + price(l) * l.quantity, 0);
     const lineDiscount = cart.reduce(
-      (s, l) => s + pct(l.unitPricePoisha * l.quantity, Number(l.discountPercent) || 0),
+      (s, l) => s + pct(price(l) * l.quantity, Number(l.discountPercent) || 0),
       0,
     );
     const invoiceDisc = Math.min(toPoisha(invoiceDiscount), subtotal - lineDiscount);
@@ -134,14 +153,17 @@ export default function PosPage() {
       due: total - paid,
       change: tendered - paid,
     };
-  }, [cart, invoiceDiscount, taxRate, payments]);
+  }, [cart, invoiceDiscount, taxRate, payments, priceType]);
 
   function addToCart(product: PosProduct, variantId?: string) {
     const variant = product.variants.find((v) => v.variantId === variantId);
     const key = `${product.productId}:${variantId ?? ''}`;
-    const unitPricePoisha = variant
-      ? Math.round(Number(variant.salePrice) * 100)
+    const retailPoisha = variant
+      ? (variant.salePricePoisha ?? Math.round(Number(variant.salePrice) * 100))
       : product.salePricePoisha;
+    const wholesalePoisha = variant
+      ? wholesaleOrRetail(variant.wholesalePricePoisha, variant.wholesalePrice, retailPoisha)
+      : wholesaleOrRetail(product.wholesalePricePoisha, product.wholesalePrice, retailPoisha);
     setCart((prev) => {
       const existing = prev.find((l) => l.key === key);
       if (existing) {
@@ -155,7 +177,9 @@ export default function PosPage() {
           variantId,
           name: variant ? `${product.name} (${variant.name})` : product.name,
           unitShortCode: product.unitShortCode,
-          unitPricePoisha,
+          retailPoisha,
+          wholesalePoisha,
+          imageUrl: product.imageUrl ?? product.images?.[0] ?? null,
           stockQuantity: product.stockQuantity,
           trackStock: product.trackStock,
           quantity: 1,
@@ -187,6 +211,7 @@ export default function PosPage() {
 
   function clearCart() {
     setCart([]);
+    setPriceType('RETAIL');
     setInvoiceDiscount('');
     setPayments({ CASH: '' });
     setReferences({});
@@ -243,6 +268,7 @@ export default function PosPage() {
           variantId: l.variantId,
           quantity: l.quantity,
           discountPercent: Number(l.discountPercent) || undefined,
+          priceType,
         })),
         invoiceDiscountAmount:
           toPoisha(invoiceDiscount) > 0 ? toPoisha(invoiceDiscount) / 100 : undefined,
@@ -318,6 +344,37 @@ export default function PosPage() {
         <div className="grid gap-4 xl:grid-cols-[1.2fr_1fr]">
           {/* ------------------------------------------------ search + cart */}
           <section className="space-y-3 rounded-xl border bg-card p-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <div
+                className="flex rounded-lg border p-0.5"
+                role="group"
+                aria-label="Price type for this sale"
+              >
+                {(['RETAIL', 'WHOLESALE'] as const).map((type) => (
+                  <button
+                    key={type}
+                    type="button"
+                    aria-pressed={priceType === type}
+                    onClick={() => {
+                      setPriceType(type);
+                      searchRef.current?.focus();
+                    }}
+                    className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors ${
+                      priceType === type
+                        ? 'bg-primary text-primary-foreground'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {type === 'RETAIL' ? 'Retail' : 'Wholesale'}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {priceType === 'WHOLESALE'
+                  ? 'Wholesale prices apply to the whole cart (retail used where no wholesale price is set).'
+                  : 'Retail prices apply to the whole cart.'}
+              </p>
+            </div>
             <div className="relative">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -359,6 +416,13 @@ export default function PosPage() {
                       onClick={() => addToCart(product)}
                       onMouseEnter={() => setHighlight(idx)}
                     >
+                      {(product.imageUrl || product.images?.[0]) && (
+                        <img
+                          src={product.imageUrl ?? product.images?.[0]}
+                          alt=""
+                          className="h-10 w-10 shrink-0 rounded-md border object-cover"
+                        />
+                      )}
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium">{product.name}</span>
                         <span className="block text-xs text-muted-foreground">
@@ -368,7 +432,17 @@ export default function PosPage() {
                             : ' · no stock tracking'}
                         </span>
                       </span>
-                      <span className="font-semibold">{taka(product.salePrice)}</span>
+                      <span className="font-semibold">
+                        {formatBDT(
+                          priceType === 'WHOLESALE'
+                            ? wholesaleOrRetail(
+                                product.wholesalePricePoisha,
+                                product.wholesalePrice,
+                                product.salePricePoisha,
+                              )
+                            : product.salePricePoisha,
+                        )}
+                      </span>
                     </button>
                     {product.variants.length > 0 ? (
                       <div className="flex flex-wrap gap-1 px-3 pb-2">
@@ -379,7 +453,16 @@ export default function PosPage() {
                             className="rounded-full border px-2 py-0.5 text-xs hover:bg-accent"
                             onClick={() => addToCart(product, v.variantId)}
                           >
-                            {v.name} · {taka(v.salePrice)}
+                            {v.name} ·{' '}
+                            {formatBDT(
+                              priceType === 'WHOLESALE'
+                                ? wholesaleOrRetail(
+                                    v.wholesalePricePoisha,
+                                    v.wholesalePrice,
+                                    v.salePricePoisha ?? Math.round(Number(v.salePrice) * 100),
+                                  )
+                                : (v.salePricePoisha ?? Math.round(Number(v.salePrice) * 100)),
+                            )}
                           </button>
                         ))}
                       </div>
@@ -401,16 +484,24 @@ export default function PosPage() {
                     line.stockQuantity !== null &&
                     line.quantity > line.stockQuantity;
                   const lineTotal =
-                    line.unitPricePoisha * line.quantity -
-                    pct(line.unitPricePoisha * line.quantity, Number(line.discountPercent) || 0);
+                    unitPrice(line) * line.quantity -
+                    pct(unitPrice(line) * line.quantity, Number(line.discountPercent) || 0);
                   return (
                     <li key={line.key} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+                      {line.imageUrl && (
+                        <img
+                          src={line.imageUrl}
+                          alt=""
+                          className="h-9 w-9 shrink-0 rounded-md border object-cover"
+                        />
+                      )}
                       <span className="min-w-40 flex-1">
                         <span className="block font-medium">{line.name}</span>
                         <span
                           className={`block text-xs ${overStock ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}
                         >
-                          {formatBDT(line.unitPricePoisha)} / {line.unitShortCode}
+                          {formatBDT(unitPrice(line))} / {line.unitShortCode}
+                          {priceType === 'WHOLESALE' ? ' · wholesale' : ''}
                           {line.trackStock ? ` · stock ${line.stockQuantity ?? 0}` : ''}
                           {overStock ? ' · exceeds stock!' : ''}
                         </span>

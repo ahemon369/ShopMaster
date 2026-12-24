@@ -480,9 +480,109 @@ balance → collect it → Dashboard totals move.
 
 Deferred: camera barcode scanning (keyboard-wedge scanners work today),
 offline POS sync (idempotency keys are already the sync contract), card /
-bKash / Nagad gateway charging (recording only), variant-level stock
-(variant price overrides work; stock stays product-level), receipt printer
+bKash / Nagad gateway charging (recording only), receipt printer
 auto-detection (browser print dialog chooses the printer).
+
+## Phase 8 — Inventory & product management (backend)
+
+Brands, product variants with their own stock, warehouses, stock in/out,
+atomic transfers, wholesale POS pricing, stock valuation, CSV
+import/export and product images by URL. Migration
+`20261224062112_phase8_inventory`.
+
+**Stock identity.** Stock is keyed by (location, product, variant):
+`variantId = null` is the product-level row, a set variant is that
+variant's own row — in `BranchStock`, `WarehouseStock` and the
+`StockMovement` ledger alike. A variant sale/adjustment/transfer touches
+ONLY the variant row and vice versa; returns/voids restock the exact
+identity sold. The ledger invariant `quantity == SUM(deltas) ==
+last balanceAfter` holds per identity. Uniqueness uses raw-SQL partial
+unique indexes (`(branchId, productId) WHERE variantId IS NULL` and
+`(branchId, productId, variantId) WHERE variantId IS NOT NULL`, same for
+warehouses) because a plain unique cannot stop duplicate NULL-variant
+rows; the shared `applyStockDelta` helper
+(`apps/api/src/common/stock-ledger.ts`) does INSERT … ON CONFLICT
+DO NOTHING + `SELECT … FOR UPDATE` inside the caller's transaction.
+Warehouse movements set `warehouseId` with `branchId = null`.
+
+**Endpoints** (all `/api/v1`, JWT + permission-guarded):
+`GET/POST /brands`, `PATCH/DELETE /brands/:id` (archive; product
+create/update accept `brandId`, list filters `?brandId=`, product
+responses include `brand`); `GET/POST /products/:id/variants`,
+`PATCH/DELETE /products/:id/variants/:variantId` (fields
+`name?/size/color/sku/barcode/salePricePoisha?/costPricePoisha?/
+wholesalePricePoisha?/reorderLevel/isActive/attributes` — size/color live
+in `attributes`, name auto-derives `"Size / Color"`, poisha overrides are
+authoritative and the legacy Decimal columns stay synced);
+`POST /products/:id/image-url` (http(s) validated, sets `imageUrl`,
+appends to `images` gallery; product DTOs also accept
+`wholesalePricePoisha/imageUrl/images`); `GET /inventory?branchId=`
+(product row first, then one row per active variant with
+`variantId/variantName/size/color` + own quantity/prices/reorder level);
+`POST /inventory/adjustments` (now `variantId?`),
+`POST /inventory/stock-in|stock-out`,
+`POST /inventory/warehouse-stock-in|warehouse-stock-out`
+(`{branchId|warehouseId, productId, variantId?, quantity, reason?,
+referenceType?, referenceId?}` → `STOCK_IN`/`STOCK_OUT` movements);
+`GET/POST/PATCH/DELETE /warehouses`, `GET /inventory/warehouse?warehouseId=`;
+`POST /inventory/transfers` (`{from:{type:BRANCH|WAREHOUSE,id},
+to:{...}, items:[{productId,variantId?,quantity}], note?}` —
+`inventory.transfer`, branch-access checked, same location 400,
+insufficient source stock rolls back everything, `TRANSFER_OUT/IN`
+movements with `referenceType=STOCK_TRANSFER`), `GET /inventory/transfers`,
+`GET /inventory/transfers/:id`; `GET /inventory/valuation?branchId=|warehouseId=`
+(neither = all locations) → `{totalCostPoisha, totalRetailPoisha,
+potentialMarginPoisha, totalUnits, itemCount, byCategory[], byLocation[]}`
+(variant cost/retail override wins over product); `GET /inventory/movements`
+filters `type/branchId/warehouseId/variantId/productId/from/to/search`
+(product name/SKU + variant SKU/name), includes product/branch/warehouse/
+variant + size/color — branch-restricted users see only their branches'
+movements (warehouse movements hidden). Permissions reuse
+`product.*` / `inventory.view|adjust|transfer` (cashier is denied
+adjust/stock-in-out/transfer/warehouse mutations).
+
+**Wholesale POS.** Sale items accept `priceType: RETAIL|WHOLESALE`
+(stored on `SaleItem.priceType`). Wholesale unit price = variant
+wholesale ?? product wholesale ?? retail; any wholesale line requires
+`sale.discount` (403 otherwise, checked in the service). POS product
+lookup now returns per-variant `stockQuantity`, `salePrice(Poisha)`,
+`wholesalePrice(Poisha)`, size/color, plus product wholesale + brand +
+image.
+
+**Negative stock.** Business setting `allowNegativeStock` (default
+`false`, in `DEFAULT_BUSINESS_SETTINGS`, validated in the settings DTO).
+When false, adjustments, stock-out, transfers and POS sales that would
+drive a balance below zero fail 422 and write nothing; when true they
+may go negative.
+
+**CSV.** `GET /products/export.csv`, `GET /products/import-template.csv`,
+`GET /inventory/export.csv` (`?branchId=`/`?warehouseId=`, omit = all
+visible locations) — `text/csv` attachments. `POST /products/import?mode=skip|update`
+(multipart field `file`, `product.create`, max 5000 rows, 10MB) with
+columns `name,sku,barcode,category,brand,unit,costPrice,salePrice,
+wholesalePrice,reorderLevel,trackStock,description,imageUrl,
+openingStock,branchCode`; prices are taka decimals → poisha;
+category/brand/unit auto-create (unit by lower-cased shortCode);
+duplicate by SKU then barcode → skip or update (non-empty cells only);
+opening stock applies on create only (`branchCode` must match a tenant
+branch, `OPENING` ledger); response `{created, updated, skipped, total,
+errors:[{row, message}]}` (header = row 1). Product export writes
+`openingStock` = current total across branches and `branchCode` only
+when stock sits in exactly one branch, so export → import into a fresh
+shop restores stock. CSV parsing is hand-rolled (quoted fields/CRLF/BOM);
+multer comes via `@nestjs/platform-express` (no extra dependency).
+
+Manual test: login → create brand + product with wholesale price → add
+XL/Red variant → adjust variant stock (product row unchanged) → create
+warehouse, stock-in, transfer warehouse → branch → POS sell variant at
+wholesale → valuation totals → export products/inventory CSV → import
+the template with a new row (skip then update mode) → movement history
+filters. Swagger: `/api/docs` (brands, products, inventory, warehouses).
+
+Deferred: image file upload / R2 (URL only), barcode label printing,
+batch/expiry lots, purchase receiving into warehouses (stock-in covers
+manual receiving), transfer approval workflow (transfers complete
+atomically).
 
 ## Status
 

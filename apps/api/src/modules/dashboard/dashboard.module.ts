@@ -630,7 +630,7 @@ export class DashboardService {
         SELECT COUNT(*) AS count
         FROM "Product" p
         CROSS JOIN "Branch" b
-        LEFT JOIN "BranchStock" bs ON bs."branchId" = b."id" AND bs."productId" = p."id"
+        LEFT JOIN "BranchStock" bs ON bs."branchId" = b."id" AND bs."productId" = p."id" AND bs."variantId" IS NULL
         WHERE p."tenantId" = ${user.tenantId} AND b."tenantId" = ${user.tenantId}
           AND b."id" IN (${branchList}) AND b."deletedAt" IS NULL
           AND p."isActive" = true AND p."deletedAt" IS NULL AND p."trackStock" = true
@@ -642,7 +642,7 @@ export class DashboardService {
                    COALESCE(bs."quantity", 0) AS quantity
             FROM "Product" p
             CROSS JOIN "Branch" b
-            LEFT JOIN "BranchStock" bs ON bs."branchId" = b."id" AND bs."productId" = p."id"
+            LEFT JOIN "BranchStock" bs ON bs."branchId" = b."id" AND bs."productId" = p."id" AND bs."variantId" IS NULL
             WHERE p."tenantId" = ${user.tenantId} AND b."tenantId" = ${user.tenantId}
               AND b."id" IN (${branchList}) AND b."deletedAt" IS NULL
               AND p."isActive" = true AND p."deletedAt" IS NULL AND p."trackStock" = true

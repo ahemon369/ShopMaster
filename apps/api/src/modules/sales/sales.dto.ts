@@ -50,6 +50,16 @@ export class SaleItemInputDto {
   quantity!: number;
 
   @ApiPropertyOptional({
+    enum: ['RETAIL', 'WHOLESALE'],
+    default: 'RETAIL',
+    description:
+      'Phase 8: WHOLESALE prices from variant wholesale ?? product wholesale ?? retail and requires sale.discount permission',
+  })
+  @IsOptional()
+  @IsEnum(['RETAIL', 'WHOLESALE'])
+  priceType?: 'RETAIL' | 'WHOLESALE';
+
+  @ApiPropertyOptional({
     example: 10,
     description: 'Line discount percent 0-100 (requires sale.discount permission)',
   })

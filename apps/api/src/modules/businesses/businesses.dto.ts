@@ -53,6 +53,15 @@ export class BusinessSettingsDto {
   @IsOptional()
   @IsBoolean()
   lowStockAlerts?: boolean;
+
+  @ApiPropertyOptional({
+    example: false,
+    description:
+      'Phase 8: allow stock to go negative (adjust/stock-out/transfer/POS). Default false.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  allowNegativeStock?: boolean;
 }
 
 class BusinessProfileFields {

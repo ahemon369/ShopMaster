@@ -73,36 +73,38 @@ model Tenant {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
-  memberships     Membership[]
-  roles           Role[]
-  branches        Branch[]
-  refreshTokens   RefreshToken[]
-  auditLogs       AuditLog[]
-  categories      Category[]
-  units           Unit[]
-  products        Product[]
-  branchStocks    BranchStock[]
-  stockMovements  StockMovement[]
-  businessType    BusinessType?    @relation(fields: [businessTypeId], references: [id], onDelete: SetNull)
-  brands          Brand[]
-  productVariants ProductVariant[]
-  warehouses      Warehouse[]
-  warehouseStocks WarehouseStock[]
-  customers       Customer[]
-  suppliers       Supplier[]
-  sales           Sale[]
-  saleItems       SaleItem[]
-  purchases       Purchase[]
-  purchaseItems   PurchaseItem[]
-  payments        Payment[]
-  expenses        Expense[]
-  employees       Employee[]
-  subscriptions   Subscription[]
-  invoices        Invoice[]
-  notifications   Notification[]
-  invitations     Invitation[]
-  counters        TenantCounter[]
-  saleReturns     SaleReturn[]
+  memberships        Membership[]
+  roles              Role[]
+  branches           Branch[]
+  refreshTokens      RefreshToken[]
+  auditLogs          AuditLog[]
+  categories         Category[]
+  units              Unit[]
+  products           Product[]
+  branchStocks       BranchStock[]
+  stockMovements     StockMovement[]
+  businessType       BusinessType?       @relation(fields: [businessTypeId], references: [id], onDelete: SetNull)
+  brands             Brand[]
+  productVariants    ProductVariant[]
+  warehouses         Warehouse[]
+  warehouseStocks    WarehouseStock[]
+  customers          Customer[]
+  suppliers          Supplier[]
+  sales              Sale[]
+  saleItems          SaleItem[]
+  purchases          Purchase[]
+  purchaseItems      PurchaseItem[]
+  payments           Payment[]
+  expenses           Expense[]
+  employees          Employee[]
+  subscriptions      Subscription[]
+  invoices           Invoice[]
+  notifications      Notification[]
+  invitations        Invitation[]
+  counters           TenantCounter[]
+  saleReturns        SaleReturn[]
+  stockTransfers     StockTransfer[]
+  stockTransferItems StockTransferItem[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -321,6 +323,9 @@ enum StockMovementType {
   RETURN_OUT
   TRANSFER_IN
   TRANSFER_OUT
+  // Phase 8 — explicit stock in/out (branch or warehouse):
+  STOCK_IN
+  STOCK_OUT
 }
 
 model Category {
@@ -360,34 +365,40 @@ model Unit {
 }
 
 model Product {
-  id              String    @id @default(cuid())
-  tenantId        String
-  categoryId      String?
-  brandId         String?
-  unitId          String
-  name            String
-  sku             String?
-  barcode         String?
-  description     String?
-  costPricePoisha Int       @default(0)
-  salePricePoisha Int       @default(0)
-  trackStock      Boolean   @default(true)
-  reorderLevel    Int       @default(0)
-  isActive        Boolean   @default(true)
-  deletedAt       DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  id                   String    @id @default(cuid())
+  tenantId             String
+  categoryId           String?
+  brandId              String?
+  unitId               String
+  name                 String
+  sku                  String?
+  barcode              String?
+  description          String?
+  costPricePoisha      Int       @default(0)
+  salePricePoisha      Int       @default(0)
+  /// Phase 8: wholesale price (integer poisha); null = fall back to retail.
+  wholesalePricePoisha Int?
+  /// Phase 8: primary image URL (external http(s)); `images` is the gallery.
+  imageUrl             String?
+  images               Json?
+  trackStock           Boolean   @default(true)
+  reorderLevel         Int       @default(0)
+  isActive             Boolean   @default(true)
+  deletedAt            DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
-  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  category        Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  brand           Brand?           @relation(fields: [brandId], references: [id], onDelete: SetNull)
-  unit            Unit             @relation(fields: [unitId], references: [id])
+  tenant          Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category        Category?           @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  brand           Brand?              @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  unit            Unit                @relation(fields: [unitId], references: [id])
   stocks          BranchStock[]
   movements       StockMovement[]
   variants        ProductVariant[]
   warehouseStocks WarehouseStock[]
   saleItems       SaleItem[]
   purchaseItems   PurchaseItem[]
+  transferItems   StockTransferItem[]
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
@@ -404,17 +415,27 @@ model BranchStock {
   tenantId  String
   branchId  String
   productId String
+  /// Phase 8: null = product-level row; set = that variant's own row.
+  /// Variant sales/adjustments touch ONLY the variant row (and vice versa).
+  variantId String?
   quantity  Int      @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch  Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch  Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
 
-  @@unique([branchId, productId])
+  // Uniqueness is enforced by raw-SQL PARTIAL unique indexes in the Phase 8
+  // migration — a plain @@unique([branchId, productId, variantId]) cannot
+  // stop duplicate rows when variantId IS NULL (Postgres NULLs are distinct):
+  //   (branchId, productId)            WHERE variantId IS NULL
+  //   (branchId, productId, variantId) WHERE variantId IS NOT NULL
+  @@index([branchId, productId, variantId])
   @@index([tenantId, branchId])
   @@index([tenantId, productId])
+  @@index([tenantId, variantId])
 }
 
 /// Append-only stock ledger. Rows are never updated or deleted by the API;
@@ -423,8 +444,13 @@ model BranchStock {
 model StockMovement {
   id                    String            @id @default(cuid())
   tenantId              String
-  branchId              String
+  /// Phase 8: exactly one of branchId / warehouseId is set per movement.
+  branchId              String?
+  warehouseId           String?
   productId             String
+  /// Phase 8: null = product-level ledger; set = that variant's ledger.
+  /// Invariant holds per (location, product, variant) triple.
+  variantId             String?
   type                  StockMovementType
   quantityDelta         Int
   balanceAfter          Int
@@ -435,12 +461,16 @@ model StockMovement {
   createdByMembershipId String
   createdAt             DateTime          @default(now())
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch  Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch    Branch?         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  warehouse Warehouse?      @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  product   Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant   ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, branchId, productId, createdAt])
+  @@index([tenantId, warehouseId, productId, createdAt])
   @@index([tenantId, productId, createdAt])
+  @@index([tenantId, variantId, createdAt])
   @@index([tenantId, createdAt])
 }
 
@@ -566,25 +596,35 @@ model Brand {
 /// Sellable variation of a product (size/colour/pack). Price fields are
 /// optional overrides; when null the parent Product poisha prices apply.
 model ProductVariant {
-  id           String    @id @default(cuid())
-  tenantId     String
-  productId    String
-  name         String
-  sku          String?
-  barcode      String?
-  attributes   Json?
-  costPrice    Decimal?  @db.Decimal(14, 2)
-  salePrice    Decimal?  @db.Decimal(14, 2)
-  reorderLevel Int       @default(0)
-  isActive     Boolean   @default(true)
-  deletedAt    DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id                   String    @id @default(cuid())
+  tenantId             String
+  productId            String
+  name                 String
+  sku                  String?
+  barcode              String?
+  attributes           Json?
+  costPrice            Decimal?  @db.Decimal(14, 2)
+  salePrice            Decimal?  @db.Decimal(14, 2)
+  wholesalePrice       Decimal?  @db.Decimal(14, 2)
+  /// Phase 8: exact integer-poisha overrides (source of truth when set;
+  /// the Decimal columns above are kept synced = poisha / 100).
+  costPricePoisha      Int?
+  salePricePoisha      Int?
+  wholesalePricePoisha Int?
+  reorderLevel         Int       @default(0)
+  isActive             Boolean   @default(true)
+  deletedAt            DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  product       Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
-  saleItems     SaleItem[]
-  purchaseItems PurchaseItem[]
+  tenant          Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  product         Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  saleItems       SaleItem[]
+  purchaseItems   PurchaseItem[]
+  branchStocks    BranchStock[]
+  warehouseStocks WarehouseStock[]
+  movements       StockMovement[]
+  transferItems   StockTransferItem[]
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
@@ -611,6 +651,7 @@ model Warehouse {
   branch    Branch?          @relation(fields: [branchId], references: [id], onDelete: SetNull)
   stocks    WarehouseStock[]
   purchases Purchase[]
+  movements StockMovement[]
 
   @@unique([tenantId, code])
   @@index([tenantId, isActive])
@@ -623,17 +664,24 @@ model WarehouseStock {
   tenantId    String
   warehouseId String
   productId   String
+  /// Phase 8: null = product-level row; set = that variant's own row.
+  variantId   String?
   quantity    Int      @default(0)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  warehouse Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
-  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  warehouse Warehouse       @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  product   Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant   ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
 
-  @@unique([warehouseId, productId])
+  // Partial unique indexes (raw SQL in Phase 8 migration), same rationale
+  // as BranchStock: (warehouseId, productId) WHERE variantId IS NULL and
+  // (warehouseId, productId, variantId) WHERE variantId IS NOT NULL.
+  @@index([warehouseId, productId, variantId])
   @@index([tenantId, warehouseId])
   @@index([tenantId, productId])
+  @@index([tenantId, variantId])
 }
 
 model Customer {
@@ -689,40 +737,40 @@ model Supplier {
 /// One POS/credit sale at a branch. idempotencyKey is the client-generated
 /// UUID from offline POS so a retried sync can never double-post a sale.
 model Sale {
-  id                  String        @id @default(cuid())
-  tenantId            String
-  branchId            String
-  customerId          String?
-  cashierMembershipId String?
-  invoiceNo           String
-  status              SaleStatus    @default(COMPLETED)
-  paymentStatus       PaymentStatus @default(UNPAID)
-  subtotal            Decimal       @default(0) @db.Decimal(14, 2)
-  discountAmount      Decimal       @default(0) @db.Decimal(14, 2)
-  taxAmount           Decimal       @default(0) @db.Decimal(14, 2)
-  totalAmount         Decimal       @default(0) @db.Decimal(14, 2)
-  paidAmount          Decimal       @default(0) @db.Decimal(14, 2)
-  dueAmount           Decimal       @default(0) @db.Decimal(14, 2)
-  note                String?
-  idempotencyKey      String?
+  id                     String        @id @default(cuid())
+  tenantId               String
+  branchId               String
+  customerId             String?
+  cashierMembershipId    String?
+  invoiceNo              String
+  status                 SaleStatus    @default(COMPLETED)
+  paymentStatus          PaymentStatus @default(UNPAID)
+  subtotal               Decimal       @default(0) @db.Decimal(14, 2)
+  discountAmount         Decimal       @default(0) @db.Decimal(14, 2)
+  taxAmount              Decimal       @default(0) @db.Decimal(14, 2)
+  totalAmount            Decimal       @default(0) @db.Decimal(14, 2)
+  paidAmount             Decimal       @default(0) @db.Decimal(14, 2)
+  dueAmount              Decimal       @default(0) @db.Decimal(14, 2)
+  note                   String?
+  idempotencyKey         String?
   /// SHA-256 of the canonical create-sale payload; same key + different
   /// payload is a 409 (Phase 7 duplicate-sale prevention).
   idempotencyPayloadHash String?
   /// VAT/tax rate applied at sale time (settings snapshot / override).
-  taxRatePercent      Decimal       @default(0) @db.Decimal(5, 2)
+  taxRatePercent         Decimal       @default(0) @db.Decimal(5, 2)
   /// Cash change handed back (overpay is never recorded as a payment).
-  changeAmount        Decimal       @default(0) @db.Decimal(14, 2)
+  changeAmount           Decimal       @default(0) @db.Decimal(14, 2)
   /// Cumulative value of accepted returns against this sale.
-  returnedAmount      Decimal       @default(0) @db.Decimal(14, 2)
-  soldAt              DateTime      @default(now())
-  deletedAt           DateTime?
-  createdAt           DateTime      @default(now())
-  updatedAt           DateTime      @updatedAt
+  returnedAmount         Decimal       @default(0) @db.Decimal(14, 2)
+  soldAt                 DateTime      @default(now())
+  deletedAt              DateTime?
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
 
-  tenant   Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch   Branch      @relation(fields: [branchId], references: [id])
-  customer Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  cashier  Membership? @relation("SaleCashier", fields: [cashierMembershipId], references: [id], onDelete: SetNull)
+  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch   Branch       @relation(fields: [branchId], references: [id])
+  customer Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  cashier  Membership?  @relation("SaleCashier", fields: [cashierMembershipId], references: [id], onDelete: SetNull)
   items    SaleItem[]
   payments Payment[]
   invoice  Invoice?
@@ -737,21 +785,29 @@ model Sale {
   @@index([tenantId, deletedAt])
 }
 
+enum SalePriceType {
+  RETAIL
+  WHOLESALE
+}
+
 model SaleItem {
-  id             String   @id @default(cuid())
-  tenantId       String
-  saleId         String
-  productId      String
-  variantId      String?
-  productName    String
-  quantity       Int
-  returnedQuantity Int    @default(0)
-  unitPrice      Decimal  @db.Decimal(14, 2)
-  costPrice      Decimal  @default(0) @db.Decimal(14, 2)
-  discountAmount Decimal  @default(0) @db.Decimal(14, 2)
-  lineTotal      Decimal  @db.Decimal(14, 2)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id               String        @id @default(cuid())
+  tenantId         String
+  saleId           String
+  productId        String
+  variantId        String?
+  productName      String
+  quantity         Int
+  /// Phase 8: wholesale lines price from variant/product wholesale price
+  /// and require the sale.discount permission at checkout.
+  priceType        SalePriceType @default(RETAIL)
+  returnedQuantity Int           @default(0)
+  unitPrice        Decimal       @db.Decimal(14, 2)
+  costPrice        Decimal       @default(0) @db.Decimal(14, 2)
+  discountAmount   Decimal       @default(0) @db.Decimal(14, 2)
+  lineTotal        Decimal       @db.Decimal(14, 2)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
 
   tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   sale    Sale            @relation(fields: [saleId], references: [id], onDelete: Cascade)
@@ -1102,4 +1158,66 @@ model SaleReturn {
 
   @@index([tenantId, saleId, createdAt])
   @@index([tenantId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Phase 8 — inventory & product management (brands/variants/warehouses/
+// transfers/valuation/CSV). Stock ledger invariant now holds per
+// (branch|warehouse, product, variant) — null variant is its own ledger.
+// ---------------------------------------------------------------------------
+
+enum StockLocationType {
+  BRANCH
+  WAREHOUSE
+}
+
+enum StockTransferStatus {
+  COMPLETED
+  CANCELLED
+}
+
+/// One atomic stock transfer between two locations (branch/warehouse in any
+/// combination). fromId/toId are scalar ids (interpreted via fromType/toType)
+/// so history survives location archival; both sides are tenant-validated in
+/// the service before the transaction. Ledger rows: TRANSFER_OUT at the
+/// source + TRANSFER_IN at the destination, referenceType='STOCK_TRANSFER',
+/// referenceId=this id. Insufficient source stock rolls everything back.
+model StockTransfer {
+  id                    String              @id @default(cuid())
+  tenantId              String
+  fromType              StockLocationType
+  fromId                String
+  toType                StockLocationType
+  toId                  String
+  status                StockTransferStatus @default(COMPLETED)
+  note                  String?
+  // Scalar (no FK) so history survives membership removal.
+  createdByMembershipId String
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  tenant Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  items  StockTransferItem[]
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, fromType, fromId])
+  @@index([tenantId, toType, toId])
+}
+
+model StockTransferItem {
+  id         String   @id @default(cuid())
+  tenantId   String
+  transferId String
+  productId  String
+  variantId  String?
+  quantity   Int
+  createdAt  DateTime @default(now())
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  transfer StockTransfer   @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  product  Product         @relation(fields: [productId], references: [id])
+  variant  ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, transferId])
+  @@index([tenantId, productId])
 }

@@ -62,7 +62,7 @@ export class BusinessesController {
     description:
       'Logo is a URL string for now (upload/R2 deferred); empty string clears it. ' +
       'Settings keys are validated (currency/timezone/invoicePrefix/taxRatePercent/' +
-      'receiptFooter/lowStockAlerts).',
+      'receiptFooter/lowStockAlerts/allowNegativeStock).',
   })
   updateCurrent(
     @CurrentUser() user: AuthenticatedUser,

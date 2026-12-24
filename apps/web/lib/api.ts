@@ -74,6 +74,61 @@ async function request<T>(path: string, init: RequestInit = {}, auth = false): P
   return body as T;
 }
 
+/** Authenticated CSV download: fetch as blob (token never goes in a URL),
+ * then trigger a browser download. Filename from Content-Disposition. */
+async function downloadCsv(path: string, fallbackName: string): Promise<void> {
+  const token = useSessionStore.getState().accessToken;
+  const res = await fetch(`${env.NEXT_PUBLIC_API_URL}${path}`, {
+    method: 'GET',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as {
+      error?: { message?: string; details?: string[] };
+    } | null;
+    throw new ApiError(
+      body?.error?.details?.join(', ') || body?.error?.message || `Download failed (${res.status})`,
+      res.status,
+    );
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
+  const filename = match?.[1] ? decodeURIComponent(match[1]) : fallbackName;
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** Multipart CSV import — no manual Content-Type, the browser sets the boundary. */
+async function importProductsCsv(file: File, mode: 'skip' | 'update'): Promise<ImportReport> {
+  const token = useSessionStore.getState().accessToken;
+  const form = new FormData();
+  form.append('file', file);
+  const res = await fetch(`${env.NEXT_PUBLIC_API_URL}/products/import?mode=${mode}`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    credentials: 'include',
+    body: form,
+  });
+  const body = (await res.json().catch(() => null)) as
+    ImportReport | { error?: { message?: string; details?: string[] } } | null;
+  if (!res.ok) {
+    const err = (body as { error?: { message?: string; details?: string[] } } | null)?.error;
+    throw new ApiError(
+      err?.details?.join(', ') || err?.message || `Import failed (${res.status})`,
+      res.status,
+    );
+  }
+  return body as ImportReport;
+}
+
 function storeSession(auth: AuthResponse): AuthResponse {
   useSessionStore.getState().setSession(auth.accessToken, auth.tenant.id);
   return auth;
@@ -191,10 +246,11 @@ export const api = {
 
   units: () => request<Unit[]>('/units', { method: 'GET' }, true),
 
-  products: (params: { search?: string; categoryId?: string } = {}) => {
+  products: (params: { search?: string; categoryId?: string; brandId?: string } = {}) => {
     const qs = new URLSearchParams();
     if (params.search) qs.set('search', params.search);
     if (params.categoryId) qs.set('categoryId', params.categoryId);
+    if (params.brandId) qs.set('brandId', params.brandId);
     qs.set('pageSize', '100');
     return request<{ items: Product[]; total: number }>(
       `/products?${qs.toString()}`,
@@ -369,6 +425,117 @@ export const api = {
       customer: CustomerDetail;
       allocations: { saleId: string; invoiceNo: string; amount: string }[];
     }>(`/customers/${id}/payments`, { method: 'POST', body: JSON.stringify(input) }, true),
+
+  // ------------------------------------- Phase 8 brands/variants/inventory
+  brands: () => request<Brand[]>('/brands', { method: 'GET' }, true),
+  createBrand: (input: { name: string; description?: string }) =>
+    request<Brand>('/brands', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateBrand: (id: string, input: { name?: string; description?: string; isActive?: boolean }) =>
+    request<Brand>(`/brands/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  archiveBrand: (id: string) => request(`/brands/${id}`, { method: 'DELETE' }, true),
+
+  updateProduct: (id: string, input: Partial<CreateProductInput> & { isActive?: boolean }) =>
+    request<Product>(`/products/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+
+  productVariants: (productId: string) =>
+    request<ProductVariant[] | { items: ProductVariant[] }>(
+      `/products/${productId}/variants`,
+      { method: 'GET' },
+      true,
+    ).then((r) => (Array.isArray(r) ? r : (r.items ?? []))),
+  createVariant: (productId: string, input: VariantInput) =>
+    request<ProductVariant>(
+      `/products/${productId}/variants`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  updateVariant: (productId: string, variantId: string, input: Partial<VariantInput>) =>
+    request<ProductVariant>(
+      `/products/${productId}/variants/${variantId}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
+  archiveVariant: (productId: string, variantId: string) =>
+    request(`/products/${productId}/variants/${variantId}`, { method: 'DELETE' }, true),
+
+  warehouses: () =>
+    request<Warehouse[] | { items: Warehouse[] }>('/warehouses', { method: 'GET' }, true).then(
+      (r) => (Array.isArray(r) ? r : (r.items ?? [])),
+    ),
+  createWarehouse: (input: { name: string; code?: string; address?: string; phone?: string }) =>
+    request<Warehouse>('/warehouses', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateWarehouse: (
+    id: string,
+    input: { name?: string; code?: string; address?: string; phone?: string; isActive?: boolean },
+  ) =>
+    request<Warehouse>(`/warehouses/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  archiveWarehouse: (id: string) => request(`/warehouses/${id}`, { method: 'DELETE' }, true),
+
+  warehouseInventory: (warehouseId: string) =>
+    request<WarehouseInventoryResponse>(
+      `/inventory/warehouse?warehouseId=${encodeURIComponent(warehouseId)}`,
+      { method: 'GET' },
+      true,
+    ),
+
+  stockIn: (input: StockMovementInput & { branchId: string }) =>
+    request('/inventory/stock-in', { method: 'POST', body: JSON.stringify(input) }, true),
+  stockOut: (input: StockMovementInput & { branchId: string }) =>
+    request('/inventory/stock-out', { method: 'POST', body: JSON.stringify(input) }, true),
+  warehouseStockIn: (input: StockMovementInput & { warehouseId: string }) =>
+    request('/inventory/warehouse-stock-in', { method: 'POST', body: JSON.stringify(input) }, true),
+  warehouseStockOut: (input: StockMovementInput & { warehouseId: string }) =>
+    request(
+      '/inventory/warehouse-stock-out',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+
+  transfers: () =>
+    request<StockTransfer[] | { items: StockTransfer[]; total?: number }>(
+      '/inventory/transfers',
+      { method: 'GET' },
+      true,
+    ).then((r) => (Array.isArray(r) ? r : (r.items ?? []))),
+  createTransfer: (input: CreateTransferInput) =>
+    request<StockTransfer>(
+      '/inventory/transfers',
+      {
+        method: 'POST',
+        // Backend enum is uppercase BRANCH|WAREHOUSE; UI uses lowercase.
+        body: JSON.stringify({
+          ...input,
+          from: { type: input.from.type.toUpperCase(), id: input.from.id },
+          to: { type: input.to.type.toUpperCase(), id: input.to.id },
+        }),
+      },
+      true,
+    ),
+
+  inventoryValuation: (params: { branchId?: string; warehouseId?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.branchId) qs.set('branchId', params.branchId);
+    if (params.warehouseId) qs.set('warehouseId', params.warehouseId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<InventoryValuation>(`/inventory/valuation${suffix}`, { method: 'GET' }, true);
+  },
+
+  stockMovements: (params: MovementParams = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params))
+      if (v !== undefined && v !== '') qs.set(k, String(v));
+    return request<MovementsResponse>(
+      `/inventory/movements?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+
+  exportProductsCsv: () => downloadCsv('/products/export.csv', 'products.csv'),
+  exportInventoryCsv: () => downloadCsv('/inventory/export.csv', 'inventory.csv'),
+  downloadImportTemplate: () =>
+    downloadCsv('/products/import-template.csv', 'products-import-template.csv'),
+  importProductsCsv,
 };
 
 export type DashboardPreset = 'today' | 'yesterday' | 'last7' | 'last30' | 'custom';
@@ -531,24 +698,33 @@ export interface Product {
   sku: string | null;
   barcode: string | null;
   categoryId: string | null;
+  brandId?: string | null;
   unitId: string;
   costPricePoisha: number;
   salePricePoisha: number;
+  wholesalePricePoisha?: number | null;
+  imageUrl?: string | null;
+  images?: string[] | null;
   trackStock: boolean;
   reorderLevel: number;
   isActive: boolean;
   category: { id: string; name: string } | null;
+  brand?: { id: string; name: string } | null;
   unit: { id: string; name: string; shortCode: string };
 }
 
 export interface CreateProductInput {
   name: string;
   categoryId?: string;
+  brandId?: string;
   unitId: string;
   sku?: string;
   barcode?: string;
   costPricePoisha: number;
   salePricePoisha: number;
+  wholesalePricePoisha?: number;
+  imageUrl?: string;
+  images?: string[];
   reorderLevel: number;
   branchId?: string;
   openingQuantity?: number;
@@ -557,12 +733,22 @@ export interface CreateProductInput {
 export interface InventoryItem {
   productId: string;
   name: string;
+  productName?: string | null;
   sku: string | null;
+  barcode?: string | null;
   unitShortCode: string;
   reorderLevel: number;
-  branchId: string;
+  branchId?: string;
+  warehouseId?: string;
+  variantId?: string | null;
+  variantName?: string | null;
+  size?: string | null;
+  color?: string | null;
   quantity: number;
   lowStock: boolean;
+  costPricePoisha?: number | null;
+  salePricePoisha?: number | null;
+  imageUrl?: string | null;
 }
 
 export interface InventoryResponse {
@@ -596,6 +782,8 @@ export interface BusinessSettings {
   taxRatePercent: number;
   receiptFooter: string;
   lowStockAlerts: boolean;
+  /** Phase 8: allow POS/stock-out to take quantity below zero. */
+  allowNegativeStock?: boolean;
 }
 
 export interface BusinessProfile {
@@ -691,6 +879,9 @@ export interface PosProductVariant {
   sku: string | null;
   barcode: string | null;
   salePrice: string;
+  wholesalePrice?: string | null;
+  wholesalePricePoisha?: number | null;
+  salePricePoisha?: number | null;
 }
 export interface PosProduct {
   productId: string;
@@ -701,6 +892,10 @@ export interface PosProduct {
   unitShortCode: string;
   salePricePoisha: number;
   salePrice: string;
+  wholesalePricePoisha?: number | null;
+  wholesalePrice?: string | null;
+  imageUrl?: string | null;
+  images?: string[] | null;
   trackStock: boolean;
   reorderLevel: number;
   stockQuantity: number | null;
@@ -711,7 +906,13 @@ export interface PosProduct {
 export interface CreateSaleInput {
   branchId: string;
   customerId?: string;
-  items: { productId: string; variantId?: string; quantity: number; discountPercent?: number }[];
+  items: {
+    productId: string;
+    variantId?: string;
+    quantity: number;
+    discountPercent?: number;
+    priceType?: 'RETAIL' | 'WHOLESALE';
+  }[];
   invoiceDiscountPercent?: number;
   invoiceDiscountAmount?: number;
   taxRatePercent?: number;
@@ -831,4 +1032,171 @@ export interface Customer {
 export interface CustomerDetail extends Customer {
   recentSales: SaleListItem[];
   recentPayments: SalePaymentDetail[];
+}
+
+// ------------------------------------------------ Phase 8 inventory types
+export interface Brand {
+  id: string;
+  name: string;
+  description?: string | null;
+  isActive?: boolean;
+  _count?: { products: number };
+}
+
+export interface ProductVariant {
+  id: string;
+  productId: string;
+  name: string;
+  size?: string | null;
+  color?: string | null;
+  sku?: string | null;
+  barcode?: string | null;
+  salePricePoisha?: number | null;
+  costPricePoisha?: number | null;
+  wholesalePricePoisha?: number | null;
+  reorderLevel?: number;
+  isActive?: boolean;
+}
+
+export interface VariantInput {
+  name: string;
+  size?: string;
+  color?: string;
+  sku?: string;
+  barcode?: string;
+  salePricePoisha?: number;
+  costPricePoisha?: number;
+  wholesalePricePoisha?: number;
+  reorderLevel?: number;
+  isActive?: boolean;
+}
+
+export interface Warehouse {
+  id: string;
+  name: string;
+  code?: string | null;
+  address?: string | null;
+  phone?: string | null;
+  isActive?: boolean;
+  createdAt?: string;
+}
+
+export interface WarehouseInventoryResponse {
+  warehouse?: { id: string; name: string; code?: string | null };
+  items: InventoryItem[];
+}
+
+export interface StockMovementInput {
+  productId: string;
+  variantId?: string;
+  quantity: number;
+  reason?: string;
+}
+
+export type LocationRef = { type: 'branch' | 'warehouse'; id: string };
+
+export interface CreateTransferInput {
+  from: LocationRef;
+  to: LocationRef;
+  items: { productId: string; variantId?: string; quantity: number }[];
+  note?: string;
+}
+
+/** Transfer list shape is read defensively (nested from/to or flat fields). */
+export interface StockTransfer {
+  id: string;
+  status?: string;
+  note?: string | null;
+  createdAt?: string;
+  from?: { type?: string; id?: string; name?: string } | null;
+  to?: { type?: string; id?: string; name?: string } | null;
+  fromType?: string;
+  fromId?: string;
+  fromName?: string | null;
+  toType?: string;
+  toId?: string;
+  toName?: string | null;
+  items?: {
+    productId: string;
+    variantId?: string | null;
+    productName?: string;
+    name?: string;
+    variantName?: string | null;
+    quantity: number;
+  }[];
+}
+
+export interface ValuationGroup {
+  id?: string;
+  name?: string;
+  categoryId?: string | null;
+  categoryName?: string | null;
+  locationId?: string;
+  locationName?: string;
+  locationType?: string;
+  type?: string;
+  totalCostPoisha?: number;
+  totalRetailPoisha?: number;
+  potentialMarginPoisha?: number;
+  totalUnits?: number;
+  itemCount?: number;
+}
+
+export interface InventoryValuation {
+  totalCostPoisha: number;
+  totalRetailPoisha: number;
+  potentialMarginPoisha: number;
+  totalUnits: number;
+  itemCount: number;
+  byCategory?: ValuationGroup[];
+  byLocation?: ValuationGroup[];
+}
+
+export interface MovementParams {
+  type?: string;
+  productId?: string;
+  branchId?: string;
+  warehouseId?: string;
+  from?: string;
+  to?: string;
+  search?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+/** Movement rows are read defensively (flat or nested product/location). */
+export interface StockMovement {
+  id: string;
+  type: string;
+  productId?: string;
+  productName?: string | null;
+  name?: string | null;
+  product?: { id: string; name: string; sku?: string | null } | null;
+  variantId?: string | null;
+  variantName?: string | null;
+  variant?: { id: string; name: string } | null;
+  quantity?: number;
+  quantityDelta?: number;
+  balanceAfter?: number | null;
+  reason?: string | null;
+  note?: string | null;
+  branchId?: string | null;
+  warehouseId?: string | null;
+  branch?: { id: string; name: string } | null;
+  warehouse?: { id: string; name: string } | null;
+  createdAt: string;
+}
+
+export interface MovementsResponse {
+  items: StockMovement[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface ImportReport {
+  created: number;
+  updated: number;
+  skipped: number;
+  errors: { row: number; message: string }[];
 }

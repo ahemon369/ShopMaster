@@ -9,6 +9,7 @@ import {
 import { DEFAULT_BUSINESS_SETTINGS, type BusinessSettings } from '@shopmaster/shared';
 import { createHash } from 'node:crypto';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
+import { applyStockDelta } from '../../common/stock-ledger';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
@@ -197,13 +198,16 @@ export class SalesService {
       include: {
         unit: { select: { shortCode: true } },
         category: { select: { id: true, name: true } },
+        brand: { select: { id: true, name: true } },
         variants: { where: { isActive: true, deletedAt: null }, orderBy: { name: 'asc' } },
       },
     });
     const stocks = await db.branchStock.findMany({
       where: { branchId: query.branchId, productId: { in: products.map((p) => p.id) } },
     });
-    const qty = new Map(stocks.map((s) => [s.productId, s.quantity]));
+    // Phase 8: stock identity is (product, variant); null variant is the
+    // product-level row. Variant rows never inflate the product quantity.
+    const qty = new Map(stocks.map((s) => [`${s.productId}|${s.variantId ?? ''}`, s.quantity]));
     const rank = (p: (typeof products)[number]) =>
       search && (p.barcode === search || p.sku === search) ? 0 : 1;
     return {
@@ -217,21 +221,47 @@ export class SalesService {
           sku: p.sku,
           barcode: p.barcode,
           category: p.category,
+          brand: p.brand,
+          imageUrl: p.imageUrl,
           unitShortCode: p.unit.shortCode,
           salePricePoisha: p.salePricePoisha,
           salePrice: dec(p.salePricePoisha),
+          wholesalePricePoisha: p.wholesalePricePoisha,
+          wholesalePrice:
+            p.wholesalePricePoisha != null ? dec(p.wholesalePricePoisha) : dec(p.salePricePoisha),
           trackStock: p.trackStock,
           reorderLevel: p.reorderLevel,
-          stockQuantity: p.trackStock ? (qty.get(p.id) ?? 0) : null,
+          stockQuantity: p.trackStock ? (qty.get(`${p.id}|`) ?? 0) : null,
           exactMatch: rank(p) === 0 && !!search,
-          variants: p.variants.map((v) => ({
-            variantId: v.id,
-            name: v.name,
-            sku: v.sku,
-            barcode: v.barcode,
-            salePrice:
-              v.salePrice != null ? Number(v.salePrice).toFixed(2) : dec(p.salePricePoisha),
-          })),
+          variants: p.variants.map((v) => {
+            const attrs =
+              v.attributes && typeof v.attributes === 'object'
+                ? (v.attributes as Record<string, unknown>)
+                : {};
+            const salePoisha =
+              v.salePricePoisha ??
+              (v.salePrice != null ? poishaOf(v.salePrice) : p.salePricePoisha);
+            const wholesalePoisha =
+              v.wholesalePricePoisha ??
+              (v.wholesalePrice != null ? poishaOf(v.wholesalePrice) : null) ??
+              p.wholesalePricePoisha ??
+              salePoisha;
+            return {
+              variantId: v.id,
+              name: v.name,
+              size: typeof attrs.size === 'string' ? attrs.size : null,
+              color: typeof attrs.color === 'string' ? attrs.color : null,
+              sku: v.sku,
+              barcode: v.barcode,
+              attributes: v.attributes,
+              salePricePoisha: salePoisha,
+              salePrice: dec(salePoisha),
+              wholesalePricePoisha: wholesalePoisha,
+              wholesalePrice: dec(wholesalePoisha),
+              reorderLevel: v.reorderLevel,
+              stockQuantity: p.trackStock ? (qty.get(`${p.id}|${v.id}`) ?? 0) : null,
+            };
+          }),
         })),
     };
   }
@@ -254,6 +284,13 @@ export class SalesService {
       dto.items.some((i) => (i.discountPercent ?? 0) > 0);
     if (hasDiscount && !user.permissions.includes('sale.discount')) {
       throw new ForbiddenException('You do not have permission to give discounts');
+    }
+    // Phase 8: wholesale pricing is a discount-class privilege.
+    if (
+      dto.items.some((i) => i.priceType === 'WHOLESALE') &&
+      !user.permissions.includes('sale.discount')
+    ) {
+      throw new ForbiddenException('You do not have permission to sell at wholesale prices');
     }
     const payloadHash = createHash('sha256')
       .update(JSON.stringify({ ...dto, idempotencyKey: undefined }))
@@ -308,23 +345,43 @@ export class SalesService {
     // ---- Server-side pricing (integer poisha) ----
     const lines = dto.items.map((item) => {
       const product = productById.get(item.productId)!;
-      let unitPricePoisha = product.salePricePoisha;
+      const priceType = item.priceType ?? 'RETAIL';
+      let retailPoisha = product.salePricePoisha;
+      let wholesalePoisha: number | null = product.wholesalePricePoisha;
       let costPricePoisha = product.costPricePoisha;
       let variantName: string | null = null;
+      let variantReorderLevel: number | null = null;
       if (item.variantId) {
         const variant = product.variants.find((v) => v.id === item.variantId);
         if (!variant || !variant.isActive || variant.deletedAt) {
           throw new NotFoundException(`Variant not found for product ${product.name}`);
         }
         variantName = variant.name;
-        if (variant.salePrice != null) unitPricePoisha = poishaOf(variant.salePrice);
-        if (variant.costPrice != null) costPricePoisha = poishaOf(variant.costPrice);
+        variantReorderLevel = variant.reorderLevel;
+        // Poisha override is authoritative; legacy Decimal is the fallback.
+        const vSale =
+          variant.salePricePoisha ??
+          (variant.salePrice != null ? poishaOf(variant.salePrice) : null);
+        if (vSale != null) retailPoisha = vSale;
+        const vWholesale =
+          variant.wholesalePricePoisha ??
+          (variant.wholesalePrice != null ? poishaOf(variant.wholesalePrice) : null);
+        if (vWholesale != null) wholesalePoisha = vWholesale;
+        const vCost =
+          variant.costPricePoisha ??
+          (variant.costPrice != null ? poishaOf(variant.costPrice) : null);
+        if (vCost != null) costPricePoisha = vCost;
       }
+      // Wholesale chain: variant wholesale ?? product wholesale ?? retail.
+      const unitPricePoisha =
+        priceType === 'WHOLESALE' ? (wholesalePoisha ?? retailPoisha) : retailPoisha;
       const gross = unitPricePoisha * item.quantity;
       const lineDiscount = pctOf(gross, item.discountPercent ?? 0);
       return {
         product,
         variantId: item.variantId ?? null,
+        variantReorderLevel,
+        priceType,
         productName: variantName ? `${product.name} (${variantName})` : product.name,
         quantity: item.quantity,
         unitPricePoisha,
@@ -379,12 +436,32 @@ export class SalesService {
     }
     const paymentStatus = due === 0 ? 'PAID' : paid > 0 ? 'PARTIALLY_PAID' : 'UNPAID';
 
-    // Aggregate tracked stock need per product (branch-specific).
-    const stockNeed = new Map<string, number>();
-    for (const line of lines) {
-      if (line.product.trackStock) {
-        stockNeed.set(line.product.id, (stockNeed.get(line.product.id) ?? 0) + line.quantity);
+    // Aggregate tracked stock need per (product, variant) identity
+    // (branch-specific). A variant line deducts ONLY the variant row; a
+    // product-level line deducts ONLY the null-variant row (Phase 8).
+    const stockNeed = new Map<
+      string,
+      {
+        productId: string;
+        variantId: string | null;
+        name: string;
+        reorderLevel: number;
+        qty: number;
       }
+    >();
+    for (const line of lines) {
+      if (!line.product.trackStock) continue;
+      const key = `${line.product.id}|${line.variantId ?? ''}`;
+      const prev = stockNeed.get(key);
+      if (prev) prev.qty += line.quantity;
+      else
+        stockNeed.set(key, {
+          productId: line.product.id,
+          variantId: line.variantId,
+          name: line.productName,
+          reorderLevel: line.variantReorderLevel ?? line.product.reorderLevel,
+          qty: line.quantity,
+        });
     }
 
     try {
@@ -439,38 +516,26 @@ export class SalesService {
         // Atomic branch stock deduction (sorted locks = no deadlock).
         const movements: {
           productId: string;
+          variantId: string | null;
           name: string;
           reorderLevel: number;
           before: number;
           after: number;
           qty: number;
         }[] = [];
-        for (const productId of [...stockNeed.keys()].sort()) {
-          const qty = stockNeed.get(productId)!;
-          const product = productById.get(productId)!;
-          const stock = await tx.branchStock.upsert({
-            where: { branchId_productId: { branchId: branch.id, productId } },
-            create: { tenantId: user.tenantId, branchId: branch.id, productId, quantity: 0 },
-            update: {},
+        for (const key of [...stockNeed.keys()].sort()) {
+          const need = stockNeed.get(key)!;
+          const { before, after } = await applyStockDelta(tx, {
+            tenantId: user.tenantId,
+            location: { branchId: branch.id },
+            productId: need.productId,
+            variantId: need.variantId,
+            delta: -need.qty,
+            // Phase 8: settings.allowNegativeStock (default false).
+            allowNegative: settings.allowNegativeStock === true,
+            label: `${need.name} at ${branch.name}`,
           });
-          const locked = await tx.$queryRaw<{ quantity: number }[]>`
-            SELECT "quantity" FROM "BranchStock" WHERE "id" = ${stock.id} FOR UPDATE`;
-          const before = locked[0]?.quantity ?? stock.quantity;
-          if (before < qty) {
-            throw new UnprocessableEntityException(
-              `Insufficient stock at ${branch.name} for ${product.name}: have ${before}, need ${qty}`,
-            );
-          }
-          const after = before - qty;
-          await tx.branchStock.update({ where: { id: stock.id }, data: { quantity: after } });
-          movements.push({
-            productId,
-            name: product.name,
-            reorderLevel: product.reorderLevel,
-            before,
-            after,
-            qty,
-          });
+          movements.push({ ...need, before, after });
         }
 
         const sale = await tx.sale.create({
@@ -499,6 +564,7 @@ export class SalesService {
                 productId: l.product.id,
                 variantId: l.variantId,
                 productName: l.productName,
+                priceType: l.priceType,
                 quantity: l.quantity,
                 unitPrice: dec(l.unitPricePoisha),
                 costPrice: dec(l.costPricePoisha),
@@ -515,6 +581,7 @@ export class SalesService {
               tenantId: user.tenantId,
               branchId: branch.id,
               productId: m.productId,
+              variantId: m.variantId,
               type: 'SALE',
               quantityDelta: -m.qty,
               balanceAfter: m.after,
@@ -533,7 +600,12 @@ export class SalesService {
                 body: `${m.name} is down to ${m.after} at ${branch.name} (reorder level ${m.reorderLevel}).`,
                 channel: 'IN_APP',
                 status: 'UNREAD',
-                metadata: { productId: m.productId, branchId: branch.id, quantity: m.after },
+                metadata: {
+                  productId: m.productId,
+                  variantId: m.variantId,
+                  branchId: branch.id,
+                  quantity: m.after,
+                },
               },
             });
           }
@@ -698,6 +770,7 @@ export class SalesService {
       const returnLines: {
         saleItemId: string;
         productId: string;
+        variantId: string | null;
         productName: string;
         quantity: number;
         amountPoisha: number;
@@ -729,6 +802,7 @@ export class SalesService {
         returnLines.push({
           saleItemId: item.id,
           productId: item.productId,
+          variantId: item.variantId,
           productName: item.productName,
           quantity: entry.quantity,
           amountPoisha: lineShare,
@@ -738,31 +812,44 @@ export class SalesService {
       const alreadyReturned = poishaOf(sale.returnedAmount);
       refundTotal = Math.min(refundTotal, Math.max(0, totalPoisha - alreadyReturned));
 
-      // Restock (aggregated per product, sorted locks).
-      const restock = new Map<string, number>();
+      // Restock the SAME (product, variant) identity that was sold
+      // (aggregated, sorted locks).
+      const restock = new Map<
+        string,
+        { productId: string; variantId: string | null; name: string; qty: number }
+      >();
       for (const line of returnLines) {
-        if (line.trackStock) {
-          restock.set(line.productId, (restock.get(line.productId) ?? 0) + line.quantity);
-        }
+        if (!line.trackStock) continue;
+        const key = `${line.productId}|${line.variantId ?? ''}`;
+        const prev = restock.get(key);
+        if (prev) prev.qty += line.quantity;
+        else
+          restock.set(key, {
+            productId: line.productId,
+            variantId: line.variantId,
+            name: line.productName,
+            qty: line.quantity,
+          });
       }
-      for (const productId of [...restock.keys()].sort()) {
-        const qty = restock.get(productId)!;
-        const stock = await tx.branchStock.upsert({
-          where: { branchId_productId: { branchId: sale.branchId, productId } },
-          create: { tenantId: user.tenantId, branchId: sale.branchId, productId, quantity: 0 },
-          update: {},
+      for (const key of [...restock.keys()].sort()) {
+        const entry = restock.get(key)!;
+        const { after } = await applyStockDelta(tx, {
+          tenantId: user.tenantId,
+          location: { branchId: sale.branchId },
+          productId: entry.productId,
+          variantId: entry.variantId,
+          delta: entry.qty,
+          allowNegative: true, // inbound restock
+          label: entry.name,
         });
-        const rows = await tx.$queryRaw<{ quantity: number }[]>`
-          SELECT "quantity" FROM "BranchStock" WHERE "id" = ${stock.id} FOR UPDATE`;
-        const after = (rows[0]?.quantity ?? stock.quantity) + qty;
-        await tx.branchStock.update({ where: { id: stock.id }, data: { quantity: after } });
         await tx.stockMovement.create({
           data: {
             tenantId: user.tenantId,
             branchId: sale.branchId,
-            productId,
+            productId: entry.productId,
+            variantId: entry.variantId,
             type: 'RETURN_IN',
-            quantityDelta: qty,
+            quantityDelta: entry.qty,
             balanceAfter: after,
             reason: dto.reason?.trim() || `Return against ${sale.invoiceNo}`,
             referenceType: 'Sale',
@@ -899,30 +986,42 @@ export class SalesService {
           `Only a COMPLETED sale can be voided (this sale is ${sale.status})`,
         );
       }
-      const restock = new Map<string, number>();
+      const restock = new Map<
+        string,
+        { productId: string; variantId: string | null; name: string; qty: number }
+      >();
       for (const item of sale.items) {
-        if (item.product.trackStock) {
-          restock.set(item.productId, (restock.get(item.productId) ?? 0) + item.quantity);
-        }
+        if (!item.product.trackStock) continue;
+        const key = `${item.productId}|${item.variantId ?? ''}`;
+        const prev = restock.get(key);
+        if (prev) prev.qty += item.quantity;
+        else
+          restock.set(key, {
+            productId: item.productId,
+            variantId: item.variantId,
+            name: item.productName,
+            qty: item.quantity,
+          });
       }
-      for (const productId of [...restock.keys()].sort()) {
-        const qty = restock.get(productId)!;
-        const stock = await tx.branchStock.upsert({
-          where: { branchId_productId: { branchId: sale.branchId, productId } },
-          create: { tenantId: user.tenantId, branchId: sale.branchId, productId, quantity: 0 },
-          update: {},
+      for (const key of [...restock.keys()].sort()) {
+        const entry = restock.get(key)!;
+        const { after } = await applyStockDelta(tx, {
+          tenantId: user.tenantId,
+          location: { branchId: sale.branchId },
+          productId: entry.productId,
+          variantId: entry.variantId,
+          delta: entry.qty,
+          allowNegative: true, // inbound restock
+          label: entry.name,
         });
-        const rows = await tx.$queryRaw<{ quantity: number }[]>`
-          SELECT "quantity" FROM "BranchStock" WHERE "id" = ${stock.id} FOR UPDATE`;
-        const after = (rows[0]?.quantity ?? stock.quantity) + qty;
-        await tx.branchStock.update({ where: { id: stock.id }, data: { quantity: after } });
         await tx.stockMovement.create({
           data: {
             tenantId: user.tenantId,
             branchId: sale.branchId,
-            productId,
+            productId: entry.productId,
+            variantId: entry.variantId,
             type: 'RETURN_IN',
-            quantityDelta: qty,
+            quantityDelta: entry.qty,
             balanceAfter: after,
             reason: `Void of sale ${sale.invoiceNo}`,
             referenceType: 'Sale',

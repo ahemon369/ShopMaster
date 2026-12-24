@@ -23,6 +23,7 @@ import {
   Store,
   Sun,
   Users,
+  Warehouse,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -42,7 +43,8 @@ const NAV = [
   { href: '/app/pos', label: 'POS', icon: ShoppingCart },
   { href: '/app/sales', label: 'Sales', icon: ReceiptText },
   { href: '/app/customers', label: 'Customers & baki', icon: HandCoins },
-  { href: '/app/products', label: 'Products & stock', icon: Package },
+  { href: '/app/products', label: 'Products', icon: Package },
+  { href: '/app/inventory', label: 'Inventory', icon: Warehouse },
   { href: '/app/categories', label: 'Categories', icon: FolderTree },
   { href: '/app/branches', label: 'Branches', icon: Building2 },
   { href: '/app/members', label: 'Members', icon: Users },
