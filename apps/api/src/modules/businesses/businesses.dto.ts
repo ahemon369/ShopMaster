@@ -36,6 +36,12 @@ export class BusinessSettingsDto {
   @Matches(/^[A-Za-z0-9-]{1,12}$/, { message: 'invoicePrefix must be 1-12 letters/digits/-' })
   invoicePrefix?: string;
 
+  @ApiPropertyOptional({ example: 'PO', description: 'Phase 9: purchase order number prefix' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9-]{1,12}$/, { message: 'purchasePrefix must be 1-12 letters/digits/-' })
+  purchasePrefix?: string;
+
   @ApiPropertyOptional({ example: 0, description: 'Default tax/VAT percent applied to sales' })
   @IsOptional()
   @IsNumber()

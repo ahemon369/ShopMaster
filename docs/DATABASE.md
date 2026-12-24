@@ -34,6 +34,7 @@ tenant-scoped client already depend on them. Nothing was renamed.
 | SaleItem         | `SaleItem`         | Price/cost snapshots, `returnedQuantity` (Phase 7) |
 | Purchase         | `Purchase`         | Supplier purchase / goods receipt                  |
 | PurchaseItem     | `PurchaseItem`     | Batch/expiry fields for pharmacy                   |
+| PurchaseReturn   | `PurchaseReturn`   | Phase 9 return header                              |
 | Payment          | `Payment`          | IN/OUT, cash/bKash/Nagad/Rocket/card/bank/credit   |
 | Expense          | `Expense`          | Categorised shop expenses                          |
 | Employee         | `Employee`         | Staff record, optional login `User` link           |
@@ -635,3 +636,22 @@ Migration `20261224062112_phase8_inventory`:
 - Business setting `allowNegativeStock` (default false) in
   `Tenant.settings` / `DEFAULT_BUSINESS_SETTINGS`: when false, adjust /
   stock-out / transfer / POS reject below-zero balances with 422.
+
+## Phase 9 — purchase & supplier notes
+
+Migration `20261224074000_phase9_purchase_supplier` adds:
+`PurchaseStatus.PARTIALLY_RECEIVED`, `StockMovementType.PURCHASE_RETURN`,
+`Supplier.tradeLicense/tin`, `Purchase.expectedDate/taxRatePercent/
+receivedValue/returnedAmount`, `PurchaseItem.returnedQuantity`, the
+`PurchaseReturn` table, and `purchase.return`/`purchase.pay` permission
+grants for existing tenants' system roles.
+
+Accrual invariant: `Purchase.dueAmount = max(receivedValue -
+returnedAmount - paidAmount, 0)` where received/returned values are the
+proportional (invoice-discount + tax allocated) value of goods received /
+sent back — see README "Phase 9" for the exact formulas.
+`Supplier.currentBalance = openingBalance + Σ recognised − Σ(payments
+OUT − refunds IN)`; negative means advance paid. Unallocated advance is
+derived as `Σ payments net − Σ Purchase.paidAmount` and auto-allocated
+on goods receiving. Purchases are not expenses (COGS is charged at sale
+time), so dashboard profit never double-counts purchasing.

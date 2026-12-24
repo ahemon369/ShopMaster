@@ -536,6 +536,100 @@ export const api = {
   downloadImportTemplate: () =>
     downloadCsv('/products/import-template.csv', 'products-import-template.csv'),
   importProductsCsv,
+  // ------------------------------------- Phase 9 suppliers / purchases
+  suppliers: (search?: string) => {
+    const qs = new URLSearchParams({ pageSize: '100' });
+    if (search) qs.set('search', search);
+    return request<{ items: Supplier[]; total: number }>(
+      `/suppliers?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  createSupplier: (input: CreateSupplierInput) =>
+    request<Supplier>('/suppliers', { method: 'POST', body: JSON.stringify(input) }, true),
+  supplier: (id: string) => request<SupplierDetail>(`/suppliers/${id}`, { method: 'GET' }, true),
+  updateSupplier: (id: string, input: Partial<CreateSupplierInput> & { isActive?: boolean }) =>
+    request<Supplier>(`/suppliers/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  archiveSupplier: (id: string) =>
+    request<Supplier>(`/suppliers/${id}`, { method: 'DELETE' }, true),
+  paySupplier: (
+    id: string,
+    input: {
+      amount: number;
+      method?: string;
+      reference?: string;
+      purchaseId?: string;
+      note?: string;
+    },
+  ) =>
+    request<SupplierPaymentResult>(
+      `/suppliers/${id}/payments`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  supplierPayments: (id: string) =>
+    request<{ items: SupplierPayment[] }>(`/suppliers/${id}/payments`, { method: 'GET' }, true),
+
+  purchases: (params: PurchaseListParams = {}) => {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    for (const [k, v] of Object.entries(params))
+      if (v !== undefined && v !== '') qs.set(k, String(v));
+    return request<PurchaseListResponse>(`/purchases?${qs.toString()}`, { method: 'GET' }, true);
+  },
+  createPurchase: (input: CreatePurchaseInput) =>
+    request<PurchaseDetail>('/purchases', { method: 'POST', body: JSON.stringify(input) }, true),
+  purchase: (id: string) => request<PurchaseDetail>(`/purchases/${id}`, { method: 'GET' }, true),
+  updatePurchaseDraft: (id: string, input: Partial<CreatePurchaseInput>) =>
+    request<PurchaseDetail>(
+      `/purchases/${id}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
+  deletePurchaseDraft: (id: string) => request(`/purchases/${id}`, { method: 'DELETE' }, true),
+  orderPurchase: (id: string) =>
+    request<PurchaseDetail>(`/purchases/${id}/order`, { method: 'POST', body: '{}' }, true),
+  cancelPurchase: (id: string) =>
+    request<PurchaseDetail>(`/purchases/${id}/cancel`, { method: 'POST', body: '{}' }, true),
+  receivePurchase: (
+    id: string,
+    input: { items?: { purchaseItemId: string; quantity: number }[]; updateCostPrice?: boolean },
+  ) =>
+    request<PurchaseDetail>(
+      `/purchases/${id}/receive`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  returnPurchase: (
+    id: string,
+    input: {
+      items: { purchaseItemId: string; quantity: number }[];
+      reason?: string;
+      refundMethod?: string;
+      reference?: string;
+    },
+  ) =>
+    request<{ purchase: PurchaseDetail; return: PurchaseReturnResult }>(
+      `/purchases/${id}/returns`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  payPurchase: (
+    id: string,
+    input: { amount: number; method?: string; reference?: string; note?: string },
+  ) =>
+    request<SupplierPaymentResult & { purchase: PurchaseDetail }>(
+      `/purchases/${id}/payments`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  purchaseReport: (params: { from?: string; to?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.from) qs.set('from', params.from);
+    if (params.to) qs.set('to', params.to);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<PurchaseReport>(`/purchases/reports/summary${suffix}`, { method: 'GET' }, true);
+  },
 };
 
 export type DashboardPreset = 'today' | 'yesterday' | 'last7' | 'last30' | 'custom';
@@ -779,6 +873,7 @@ export interface BusinessSettings {
   currency: string;
   timezone: string;
   invoicePrefix: string;
+  purchasePrefix?: string;
   taxRatePercent: number;
   receiptFooter: string;
   lowStockAlerts: boolean;
@@ -1199,4 +1294,184 @@ export interface ImportReport {
   updated: number;
   skipped: number;
   errors: { row: number; message: string }[];
+}
+
+// ------------------------------------------------ Phase 9 supplier/purchase types
+export interface Supplier {
+  id: string;
+  name: string;
+  contactPerson: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  tradeLicense: string | null;
+  tin: string | null;
+  openingBalance: string;
+  currentBalance: string;
+  dueAmount: string;
+  advanceAmount: string;
+  isActive: boolean;
+  createdAt: string;
+}
+export interface CreateSupplierInput {
+  name: string;
+  contactPerson?: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  tradeLicense?: string;
+  tin?: string;
+  openingBalance?: number;
+}
+export interface SupplierPayment {
+  id: string;
+  direction: 'IN' | 'OUT';
+  method: string;
+  amount: string;
+  reference: string | null;
+  note: string | null;
+  paidAt: string;
+  purchase?: { id: string; purchaseNo: string } | null;
+}
+export interface SupplierDetail extends Supplier {
+  totals: {
+    purchaseCount: number;
+    totalReceivedValue: string;
+    totalPaidAllocated: string;
+    totalDue: string;
+  };
+  recentPurchases: PurchaseListItem[];
+  recentPayments: SupplierPayment[];
+}
+export interface SupplierPaymentResult {
+  supplier: Supplier;
+  allocations: { purchaseId: string; purchaseNo: string; amount: string }[];
+  advanceAmount: string;
+  paymentId: string;
+}
+export interface PurchaseItemDetail {
+  id: string;
+  productId: string;
+  variantId: string | null;
+  productName: string;
+  quantity: number;
+  receivedQuantity: number;
+  returnedQuantity: number;
+  outstandingQuantity: number;
+  returnableQuantity: number;
+  unitCost: string;
+  discountAmount: string;
+  lineTotal: string;
+  batchNo: string | null;
+  expiryDate: string | null;
+}
+export interface PurchaseListItem {
+  id: string;
+  purchaseNo: string;
+  supplierInvoiceNo: string | null;
+  status: string;
+  paymentStatus: string;
+  subtotal: string;
+  discountAmount: string;
+  taxAmount: string;
+  totalAmount: string;
+  receivedValue: string;
+  returnedAmount: string;
+  recognisedValue: string;
+  paidAmount: string;
+  dueAmount: string;
+  purchasedAt: string;
+  expectedDate: string | null;
+  receivedAt: string | null;
+  note: string | null;
+  supplier: { id: string; name: string; phone: string | null } | null;
+  branch: { id: string; name: string; code: string } | null;
+  warehouse: { id: string; name: string; code: string } | null;
+  _count?: { items: number };
+}
+export interface PurchaseDetail extends PurchaseListItem {
+  supplier: Supplier | null;
+  items: PurchaseItemDetail[];
+  payments: SupplierPayment[];
+  returns: {
+    id: string;
+    amount: string;
+    dueReduced: string;
+    refundAmount: string;
+    refundMethod: string | null;
+    reason: string | null;
+    createdAt: string;
+  }[];
+}
+export interface PurchaseListParams {
+  search?: string;
+  supplierId?: string;
+  branchId?: string;
+  warehouseId?: string;
+  status?: string;
+  paymentStatus?: string;
+  from?: string;
+  to?: string;
+}
+export interface PurchaseListResponse {
+  items: PurchaseListItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  sums: { totalAmount: string; recognisedValue: string; dueAmount: string };
+}
+export interface CreatePurchaseInput {
+  supplierId: string;
+  branchId?: string;
+  warehouseId?: string;
+  items: {
+    productId: string;
+    variantId?: string;
+    quantity: number;
+    unitCost?: number;
+    discountPercent?: number;
+    batchNo?: string;
+    expiryDate?: string;
+  }[];
+  status?: 'DRAFT' | 'ORDERED';
+  receiveImmediately?: boolean;
+  updateCostPrice?: boolean;
+  discountPercent?: number;
+  discountAmount?: number;
+  taxRatePercent?: number;
+  supplierInvoiceNo?: string;
+  purchasedAt?: string;
+  expectedDate?: string;
+  note?: string;
+}
+export interface PurchaseReturnResult {
+  returnId: string;
+  amount: string;
+  dueReduced: string;
+  refundAmount: string;
+  advanceCredit: string;
+}
+export interface PurchaseReport {
+  range: { from: string; to: string; timezone: string };
+  summary: {
+    orders: number;
+    orderedValue: string;
+    purchasedValue: string;
+    paidAmount: string;
+    returnsValue: string;
+    returnsCount: number;
+    dueInRange: string;
+    totalPayable: string;
+    totalAdvance: string;
+  };
+  bySupplier: {
+    supplierId: string;
+    supplierName: string;
+    orders: number;
+    purchasedValue: string;
+    dueAmount: string;
+    currentBalance: string;
+  }[];
+  byProduct: { productId: string; productName: string; quantity: number; value: string }[];
+  aging: { bucket: string; label: string; amount: string; count: number }[];
 }

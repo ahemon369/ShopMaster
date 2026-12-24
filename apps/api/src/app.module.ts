@@ -8,6 +8,7 @@ import { InventoryModule } from './modules/inventory/inventory.module';
 import { HealthModule } from './modules/health/health.module';
 import { MembersModule } from './modules/members/members.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
+import { PurchasesModule } from './modules/purchases/purchases.module';
 import { SalesModule } from './modules/sales/sales.module';
 
 /**
@@ -26,6 +27,7 @@ import { SalesModule } from './modules/sales/sales.module';
     InventoryModule,
     DashboardModule,
     SalesModule,
+    PurchasesModule,
   ],
 })
 export class AppModule {}

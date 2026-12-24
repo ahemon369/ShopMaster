@@ -68,6 +68,8 @@ export const TENANT_OWNED_MODELS = [
   // Phase 8
   'StockTransfer',
   'StockTransferItem',
+  // Phase 9
+  'PurchaseReturn',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

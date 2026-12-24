@@ -580,9 +580,89 @@ the template with a new row (skip then update mode) → movement history
 filters. Swagger: `/api/docs` (brands, products, inventory, warehouses).
 
 Deferred: image file upload / R2 (URL only), barcode label printing,
-batch/expiry lots, purchase receiving into warehouses (stock-in covers
-manual receiving), transfer approval workflow (transfers complete
-atomically).
+batch/expiry lots, transfer approval workflow (transfers complete
+atomically). Purchase receiving into branch/warehouse shipped in Phase 9.
+
+## Phase 9 — Purchase & supplier management
+
+Workflow: **create purchase → select supplier → add products → receive
+goods → stock updates → record payment → supplier balance updates.** All
+multi-row writes are PostgreSQL transactions; money is integer poisha
+server-side, stored as Decimal taka (client totals are never accepted).
+
+**Status model:** `DRAFT → ORDERED → PARTIALLY_RECEIVED → RECEIVED`
+(or `CANCELLED` while nothing is received). `receiveImmediately: true`
+creates a direct purchase invoice and receives everything in one
+transaction. Purchase numbers are sequential per business
+(`PO-000001`, prefix from settings `purchasePrefix`) via the locked
+`TenantCounter`, so concurrent purchases never collide and rollbacks
+leave no gaps. Destination is exactly one branch **or** warehouse, fixed
+at creation; receiving/returns are variant-aware and write `PURCHASE` /
+`PURCHASE_RETURN` stock-ledger movements. `updateCostPrice: true` on
+receive updates the product/variant cost price to the purchase unit cost
+(default off, so costs never change by surprise).
+
+**Accrual / due formulas** (payable recognised as goods arrive):
+
+```
+subtotal       = Σ orderedQty × unitCost
+discountAmount = line discounts + invoice discount
+tax            = round((subtotal − discount) × taxRate%)
+totalAmount    = subtotal − discount + tax
+receivedNet    = Σ receivedQty×unitCost − proportional line discount
+receivedValue  = round(receivedNet × total / Σ lineTotal)   // invoice
+                 discount + tax allocated proportionally; full receipt
+                 recognises totalAmount exactly
+recognised     = receivedValue − returnedAmount (same proportional rule)
+dueAmount      = max(recognised − paidAmount, 0)
+supplier balance = opening + Σ recognised − Σ(payments OUT − refunds IN)
+                 // positive = shop owes supplier, negative = advance
+```
+
+**Payments & advance:** partial payments are normal
+(cash/card/bank/bKash/Nagad/Rocket recording). A supplier payment
+allocates **oldest due first** (an explicit `purchaseId` is served
+first); paying one purchase allocates fully to it. Anything beyond
+current due is **advance credit** (negative balance, no cap) and is
+automatically allocated when later goods are received. **Returns**
+settle in order: due reduction first, then the excess is either refunded
+(`refundMethod` → Payment IN from supplier) or kept as advance credit.
+Over-receiving / over-returning is rejected (422) with full rollback;
+return stock-out honours the `allowNegativeStock` setting.
+
+**Accounting connection:** receiving increases inventory asset + supplier
+payable; paying records Payment OUT. Purchases are **not** expenses —
+dashboard profit already charges COGS at sale time, so expensing
+purchases would double-count (Phase 6 formula unchanged, covered by a
+test). Supplier cash-out appears in dashboard payment statistics (OUT).
+
+**API** (Swagger `/api/docs`): `GET/POST /suppliers`, `GET/PATCH/DELETE
+/suppliers/:id`, `POST/GET /suppliers/:id/payments`, `POST/GET
+/purchases`, `GET/PATCH/DELETE /purchases/:id`, `POST
+/purchases/:id/order|cancel|receive|returns|payments`,
+`GET /purchases/reports/summary?from&to` (Dhaka dates: purchased/paid/
+returns/due totals, top suppliers, top products, payable aging buckets
+current/1–30/31–60/61–90/90+). Permissions: `purchase.view/create/
+receive/return/pay`, `supplier.manage` (manager all; inventory officer
+view/receive/return + supplier manage; accountant view/pay + supplier
+manage; cashier none).
+
+**Web:** `/app/suppliers` (profiles, due/advance badges, detail with
+purchases/payments + pay form), `/app/purchases` (report cards, aging,
+filters, create form with supplier quick-create + product search +
+live totals, draft/order/receive-now), `/app/purchases/:id` (partial
+receive, returns with refund/advance choice, payment, history).
+
+**Manual test:** Suppliers → add supplier → Purchases → New purchase →
+add products → _Create + receive goods now_ → detail page shows due →
+record partial payment → return an item → supplier balance and report
+cards update. Or partial flow: create order → receive half → pay → receive
+rest → due reflects only recognised value at each step.
+
+Deferred: supplier ledger-entry table (balance cache + Payment rows for
+now), purchase approval workflow, debit-note PDF, batch/expiry lot stock
+(fields captured on items), weighted-average costing (latest-cost flag
+only).
 
 ## Status
 

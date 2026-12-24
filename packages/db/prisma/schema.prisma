@@ -103,6 +103,7 @@ model Tenant {
   invitations        Invitation[]
   counters           TenantCounter[]
   saleReturns        SaleReturn[]
+  purchaseReturns    PurchaseReturn[]
   stockTransfers     StockTransfer[]
   stockTransferItems StockTransferItem[]
 
@@ -323,6 +324,8 @@ enum StockMovementType {
   RETURN_OUT
   TRANSFER_IN
   TRANSFER_OUT
+  // Phase 9 — goods returned to a supplier:
+  PURCHASE_RETURN
   // Phase 8 — explicit stock in/out (branch or warehouse):
   STOCK_IN
   STOCK_OUT
@@ -498,6 +501,8 @@ enum PaymentStatus {
 enum PurchaseStatus {
   DRAFT
   ORDERED
+  // Phase 9: some (not all) ordered quantity received.
+  PARTIALLY_RECEIVED
   RECEIVED
   CANCELLED
 }
@@ -717,8 +722,11 @@ model Supplier {
   email          String?
   address        String?
   contactPerson  String?
+  /// Phase 9 supplier profile fields (Bangladesh trade documents).
+  tradeLicense   String?
+  tin            String?
   openingBalance Decimal   @default(0) @db.Decimal(14, 2)
-  /// Payable: positive = shop owes the supplier.
+  /// Payable: positive = shop owes the supplier; negative = advance paid.
   currentBalance Decimal   @default(0) @db.Decimal(14, 2)
   isActive       Boolean   @default(true)
   deletedAt      DateTime?
@@ -836,8 +844,16 @@ model Purchase {
   totalAmount           Decimal        @default(0) @db.Decimal(14, 2)
   paidAmount            Decimal        @default(0) @db.Decimal(14, 2)
   dueAmount             Decimal        @default(0) @db.Decimal(14, 2)
+  /// Phase 9 accrual model: payable is recognised as goods are RECEIVED.
+  /// receivedValue = proportional value of received goods (discount+tax
+  /// share included); returnedAmount = proportional value sent back.
+  /// due = max(receivedValue - returnedAmount - paidAmount, 0).
+  receivedValue         Decimal        @default(0) @db.Decimal(14, 2)
+  returnedAmount        Decimal        @default(0) @db.Decimal(14, 2)
+  taxRatePercent        Decimal        @default(0) @db.Decimal(5, 2)
   note                  String?
   purchasedAt           DateTime       @default(now())
+  expectedDate          DateTime?
   receivedAt            DateTime?
   deletedAt             DateTime?
   createdAt             DateTime       @default(now())
@@ -850,6 +866,7 @@ model Purchase {
   createdBy Membership?    @relation("PurchaseCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
   items     PurchaseItem[]
   payments  Payment[]
+  returns   PurchaseReturn[]
 
   @@unique([tenantId, purchaseNo])
   @@index([tenantId, status, purchasedAt])
@@ -869,6 +886,8 @@ model PurchaseItem {
   productName      String
   quantity         Int
   receivedQuantity Int       @default(0)
+  /// Phase 9: cumulative quantity returned to the supplier.
+  returnedQuantity Int       @default(0)
   unitCost         Decimal   @db.Decimal(14, 2)
   discountAmount   Decimal   @default(0) @db.Decimal(14, 2)
   lineTotal        Decimal   @db.Decimal(14, 2)
@@ -1157,6 +1176,32 @@ model SaleReturn {
   sale   Sale   @relation(fields: [saleId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, saleId, createdAt])
+  @@index([tenantId, createdAt])
+}
+
+/// Phase 9 purchase return header (mirror of SaleReturn): goods sent back
+/// to the supplier. amount = proportional value returned; dueReduced =
+/// part settled by reducing payable due; refundAmount = money received
+/// back from the supplier (Payment IN). Remainder (if any) stays as
+/// supplier advance credit.
+model PurchaseReturn {
+  id                    String         @id @default(cuid())
+  tenantId              String
+  purchaseId            String
+  amount                Decimal        @db.Decimal(14, 2)
+  dueReduced            Decimal        @default(0) @db.Decimal(14, 2)
+  refundAmount          Decimal        @default(0) @db.Decimal(14, 2)
+  refundMethod          PaymentMethod?
+  reason                String?
+  /// [{purchaseItemId, productId, quantity, amount}] snapshot.
+  items                 Json
+  createdByMembershipId String?
+  createdAt             DateTime       @default(now())
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  purchase Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, purchaseId, createdAt])
   @@index([tenantId, createdAt])
 }
 

@@ -28,6 +28,7 @@ const schema = z.object({
   city: z.string().max(80),
   district: z.string().max(80),
   invoicePrefix: z.string().regex(/^[A-Za-z0-9-]{1,12}$/, 'Prefix: 1-12 letters/digits/-'),
+  purchasePrefix: z.string().regex(/^[A-Za-z0-9-]{1,12}$/, 'Prefix: 1-12 letters/digits/-'),
   taxRatePercent: z.coerce.number().min(0).max(100),
   receiptFooter: z.string().max(255),
   timezone: z.string().min(1).max(64),
@@ -48,6 +49,7 @@ function toForm(profile: BusinessProfile): FormState {
     city: profile.city ?? '',
     district: profile.district ?? '',
     invoicePrefix: profile.settings.invoicePrefix,
+    purchasePrefix: profile.settings.purchasePrefix ?? 'PO',
     taxRatePercent: profile.settings.taxRatePercent,
     receiptFooter: profile.settings.receiptFooter,
     timezone: profile.settings.timezone,
@@ -90,6 +92,7 @@ export default function SettingsPage() {
           currency: 'BDT',
           timezone: input.timezone,
           invoicePrefix: input.invoicePrefix,
+          purchasePrefix: input.purchasePrefix,
           taxRatePercent: input.taxRatePercent,
           receiptFooter: input.receiptFooter,
           lowStockAlerts: input.lowStockAlerts,
@@ -219,6 +222,14 @@ export default function SettingsPage() {
                   id="invoicePrefix"
                   value={form.invoicePrefix}
                   onChange={(e) => update('invoicePrefix', e.target.value)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="purchasePrefix">Purchase order prefix</Label>
+                <Input
+                  id="purchasePrefix"
+                  value={form.purchasePrefix}
+                  onChange={(e) => update('purchasePrefix', e.target.value)}
                 />
               </div>
               <div className="space-y-2">

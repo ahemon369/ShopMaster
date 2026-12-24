@@ -46,6 +46,8 @@ export const PERMISSIONS = [
   'purchase.view',
   'purchase.create',
   'purchase.receive',
+  'purchase.return',
+  'purchase.pay',
   'supplier.manage',
   'sale.create',
   'sale.view',
@@ -86,6 +88,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'purchase.view',
     'purchase.create',
     'purchase.receive',
+    'purchase.return',
+    'purchase.pay',
     'supplier.manage',
     'sale.create',
     'sale.view',
@@ -122,6 +126,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'inventory.transfer',
     'purchase.view',
     'purchase.receive',
+    'purchase.return',
     'supplier.manage',
   ],
   ACCOUNTANT: [
@@ -129,6 +134,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'product.view',
     'inventory.view',
     'purchase.view',
+    'purchase.pay',
+    'supplier.manage',
     'sale.view',
     'customer.view',
     'customer.credit.collect',
@@ -288,6 +295,8 @@ export const DEFAULT_BUSINESS_SETTINGS = {
   currency: 'BDT',
   timezone: 'Asia/Dhaka',
   invoicePrefix: 'INV',
+  // Phase 9: purchase order number prefix (PO-000001).
+  purchasePrefix: 'PO',
   taxRatePercent: 0,
   receiptFooter: '',
   lowStockAlerts: true,
@@ -299,6 +308,7 @@ export interface BusinessSettings {
   currency: string;
   timezone: string;
   invoicePrefix: string;
+  purchasePrefix: string;
   taxRatePercent: number;
   receiptFooter: string;
   lowStockAlerts: boolean;
