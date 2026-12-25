@@ -148,6 +148,9 @@ interface CashEntry {
   direction: 'IN' | 'OUT';
   amountPoisha: number;
   at: Date;
+  /** Real creation time — date-only entries (expense/income) sort by this
+   * within their Dhaka day, so running balance follows actual order. */
+  createdAt: Date;
   label: string;
   reference: string | null;
   branchId: string | null;
@@ -870,6 +873,7 @@ export class AccountingService {
         direction: p.direction as 'IN' | 'OUT',
         amountPoisha: poishaOf(p.amount),
         at: p.paidAt,
+        createdAt: p.createdAt,
         label: this.paymentLabel(p),
         reference: p.reference,
         branchId: p.sale?.branchId ?? null,
@@ -880,6 +884,7 @@ export class AccountingService {
         direction: 'OUT' as const,
         amountPoisha: poishaOf(e.amount),
         at: e.expenseDate,
+        createdAt: e.createdAt,
         label: e.categoryRef?.name ? `${e.title} (${e.categoryRef.name})` : e.title,
         reference: null,
         branchId: e.branchId,
@@ -890,12 +895,18 @@ export class AccountingService {
         direction: 'IN' as const,
         amountPoisha: poishaOf(e.amount),
         at: e.incomeDate,
+        createdAt: e.createdAt,
         label: e.title ? `${e.source} — ${e.title}` : e.source,
         reference: null,
         branchId: e.branchId,
       })),
     ];
-    entries.sort((a, b) => a.at.getTime() - b.at.getTime() || a.id.localeCompare(b.id));
+    entries.sort(
+      (a, b) =>
+        dhakaDateString(a.at).localeCompare(dhakaDateString(b.at)) ||
+        a.createdAt.getTime() - b.createdAt.getTime() ||
+        a.id.localeCompare(b.id),
+    );
     return entries;
   }
 
@@ -1023,6 +1034,7 @@ export class AccountingService {
           direction: p.direction as 'IN' | 'OUT',
           amountPoisha: poishaOf(p.amount),
           at: p.paidAt,
+        createdAt: p.createdAt,
           label: this.paymentLabel(p),
           reference: p.reference,
           branchId: p.sale?.branchId ?? null,
@@ -1033,6 +1045,7 @@ export class AccountingService {
           direction: 'OUT' as const,
           amountPoisha: poishaOf(e.amount),
           at: e.expenseDate,
+        createdAt: e.createdAt,
           label: e.categoryRef?.name ? `${e.title} (${e.categoryRef.name})` : e.title,
           reference: null,
           branchId: e.branchId,
@@ -1043,12 +1056,18 @@ export class AccountingService {
           direction: 'IN' as const,
           amountPoisha: poishaOf(e.amount),
           at: e.incomeDate,
+        createdAt: e.createdAt,
           label: e.title ? `${e.source} — ${e.title}` : e.source,
           reference: null,
           branchId: e.branchId,
         })),
       ];
-      entries.sort((a, b) => a.at.getTime() - b.at.getTime() || a.id.localeCompare(b.id));
+      entries.sort(
+      (a, b) =>
+        dhakaDateString(a.at).localeCompare(dhakaDateString(b.at)) ||
+        a.createdAt.getTime() - b.createdAt.getTime() ||
+        a.id.localeCompare(b.id),
+    );
       return entries;
     };
     const before = await fetch(null, range.start);

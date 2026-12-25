@@ -30,6 +30,7 @@ export default function SalesPage() {
   const [returnReason, setReturnReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmVoid, setConfirmVoid] = useState(false);
 
   const sales = useQuery({
     queryKey: ['sales', search, status, from, to, shellBranchId],
@@ -195,6 +196,7 @@ export default function SalesPage() {
                         className={`cursor-pointer border-b hover:bg-accent ${s.id === selectedId ? 'bg-accent' : ''}`}
                         onClick={() => {
                           setSelectedId(s.id);
+                          setConfirmVoid(false);
                           setReturnQty({});
                           setError(null);
                           setNotice(null);
@@ -239,23 +241,36 @@ export default function SalesPage() {
                   <Button size="sm" variant="outline" onClick={() => setReceipt(sale)}>
                     <Printer className="mr-1 h-4 w-4" aria-hidden /> Reprint
                   </Button>
-                  {sale.status === 'COMPLETED' ? (
+                  {sale.status === 'COMPLETED' && !confirmVoid ? (
                     <Button
                       size="sm"
                       variant="destructive"
                       disabled={doVoid.isPending}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            `Void sale ${sale.invoiceNo}? Stock will be restored and payments reversed.`,
-                          )
-                        ) {
-                          doVoid.mutate();
-                        }
-                      }}
+                      onClick={() => setConfirmVoid(true)}
                     >
                       Void sale
                     </Button>
+                  ) : null}
+                  {sale.status === 'COMPLETED' && confirmVoid ? (
+                    <>
+                      <span className="text-sm text-destructive">
+                        Void {sale.invoiceNo}? Stock restored, payments reversed.
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={doVoid.isPending}
+                        onClick={() => {
+                          setConfirmVoid(false);
+                          doVoid.mutate();
+                        }}
+                      >
+                        {doVoid.isPending ? 'Voiding…' : 'Yes, void it'}
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => setConfirmVoid(false)}>
+                        Cancel
+                      </Button>
+                    </>
                   ) : null}
                 </div>
                 <p className="text-muted-foreground">

@@ -80,7 +80,9 @@ export default function EmployeesPage() {
 
   const employees = useQuery({
     queryKey: ['employees', search],
-    queryFn: () => api.employees({ search: search || undefined, includeInactive: 'true' }),
+    // API DTO takes status=ALL (includeInactive is payroll-only; sending it
+    // here 400s on forbidNonWhitelisted — live QA 2026-12-25).
+    queryFn: () => api.employees({ search: search || undefined, status: 'ALL' }),
     enabled: ready,
   });
   const branches = useQuery({

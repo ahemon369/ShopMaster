@@ -64,6 +64,7 @@ export default function ProductsPage() {
   const [expandedVariants, setExpandedVariants] = useState<string | null>(null);
   const [branchId, setBranchId] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const [adjusting, setAdjusting] = useState<string | null>(null);
   const [adjustDelta, setAdjustDelta] = useState('');
   const [adjustReason, setAdjustReason] = useState('');
@@ -165,6 +166,17 @@ export default function ProductsPage() {
     onError: (err) => setFormError(err instanceof Error ? err.message : 'Export failed'),
   });
 
+  const updateProduct = useMutation({
+    mutationFn: ({ id, input }: { id: string; input: Parameters<typeof api.updateProduct>[1] }) =>
+      api.updateProduct(id, input),
+    onSuccess: () => {
+      setEditing(null);
+      setFormError(null);
+      invalidate();
+    },
+    onError: (err) => setFormError(err instanceof Error ? err.message : 'Could not update product'),
+  });
+
   const archiveProduct = useMutation({
     mutationFn: api.archiveProduct,
     onSuccess: invalidate,
@@ -173,7 +185,8 @@ export default function ProductsPage() {
 
   function onCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formEl = event.currentTarget;
+    const form = new FormData(formEl);
     const parsed = productSchema.safeParse({
       name: form.get('name'),
       sku: form.get('sku') || undefined,
@@ -232,7 +245,8 @@ export default function ProductsPage() {
       },
       {
         onSuccess: () => {
-          event.currentTarget.reset();
+          // currentTarget is gone by async success — reset captured element.
+          formEl.reset();
           setImageUrl('');
         },
       },
@@ -685,6 +699,13 @@ export default function ProductsPage() {
                       </td>
                       <td className="py-3">
                         <div className="flex gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setEditing(editing === p.id ? null : p.id)}
+                          >
+                            Edit
+                          </Button>
                           {p.trackStock && (
                             <Button
                               variant="outline"
@@ -747,6 +768,58 @@ export default function ProductsPage() {
                             <Button size="sm" type="submit" disabled={adjustStock.isPending}>
                               Save
                             </Button>
+                          </form>
+                        )}
+                        {editing === p.id && (
+                          <form
+                            className="mt-2 grid min-w-72 gap-2"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const f = new FormData(e.currentTarget);
+                              const takaField = (key: string) =>
+                                parseTakaToPoisha(String(f.get(key) ?? '0').trim() || '0');
+                              updateProduct.mutate({
+                                id: p.id,
+                                input: {
+                                  name: String(f.get('name') ?? '').trim(),
+                                  sku: String(f.get('sku') ?? '').trim() || undefined,
+                                  barcode: String(f.get('barcode') ?? '').trim() || undefined,
+                                  categoryId: String(f.get('categoryId') ?? '') || undefined,
+                                  costPricePoisha: takaField('costPrice'),
+                                  salePricePoisha: takaField('salePrice'),
+                                  wholesalePricePoisha: takaField('wholesalePrice'),
+                                  reorderLevel: Number(f.get('reorderLevel') ?? 0) || 0,
+                                },
+                              });
+                            }}
+                          >
+                            <Input name="name" defaultValue={p.name} required aria-label="Product name" />
+                            <div className="flex gap-2">
+                              <Input name="sku" defaultValue={p.sku ?? ''} placeholder="SKU" aria-label="SKU" />
+                              <Input name="barcode" defaultValue={p.barcode ?? ''} placeholder="Barcode" aria-label="Barcode" />
+                            </div>
+                            <select name="categoryId" defaultValue={p.categoryId ?? ''} className={selectClass} aria-label="Category">
+                              <option value="">No category</option>
+                              {(categories.data ?? []).map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                            <div className="flex gap-2">
+                              <Input name="costPrice" defaultValue={String(p.costPricePoisha / 100)} placeholder="Cost ৳" inputMode="decimal" aria-label="Cost price" />
+                              <Input name="salePrice" defaultValue={String(p.salePricePoisha / 100)} placeholder="Sale ৳" inputMode="decimal" aria-label="Sale price" />
+                              <Input name="wholesalePrice" defaultValue={String((p.wholesalePricePoisha ?? 0) / 100)} placeholder="Wholesale ৳" inputMode="decimal" aria-label="Wholesale price" />
+                              <Input name="reorderLevel" defaultValue={String(p.reorderLevel)} placeholder="Reorder" inputMode="numeric" aria-label="Reorder level" className="w-24" />
+                            </div>
+                            <div className="flex gap-2">
+                              <Button size="sm" type="submit" disabled={updateProduct.isPending}>
+                                {updateProduct.isPending ? 'Saving…' : 'Save changes'}
+                              </Button>
+                              <Button size="sm" variant="outline" type="button" onClick={() => setEditing(null)}>
+                                Cancel
+                              </Button>
+                            </div>
                           </form>
                         )}
                       </td>
