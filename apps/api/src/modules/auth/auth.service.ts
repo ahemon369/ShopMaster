@@ -62,6 +62,17 @@ function hashToken(raw: string): string {
   return createHash('sha256').update(raw).digest('hex');
 }
 
+/** PLATFORM_ADMIN_EMAILS allowlist check (comma-separated, case-insensitive). */
+export function isPlatformAdminEmail(email: string, rawList: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  return rawList
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+    .includes(normalized);
+}
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -794,13 +805,30 @@ export class AuthService {
     // invitation accept mint tokens without a password check, so a
     // platform-disabled user must be stopped here, not only at login.
     if (flags?.disabledAt) throw new ForbiddenException('Account is disabled');
+    // Platform owner bootstrap: PLATFORM_ADMIN_EMAILS promotes on token
+    // issue (register/login/refresh all pass through here). Promotion only.
+    let isSuperAdmin = flags?.isPlatformAdmin ?? false;
+    if (!isSuperAdmin && isPlatformAdminEmail(user.email, env.PLATFORM_ADMIN_EMAILS)) {
+      await this.prisma.db.user.update({
+        where: { id: user.id },
+        data: { isPlatformAdmin: true },
+      });
+      await this.prisma.audit({
+        tenantId: ctx.tenantId,
+        actorUserId: user.id,
+        action: 'platform.admin_promoted_env',
+        entityType: 'User',
+        entityId: user.id,
+      });
+      isSuperAdmin = true;
+    }
     const payload: AccessTokenPayload = {
       sub: user.id,
       tenantId: ctx.tenantId,
       membershipId: ctx.membershipId,
       role: ctx.role,
       permissions: ctx.permissions,
-      isSuperAdmin: flags?.isPlatformAdmin ?? false,
+      isSuperAdmin,
     };
     const accessToken = await this.jwt.signAsync(payload, {
       expiresIn: env.JWT_ACCESS_TTL_SECONDS,
@@ -814,7 +842,7 @@ export class AuthService {
         email: user.email,
         fullName: user.fullName,
         emailVerified: Boolean(flags?.emailVerifiedAt),
-        isSuperAdmin: flags?.isPlatformAdmin ?? false,
+        isSuperAdmin,
       },
       tenant: ctx.tenant,
       role: ctx.role,

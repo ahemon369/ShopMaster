@@ -38,6 +38,11 @@ const envSchema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((v) => v === 'true'),
+    // Platform (Super Admin) bootstrap: comma-separated owner emails that are
+    // promoted to isPlatformAdmin on token issue. Promotion only — removing
+    // an email here does not demote (demote in DB/admin to avoid lockout by
+    // a missing env var). Set only to the platform owner's own email(s).
+    PLATFORM_ADMIN_EMAILS: z.string().default(''),
     // SMTP (optional): without SMTP_HOST, mail is recorded as a Notification
     // row + structured log; dev responses carry the link (never in production).
     SMTP_HOST: z.string().optional(),
