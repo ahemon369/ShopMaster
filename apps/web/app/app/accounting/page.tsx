@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, type BookEntry } from '@/lib/api';
 import { useProtected } from '@/lib/use-protected';
+import { useSessionStore } from '@/stores/session';
 
 const selectClass =
   'flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -84,6 +85,11 @@ function BookTable({ entries }: { entries: BookEntry[] }) {
 export default function AccountingPage() {
   const ready = useProtected();
   const queryClient = useQueryClient();
+  // Attribute new expense/income to the branch selected in the shell.
+  // Branch-less rows are shop overhead and are excluded from a
+  // single-branch dashboard, which made expenses invisible there
+  // (live QA 2026-12-25).
+  const shellBranchId = useSessionStore((s) => s.branchId);
   const today = todayDhaka();
   const [tab, setTab] = useState<Tab>('overview');
   const [from, setFrom] = useState(`${today.slice(0, 8)}01`);
@@ -178,6 +184,7 @@ export default function AccountingPage() {
         categoryId: expCategoryId || undefined,
         paymentMethod: expMethod,
         bankAccountId: expMethod === 'BANK' && expBankId ? expBankId : undefined,
+        branchId: shellBranchId ?? undefined,
         expenseDate: expDate,
       }),
     onSuccess: () => {
@@ -212,6 +219,7 @@ export default function AccountingPage() {
         amount: Number(incAmount),
         method: incMethod,
         bankAccountId: incMethod === 'BANK' && incBankId ? incBankId : undefined,
+        branchId: shellBranchId ?? undefined,
         incomeDate: incDate,
       }),
     onSuccess: () => {
