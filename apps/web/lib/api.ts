@@ -255,6 +255,12 @@ export const api = {
       true,
     ),
   roles: () => request<RoleInfo[]>('/roles', { method: 'GET' }, true),
+  createRole: (input: { name: string; permissions: string[] }) =>
+    request<RoleInfo>('/roles', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateRole: (id: string, input: { name?: string; permissions?: string[] }) =>
+    request<RoleInfo>(`/roles/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  deleteRole: (id: string) =>
+    request<{ deleted: boolean }>(`/roles/${id}`, { method: 'DELETE' }, true),
   invitations: () => request<Invitation[]>('/members/invitations', { method: 'GET' }, true),
   inviteMember: (input: { email: string; roleId: string; branchIds?: string[] }) =>
     request<Invitation & { devInvitationToken?: string }>(

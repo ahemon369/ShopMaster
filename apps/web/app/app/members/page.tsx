@@ -1,5 +1,6 @@
 'use client';
 
+import { PERMISSIONS } from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { z } from 'zod';
@@ -7,7 +8,7 @@ import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { api, type Member } from '@/lib/api';
+import { api, type Member, type RoleInfo } from '@/lib/api';
 import { useProtected } from '@/lib/use-protected';
 
 const selectClass =
@@ -34,6 +35,10 @@ export default function MembersPage() {
     branchIds: [] as string[],
   });
   const [drafts, setDrafts] = useState<Record<string, { roleId: string; branchIds: string[] }>>({});
+  const [roleForm, setRoleForm] = useState<{ id: string | null; name: string; permissions: string[] }>(
+    { id: null, name: '', permissions: [] },
+  );
+  const [confirmDeleteRoleId, setConfirmDeleteRoleId] = useState<string | null>(null);
 
   const members = useQuery({ queryKey: ['members'], queryFn: api.members, enabled: ready });
   const roles = useQuery({ queryKey: ['roles'], queryFn: api.roles, enabled: ready });
@@ -79,6 +84,53 @@ export default function MembersPage() {
     },
     onError,
   });
+
+  const saveRole = useMutation({
+    mutationFn: () =>
+      roleForm.id
+        ? api.updateRole(roleForm.id, { name: roleForm.name, permissions: roleForm.permissions })
+        : api.createRole({ name: roleForm.name, permissions: roleForm.permissions }),
+    onSuccess: async (role) => {
+      setError(null);
+      setNotice(roleForm.id ? `Role "${role.label}" updated.` : `Role "${role.label}" created.`);
+      setRoleForm({ id: null, name: '', permissions: [] });
+      await invalidate();
+    },
+    onError,
+  });
+
+  const deleteRole = useMutation({
+    mutationFn: (id: string) => api.deleteRole(id),
+    onSuccess: async () => {
+      setError(null);
+      setNotice('Role deleted.');
+      setConfirmDeleteRoleId(null);
+      await invalidate();
+    },
+    onError,
+  });
+
+  function editRole(role: RoleInfo, duplicate: boolean) {
+    setRoleForm({
+      id: duplicate ? null : role.id,
+      name: duplicate ? `${role.label} copy` : role.label,
+      permissions: [...role.permissions],
+    });
+    setNotice(
+      duplicate
+        ? `Duplicating "${role.label}" — rename and adjust permissions, then create.`
+        : `Editing "${role.label}".`,
+    );
+  }
+
+  function togglePermission(key: string) {
+    setRoleForm((f) => ({
+      ...f,
+      permissions: f.permissions.includes(key)
+        ? f.permissions.filter((p) => p !== key)
+        : [...f.permissions, key],
+    }));
+  }
 
   const revoke = useMutation({
     mutationFn: (id: string) => api.revokeInvitation(id),
@@ -233,6 +285,142 @@ export default function MembersPage() {
             </li>
           )}
         </ul>
+      </section>
+
+
+      <section className="rounded-lg border bg-card p-5">
+        <h2 className="font-semibold">Roles &amp; permissions</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          System roles are read-only — duplicate one to customize. Custom roles can be assigned
+          when inviting or editing a member. You cannot grant a permission you do not hold.
+        </p>
+        <ul className="mt-4 divide-y">
+          {(roles.data ?? []).map((role) => (
+            <li key={role.id} className="flex flex-wrap items-center gap-2 py-3">
+              <span className="min-w-48 flex-1">
+                <span className="block font-medium">
+                  {role.label}{' '}
+                  <span className="ml-1 rounded bg-muted px-1.5 py-0.5 text-xs font-normal">
+                    {role.isSystem ? 'System' : 'Custom'}
+                  </span>
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  {role.permissions.length} permissions · {role.memberCount} member(s)
+                </span>
+              </span>
+              <Button type="button" size="sm" variant="outline" onClick={() => editRole(role, true)}>
+                Duplicate
+              </Button>
+              {!role.isSystem ? (
+                <>
+                  <Button type="button" size="sm" variant="outline" onClick={() => editRole(role, false)}>
+                    Edit
+                  </Button>
+                  {confirmDeleteRoleId === role.id ? (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        disabled={deleteRole.isPending}
+                        onClick={() => deleteRole.mutate(role.id)}
+                      >
+                        Yes, delete
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setConfirmDeleteRoleId(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setConfirmDeleteRoleId(role.id)}
+                    >
+                      Delete
+                    </Button>
+                  )}
+                </>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+
+        <form
+          className="mt-5 space-y-4 rounded-lg border p-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (roleForm.name.trim().length < 2) {
+              setError('Role name must be at least 2 characters');
+              return;
+            }
+            if (roleForm.permissions.length === 0) {
+              setError('Select at least one permission');
+              return;
+            }
+            saveRole.mutate();
+          }}
+        >
+          <h3 className="font-medium">{roleForm.id ? 'Edit custom role' : 'Create custom role'}</h3>
+          <div className="space-y-2">
+            <Label htmlFor="role-name">Role name</Label>
+            <Input
+              id="role-name"
+              placeholder="e.g. Senior Cashier"
+              value={roleForm.name}
+              onChange={(e) => setRoleForm((f) => ({ ...f, name: e.target.value }))}
+            />
+          </div>
+          <div className="space-y-3">
+            {Object.entries(
+              PERMISSIONS.reduce<Record<string, string[]>>((acc, key) => {
+                const group = key.split('.')[0]!;
+                (acc[group] ??= []).push(key);
+                return acc;
+              }, {}),
+            ).map(([group, keys]) => (
+              <fieldset key={group}>
+                <legend className="text-sm font-medium capitalize">{group}</legend>
+                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1.5">
+                  {keys.map((key) => (
+                    <label key={key} className="flex items-center gap-1.5 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={roleForm.permissions.includes(key)}
+                        onChange={() => togglePermission(key)}
+                      />
+                      {key}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" disabled={saveRole.isPending}>
+              {saveRole.isPending
+                ? 'Saving…'
+                : roleForm.id
+                  ? 'Save role'
+                  : `Create role (${roleForm.permissions.length} permissions)`}
+            </Button>
+            {roleForm.id || roleForm.name ? (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setRoleForm({ id: null, name: '', permissions: [] })}
+              >
+                Clear
+              </Button>
+            ) : null}
+          </div>
+        </form>
       </section>
 
       <section className="rounded-lg border bg-card p-5">

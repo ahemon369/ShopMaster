@@ -16,7 +16,13 @@ import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { CurrentUser, RequirePermissions } from '../../common/auth/decorators';
 import { JwtAuthGuard, PermissionsGuard } from '../../common/auth/guards';
 import { AuthModule } from '../auth/auth.module';
-import { InviteMemberDto, MembersService, UpdateMemberDto } from './members.service';
+import {
+  CreateRoleDto,
+  InviteMemberDto,
+  MembersService,
+  UpdateMemberDto,
+  UpdateRoleDto,
+} from './members.service';
 
 @ApiTags('members')
 @ApiBearerAuth()
@@ -95,6 +101,33 @@ export class RolesController {
   @ApiOperation({ summary: 'List my business roles + permissions (requires user.manage)' })
   list(@CurrentUser() user: AuthenticatedUser) {
     return this.members.listRoles(user);
+  }
+
+  @Post()
+  @RequirePermissions('role.manage')
+  @ApiOperation({
+    summary: 'Create a custom role (role.manage; cannot grant permissions you do not hold)',
+  })
+  create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateRoleDto) {
+    return this.members.createRole(user, dto);
+  }
+
+  @Patch(':id')
+  @RequirePermissions('role.manage')
+  @ApiOperation({ summary: 'Edit a custom role name/permissions (system roles are read-only)' })
+  update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateRoleDto,
+  ) {
+    return this.members.updateRole(user, id, dto);
+  }
+
+  @Delete(':id')
+  @RequirePermissions('role.manage')
+  @ApiOperation({ summary: 'Delete an unassigned custom role' })
+  remove(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.members.deleteRole(user, id);
   }
 }
 
