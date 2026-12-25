@@ -916,7 +916,7 @@ export default function PosPage() {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={onSearchKeyDown}
-                  placeholder="Search name / SKU / scan barcode…"
+                  placeholder={t('pos.searchPh')}
                   className="h-11 pl-9 text-base"
                   aria-label="Product search or barcode"
                 />
@@ -1269,7 +1269,7 @@ export default function PosPage() {
                         disabled={!newCustomerName.trim() || createCustomer.isPending}
                         onClick={() => createCustomer.mutate()}
                       >
-                        Add customer
+                        {t('pos.addCustomer')}
                       </Button>
                     </div>
                   ) : null}
@@ -1342,7 +1342,7 @@ export default function PosPage() {
             </dl>
 
             <div className="space-y-2">
-              <Label>Payment (split / partial allowed)</Label>
+              <Label>{t('pos.payment')}</Label>
               {METHODS.map((method) => (
                 <div key={method.key} className="flex gap-2">
                   <span className="flex w-28 items-center text-sm">{method.label}</span>
@@ -1394,7 +1394,7 @@ export default function PosPage() {
               ))}
               <dl className="space-y-1 pt-1 text-sm">
                 <div className="flex justify-between">
-                  <dt>Tendered</dt>
+                  <dt>{t('pos.tendered')}</dt>
                   <dd>{formatBDT(totals.tendered)}</dd>
                 </div>
                 {totals.change > 0 ? (
@@ -1430,7 +1430,7 @@ export default function PosPage() {
                   ? 'Completing…'
                   : offlineMode
                     ? `Save offline sale · ${formatBDT(totals.total)} (Ctrl+Enter)`
-                    : `Complete sale · ${formatBDT(totals.total)} (Ctrl+Enter)`}
+                    : `${t('pos.completeSale')} · ${formatBDT(totals.total)} (Ctrl+Enter)`}
               </Button>
               <Button
                 variant="outline"

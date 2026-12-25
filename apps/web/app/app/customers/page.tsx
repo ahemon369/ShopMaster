@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { whatsAppLink } from '@/lib/whatsapp';
 
@@ -17,6 +18,7 @@ const selectClass =
 
 export default function CustomersPage() {
   const ready = useProtected();
+  const { t } = useLang();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState('');
@@ -170,7 +172,7 @@ export default function CustomersPage() {
     <AppShell>
       <div className="space-y-4">
         <h1 className="flex items-center gap-2 text-xl font-semibold">
-          <Users className="h-5 w-5" aria-hidden /> Customers &amp; baki
+          <Users className="h-5 w-5" aria-hidden /> {t('customers.title')}
         </h1>
         {error ? (
           <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
@@ -183,17 +185,17 @@ export default function CustomersPage() {
 
         <form onSubmit={onCreate} className="flex flex-wrap items-end gap-2 rounded-xl border bg-card p-4">
           <div className="min-w-48 flex-1 space-y-1">
-            <Label htmlFor="customer-name">Name</Label>
+            <Label htmlFor="customer-name">{t('common.name')}</Label>
             <Input id="customer-name" value={name} onChange={(e) => setName(e.target.value)} required />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="customer-phone">Phone</Label>
+            <Label htmlFor="customer-phone">{t('common.phone')}</Label>
             <Input id="customer-phone" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="017…" />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="customer-group">Group</Label>
+            <Label htmlFor="customer-group">{t('common.group')}</Label>
             <select id="customer-group" className={selectClass} value={groupId} onChange={(e) => setGroupId(e.target.value)}>
-              <option value="">No group</option>
+              <option value="">{t('common.noGroup')}</option>
               {activeGroups.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name}{g.discountPercent ? ` (${g.discountPercent}% off)` : ''}
@@ -202,15 +204,15 @@ export default function CustomersPage() {
             </select>
           </div>
           <div className="min-w-40 flex-1 space-y-1">
-            <Label htmlFor="customer-address">Address</Label>
+            <Label htmlFor="customer-address">{t('common.address')}</Label>
             <Input id="customer-address" value={address} onChange={(e) => setAddress(e.target.value)} />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="customer-area">Area</Label>
+            <Label htmlFor="customer-area">{t('common.area')}</Label>
             <Input id="customer-area" value={area} onChange={(e) => setArea(e.target.value)} className="w-32" />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="customer-city">City</Label>
+            <Label htmlFor="customer-city">{t('common.city')}</Label>
             <Input id="customer-city" value={city} onChange={(e) => setCity(e.target.value)} className="w-32" />
           </div>
           <div className="space-y-1">
@@ -277,7 +279,7 @@ export default function CustomersPage() {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name / phone…"
+            placeholder={t('customers.searchPh')}
             className="max-w-sm"
             aria-label="Search customers"
           />
@@ -287,7 +289,7 @@ export default function CustomersPage() {
             value={groupFilter}
             onChange={(e) => setGroupFilter(e.target.value)}
           >
-            <option value="">All groups</option>
+            <option value="">{t('common.allGroups')}</option>
             {activeGroups.map((g) => (
               <option key={g.id} value={g.id}>{g.name}</option>
             ))}
@@ -299,7 +301,7 @@ export default function CustomersPage() {
               onChange={(e) => setDueOnly(e.target.checked)}
               className="h-4 w-4"
             />
-            Due only
+            {t('customers.dueOnly')}
           </label>
         </div>
 
@@ -349,7 +351,7 @@ export default function CustomersPage() {
                       assignGroup.mutate({ customerId: c.id, groupId: e.target.value || undefined })
                     }
                   >
-                    <option value="">No group</option>
+                    <option value="">{t('common.noGroup')}</option>
                     {activeGroups.map((g) => (
                       <option key={g.id} value={g.id}>{g.name}</option>
                     ))}
@@ -394,11 +396,11 @@ export default function CustomersPage() {
                         className={`${selectClass} h-9`}
                         aria-label="Collection method"
                       >
-                        <option value="CASH">Cash</option>
+                        <option value="CASH">{t('common.cash')}</option>
                         <option value="BKASH">bKash</option>
                         <option value="NAGAD">Nagad</option>
-                        <option value="CARD">Card</option>
-                        <option value="BANK">Bank</option>
+                        <option value="CARD">{t('common.card')}</option>
+                        <option value="BANK">{t('common.bank')}</option>
                       </select>
                       {(collectMethod[c.id] ?? 'CASH') === 'BANK' && bankOptions.length > 0 ? (
                         <select
@@ -419,7 +421,7 @@ export default function CustomersPage() {
                         disabled={collect.isPending || !(Number(collectAmount[c.id]) > 0)}
                         onClick={() => collect.mutate(c.id)}
                       >
-                        Collect
+                        {t('customers.collect')}
                       </Button>
                     </span>
                   ) : null}
@@ -481,7 +483,7 @@ export default function CustomersPage() {
                   {detail.data.note ? ` · ${detail.data.note}` : ''}
                 </p>
 
-                <h3 className="mb-1 mt-4 font-medium">Purchase history</h3>
+                <h3 className="mb-1 mt-4 font-medium">{t('customers.purchaseHistory')}</h3>
                 {detail.data.recentSales.length === 0 ? (
                   <p className="text-sm text-muted-foreground">No purchases yet.</p>
                 ) : (
@@ -504,7 +506,7 @@ export default function CustomersPage() {
                   </ul>
                 )}
 
-                <h3 className="mb-1 mt-4 font-medium">Customer ledger</h3>
+                <h3 className="mb-1 mt-4 font-medium">{t('customers.ledger')}</h3>
                 {ledger.isLoading ? (
                   <p className="text-sm text-muted-foreground">Loading ledger…</p>
                 ) : ledger.isError ? (
@@ -518,11 +520,11 @@ export default function CustomersPage() {
                         <table className="w-full text-left text-sm">
                           <thead>
                             <tr className="border-b text-xs text-muted-foreground">
-                              <th className="py-2 pr-2 font-medium">Date</th>
+                              <th className="py-2 pr-2 font-medium">{t('common.date')}</th>
                               <th className="py-2 pr-2 font-medium">Particulars</th>
                               <th className="py-2 pr-2 text-right font-medium">Debit (due +)</th>
                               <th className="py-2 pr-2 text-right font-medium">Credit (due −)</th>
-                              <th className="py-2 text-right font-medium">Balance due</th>
+                              <th className="py-2 text-right font-medium">{t('customers.balanceDue')}</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y">

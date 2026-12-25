@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, type SaleDetail } from '@/lib/api';
 import { whatsAppLink } from '@/lib/whatsapp';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
@@ -18,6 +19,7 @@ const selectClass =
 
 export default function SalesPage() {
   const ready = useProtected();
+  const { t } = useLang();
   const queryClient = useQueryClient();
   const shellBranchId = useSessionStore((s) => s.branchId);
   const [search, setSearch] = useState('');
@@ -105,7 +107,7 @@ export default function SalesPage() {
     <AppShell>
       <div className="space-y-4">
         <h1 className="flex items-center gap-2 text-xl font-semibold">
-          <ReceiptText className="h-5 w-5" aria-hidden /> Sales history
+          <ReceiptText className="h-5 w-5" aria-hidden /> {t('sales.title')}
         </h1>
         {error ? (
           <p
@@ -125,7 +127,7 @@ export default function SalesPage() {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search invoice no…"
+            placeholder={t('sales.searchPh')}
             className="w-52"
             aria-label="Search invoice number"
           />
@@ -135,11 +137,11 @@ export default function SalesPage() {
             className={selectClass}
             aria-label="Status filter"
           >
-            <option value="">All statuses</option>
-            <option value="COMPLETED">Completed</option>
-            <option value="PARTIALLY_RETURNED">Partially returned</option>
-            <option value="RETURNED">Returned</option>
-            <option value="CANCELLED">Cancelled / voided</option>
+            <option value="">{t('sales.allStatuses')}</option>
+            <option value="COMPLETED">{t('sales.completed')}</option>
+            <option value="PARTIALLY_RETURNED">{t('sales.partiallyReturned')}</option>
+            <option value="RETURNED">{t('sales.returned')}</option>
+            <option value="CANCELLED">{t('sales.cancelled')}</option>
           </select>
           <Input
             type="date"
@@ -182,12 +184,12 @@ export default function SalesPage() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b text-left text-muted-foreground">
-                      <th className="py-2 pr-2">Invoice</th>
-                      <th className="py-2 pr-2">Date</th>
-                      <th className="py-2 pr-2">Customer</th>
-                      <th className="py-2 pr-2">Status</th>
+                      <th className="py-2 pr-2">{t('sales.invoice')}</th>
+                      <th className="py-2 pr-2">{t('common.date')}</th>
+                      <th className="py-2 pr-2">{t('common.customer')}</th>
+                      <th className="py-2 pr-2">{t('common.status')}</th>
                       <th className="py-2 pr-2 text-right">Total</th>
-                      <th className="py-2 text-right">Due</th>
+                      <th className="py-2 text-right">{t('sales.due')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -359,7 +361,7 @@ export default function SalesPage() {
                     <dd>{taka(sale.totalAmount)}</dd>
                   </div>
                   <div className="flex justify-between">
-                    <dt>Paid</dt>
+                    <dt>{t('sales.paid')}</dt>
                     <dd>{taka(sale.paidAmount)}</dd>
                   </div>
                   {Number(sale.dueAmount) > 0 ? (
@@ -370,14 +372,14 @@ export default function SalesPage() {
                   ) : null}
                   {Number(sale.returnedAmount) > 0 ? (
                     <div className="flex justify-between">
-                      <dt>Returned</dt>
+                      <dt>{t('sales.returned')}</dt>
                       <dd>{taka(sale.returnedAmount)}</dd>
                     </div>
                   ) : null}
                 </dl>
                 {sale.payments.length > 0 ? (
                   <div>
-                    <p className="font-semibold">Payments</p>
+                    <p className="font-semibold">{t('sales.payments')}</p>
                     <ul className="text-muted-foreground">
                       {sale.payments.map((p) => (
                         <li key={p.id} className="flex justify-between py-0.5">
@@ -396,7 +398,7 @@ export default function SalesPage() {
                 ) : null}
                 {sale.returns.length > 0 ? (
                   <div>
-                    <p className="font-semibold">Returns</p>
+                    <p className="font-semibold">{t('sales.returns')}</p>
                     <ul className="text-muted-foreground">
                       {sale.returns.map((r) => (
                         <li key={r.id} className="py-0.5">

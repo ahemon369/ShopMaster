@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
@@ -40,6 +41,7 @@ const selectClass =
 
 export default function ProductsPage() {
   const ready = useProtected();
+  const { t } = useLang();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -266,7 +268,7 @@ export default function ProductsPage() {
   return (
     <AppShell>
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Products &amp; stock</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{t('products.title')}</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Catalog, branch stock and adjustments. Stock changes are written to the append-only
           ledger.
@@ -280,11 +282,11 @@ export default function ProductsPage() {
 
       <section className="rounded-lg border bg-card p-5">
         <h2 className="flex items-center gap-2 font-semibold">
-          <PackagePlus className="h-4 w-4" aria-hidden /> Add product
+          <PackagePlus className="h-4 w-4" aria-hidden /> {t('products.add')}
         </h2>
         <form onSubmit={onCreate} className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="name">Name *</Label>
+            <Label htmlFor="name">{t('common.name')} *</Label>
             <Input id="name" name="name" placeholder="Miniket Rice 5kg" required />
           </div>
           <div className="space-y-1.5">
@@ -292,13 +294,13 @@ export default function ProductsPage() {
             <Input id="sku" name="sku" placeholder="RICE-5KG" />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="barcode">Barcode</Label>
+            <Label htmlFor="barcode">{t('common.barcode')}</Label>
             <Input id="barcode" name="barcode" placeholder="8941100123456" />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="categoryId">Category</Label>
+            <Label htmlFor="categoryId">{t('common.category')}</Label>
             <select id="categoryId" name="categoryId" className={selectClass} defaultValue="">
-              <option value="">No category</option>
+              <option value="">{t('products.noCategory')}</option>
               {(categories.data ?? []).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -307,9 +309,9 @@ export default function ProductsPage() {
             </select>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="brandId">Brand</Label>
+            <Label htmlFor="brandId">{t('common.brand')}</Label>
             <select id="brandId" name="brandId" className={selectClass} defaultValue="">
-              <option value="">No brand</option>
+              <option value="">{t('products.noBrand')}</option>
               {(brands.data ?? []).map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.name}
@@ -386,11 +388,11 @@ export default function ProductsPage() {
             </p>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="reorderLevel">Low-stock level</Label>
+            <Label htmlFor="reorderLevel">{t('products.lowStockLevel')}</Label>
             <Input id="reorderLevel" name="reorderLevel" type="number" min={0} defaultValue={0} />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="openingQuantity">Opening stock (selected branch)</Label>
+            <Label htmlFor="openingQuantity">{t('products.openingStock')}</Label>
             <Input
               id="openingQuantity"
               name="openingQuantity"
@@ -586,7 +588,7 @@ export default function ProductsPage() {
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, SKU or barcode"
+              placeholder={t('products.searchPh')}
               className="pl-9"
             />
           </div>
@@ -596,7 +598,7 @@ export default function ProductsPage() {
             className={`${selectClass} w-auto`}
             aria-label="Filter by category"
           >
-            <option value="">All categories</option>
+            <option value="">{t('products.allCategories')}</option>
             {(categories.data ?? []).map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -609,7 +611,7 @@ export default function ProductsPage() {
             className={`${selectClass} w-auto`}
             aria-label="Filter by brand"
           >
-            <option value="">All brands</option>
+            <option value="">{t('products.allBrands')}</option>
             {(brands.data ?? []).map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name}
@@ -637,7 +639,7 @@ export default function ProductsPage() {
             <Download className="h-4 w-4" aria-hidden /> Export CSV
           </Button>
           <Button asChild variant="outline" size="sm">
-            <Link href="/app/inventory">Import CSV</Link>
+            <Link href="/app/inventory">{t('products.importCsv')}</Link>
           </Button>
         </div>
 
@@ -645,11 +647,11 @@ export default function ProductsPage() {
           <table className="w-full min-w-[640px] text-sm">
             <thead>
               <tr className="border-b text-left text-muted-foreground">
-                <th className="py-2 pr-3 font-medium">Product</th>
-                <th className="py-2 pr-3 font-medium">Category</th>
-                <th className="py-2 pr-3 font-medium">Sale price</th>
-                <th className="py-2 pr-3 font-medium">Stock</th>
-                <th className="py-2 font-medium">Actions</th>
+                <th className="py-2 pr-3 font-medium">{t('common.product')}</th>
+                <th className="py-2 pr-3 font-medium">{t('common.category')}</th>
+                <th className="py-2 pr-3 font-medium">{t('common.salePrice')}</th>
+                <th className="py-2 pr-3 font-medium">{t('common.stock')}</th>
+                <th className="py-2 font-medium">{t('common.actions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -815,7 +817,7 @@ export default function ProductsPage() {
                               <Input name="barcode" defaultValue={p.barcode ?? ''} placeholder="Barcode" aria-label="Barcode" />
                             </div>
                             <select name="categoryId" defaultValue={p.categoryId ?? ''} className={selectClass} aria-label="Category">
-                              <option value="">No category</option>
+                              <option value="">{t('products.noCategory')}</option>
                               {(categories.data ?? []).map((c) => (
                                 <option key={c.id} value={c.id}>
                                   {c.name}
@@ -883,6 +885,7 @@ export default function ProductsPage() {
  * SKU/barcode/prices. Blank prices are omitted so the variant inherits the
  * product price server-side. */
 function VariantEditor({ productId, productName, clothing, branchId }: { productId: string; productName: string; clothing?: boolean; branchId?: string }) {
+  const { t } = useLang();
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const variants = useQuery({
@@ -1146,7 +1149,7 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
           <Input id={`variant-sku-${productId}`} name="sku" placeholder="TEE-M-RED" />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor={`variant-barcode-${productId}`}>Barcode</Label>
+          <Label htmlFor={`variant-barcode-${productId}`}>{t('common.barcode')}</Label>
           <Input id={`variant-barcode-${productId}`} name="barcode" placeholder="8941…" />
         </div>
         <div className="space-y-1.5">
@@ -1177,7 +1180,7 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor={`variant-reorder-${productId}`}>Low-stock level</Label>
+          <Label htmlFor={`variant-reorder-${productId}`}>{t('products.lowStockLevel')}</Label>
           <Input
             id={`variant-reorder-${productId}`}
             name="reorderLevel"
