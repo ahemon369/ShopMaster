@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
 import { useProtected } from '@/lib/use-protected';
+import { whatsAppLink } from '@/lib/whatsapp';
 
 const selectClass =
   'flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -356,6 +357,26 @@ export default function CustomersPage() {
                   <span className={Number(c.currentBalance) > 0 ? 'font-bold text-destructive' : 'text-muted-foreground'}>
                     Due {taka(c.currentBalance)}
                   </span>
+                  {Number(c.currentBalance) > 0 &&
+                  whatsAppLink(
+                    c.phone,
+                    `Assalamu alaikum ${c.name}, apnar baki ${taka(c.currentBalance)}. Somoy kore porishodh korle upokrito hobo. Dhonnobad!`,
+                  ) ? (
+                    <Button type="button" size="sm" variant="outline" asChild>
+                      <a
+                        href={
+                          whatsAppLink(
+                            c.phone,
+                            `Assalamu alaikum ${c.name}, apnar baki ${taka(c.currentBalance)}. Somoy kore porishodh korle upokrito hobo. Dhonnobad!`,
+                          )!
+                        }
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        WhatsApp reminder
+                      </a>
+                    </Button>
+                  ) : null}
                   {Number(c.currentBalance) > 0 ? (
                     <span className="flex flex-wrap items-center gap-2">
                       <Input

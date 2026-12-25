@@ -72,8 +72,18 @@
   #report-print,
   #report-print *,
   #label-print,
-  #label-print * {
+  #label-print *,
+  #payslip-print,
+  #payslip-print * {
     visibility: visible;
+  }
+  #payslip-print {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    color: #000;
+    background: #fff;
   }
   /* Barcode labels: exact mm sizes set inline by components/barcode-label. */
   #label-print {

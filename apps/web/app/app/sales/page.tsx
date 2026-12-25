@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, type SaleDetail } from '@/lib/api';
+import { whatsAppLink } from '@/lib/whatsapp';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
@@ -241,6 +242,26 @@ export default function SalesPage() {
                   <Button size="sm" variant="outline" onClick={() => setReceipt(sale)}>
                     <Printer className="mr-1 h-4 w-4" aria-hidden /> Reprint
                   </Button>
+                  {(() => {
+                    const link = whatsAppLink(
+                      sale.customer?.phone,
+                      [
+                        `Assalamu alaikum ${sale.customer?.name ?? ''}, apnar invoice ${sale.invoiceNo}:`,
+                        ...sale.items.map(
+                          (i) => `- ${i.productName} x${i.quantity} = ${taka(i.lineTotal)}`,
+                        ),
+                        `Mot: ${taka(sale.totalAmount)} | Porishodh: ${taka(sale.paidAmount)}${Number(sale.dueAmount) > 0 ? ` | Baki: ${taka(sale.dueAmount)}` : ''}`,
+                        'Dhonnobad!',
+                      ].join('\n'),
+                    );
+                    return link ? (
+                      <Button size="sm" variant="outline" asChild>
+                        <a href={link} target="_blank" rel="noreferrer">
+                          WhatsApp invoice
+                        </a>
+                      </Button>
+                    ) : null;
+                  })()}
                   {sale.status === 'COMPLETED' && !confirmVoid ? (
                     <Button
                       size="sm"

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Briefcase } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { AppShell } from '@/components/app-shell';
+import { PayslipModal } from '@/components/payslip';
 import { taka } from '@/components/receipt';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -44,6 +45,7 @@ export default function EmployeesPage() {
   const queryClient = useQueryClient();
   const today = todayDhaka();
   const [tab, setTab] = useState<Tab>('employees');
+  const [showPayslip, setShowPayslip] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -663,9 +665,20 @@ export default function EmployeesPage() {
 
             {historyEmployeeId ? (
               <section className="rounded-xl border bg-card p-4">
-                <h2 className="mb-2 font-semibold">
-                  Salary history{salaryHistory.data ? ` — ${salaryHistory.data.employee.name}` : ''}
-                </h2>
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <h2 className="mr-auto font-semibold">
+                    Salary history{salaryHistory.data ? ` — ${salaryHistory.data.employee.name}` : ''}
+                  </h2>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!salaryHistory.data}
+                    onClick={() => setShowPayslip(true)}
+                  >
+                    Payslip ({month})
+                  </Button>
+                </div>
                 {salaryHistory.isLoading ? (
                   <p className="text-sm text-muted-foreground">Loading history…</p>
                 ) : salaryHistory.isError ? (
@@ -732,6 +745,17 @@ export default function EmployeesPage() {
           </section>
         ) : null}
       </div>
+      {showPayslip && salaryHistory.data ? (
+        <PayslipModal
+          employeeName={salaryHistory.data.employee.name}
+          designation={
+            employees.data?.items.find((e) => e.id === historyEmployeeId)?.designation ?? null
+          }
+          month={month}
+          entries={salaryHistory.data.items}
+          onClose={() => setShowPayslip(false)}
+        />
+      ) : null}
     </AppShell>
   );
 }

@@ -351,6 +351,88 @@ export class ReportsService {
     };
   }
 
+  // ------------------------------------------------------------------- VAT
+  /**
+   * VAT (Mushak-style) sales register: one row per invoice with taxable
+   * amount (subtotal - discount), rate snapshot and VAT collected, plus
+   * period totals. Returns are shown for adjustment awareness; this is a
+   * register aid, not an NBR filing.
+   */
+  async vat(user: AuthenticatedUser, query: ReportQueryDto): Promise<ReportTable> {
+    const range = this.range(query, 'other');
+    const scope = await this.scope(user, query.branchId);
+    const sales = await this.tenant(user).sale.findMany({
+      where: {
+        status: { in: ['COMPLETED', 'PARTIALLY_RETURNED'] },
+        deletedAt: null,
+        soldAt: { gte: range.start, lt: range.end },
+        ...this.branchWhere(scope),
+      },
+      include: { customer: { select: { name: true } } },
+      orderBy: { soldAt: 'asc' },
+      take: EXPORT_ROW_CAP,
+    });
+    let tTaxable = 0;
+    let tVat = 0;
+    let tTotal = 0;
+    let tReturned = 0;
+    const rows = sales.map((s: Row) => {
+      const taxable = poishaOf(s.subtotal) - poishaOf(s.discountAmount);
+      const vat = poishaOf(s.taxAmount);
+      const total = poishaOf(s.totalAmount);
+      const returned = poishaOf(s.returnedAmount);
+      tTaxable += taxable;
+      tVat += vat;
+      tTotal += total;
+      tReturned += returned;
+      return {
+        date: dhakaDateString(s.soldAt),
+        invoiceNo: s.invoiceNo,
+        customer: s.customer?.name ?? 'Walk-in',
+        taxable: dec(taxable),
+        vatRatePercent: Number(s.taxRatePercent ?? 0),
+        vat: dec(vat),
+        total: dec(total),
+        returned: dec(returned),
+      };
+    });
+    return {
+      ...this.meta('vat', 'VAT sales register', range, scope),
+      summary: {
+        invoices: sales.length,
+        totalTaxable: dec(tTaxable),
+        totalVat: dec(tVat),
+        totalSales: dec(tTotal),
+        totalReturned: dec(tReturned),
+      },
+      columns: [
+        { key: 'date', label: 'Date' },
+        { key: 'invoiceNo', label: 'Invoice' },
+        { key: 'customer', label: 'Customer' },
+        { key: 'taxable', label: 'Taxable (Tk)' },
+        { key: 'vatRatePercent', label: 'VAT %' },
+        { key: 'vat', label: 'VAT (Tk)' },
+        { key: 'total', label: 'Total (Tk)' },
+        { key: 'returned', label: 'Returned (Tk)' },
+      ],
+      rows: [
+        ...rows,
+        {
+          date: 'TOTAL',
+          invoiceNo: `${sales.length} invoices`,
+          customer: '',
+          taxable: dec(tTaxable),
+          vatRatePercent: null,
+          vat: dec(tVat),
+          total: dec(tTotal),
+          returned: dec(tReturned),
+        },
+      ],
+      notes:
+        'Taxable = subtotal - discount. VAT uses the rate snapshot stored on each sale. Register aid only — verify against NBR Mushak requirements before filing.',
+    };
+  }
+
   // ------------------------------------------------------------ profit/loss
   async profitLoss(user: AuthenticatedUser, query: ReportQueryDto): Promise<ReportTable> {
     const range = this.range(query, 'other');
@@ -1063,6 +1145,12 @@ export class ReportsController {
   @ApiOperation({ summary: 'Daily/monthly/yearly sales buckets + totals + previous comparison' })
   async sales(@CurrentUser() user: AuthenticatedUser, @Query() query: ReportQueryDto, @Res() res: Response) {
     return this.respond(user, query, await this.reports.sales(user, query), res);
+  }
+
+  @Get('vat')
+  @ApiOperation({ summary: 'VAT sales register per invoice with taxable/VAT totals (Mushak-style aid)' })
+  async vat(@CurrentUser() user: AuthenticatedUser, @Query() query: ReportQueryDto, @Res() res: Response) {
+    return this.respond(user, query, await this.reports.vat(user, query), res);
   }
 
   @Get('profit-loss')

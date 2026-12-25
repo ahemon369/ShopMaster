@@ -13,6 +13,7 @@ import { useSessionStore } from '@/stores/session';
 const REPORTS = [
   { value: 'sales', label: 'Sales (daily / monthly / yearly)' },
   { value: 'profit-loss', label: 'Profit and loss' },
+  { value: 'vat', label: 'VAT sales register (Mushak-style)' },
   { value: 'inventory-valuation', label: 'Inventory valuation' },
   { value: 'stock-movement', label: 'Stock movement' },
   { value: 'purchases', label: 'Purchase report' },
