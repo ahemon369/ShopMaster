@@ -3,6 +3,7 @@
     "@radix-ui/react-slot": "^1.1.0",
     "@shopmaster/shared": "workspace:*",
     "@tanstack/react-query": "^5.62.0",
+    "@zxing/browser": "^0.2.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "dexie": "^4.0.10",

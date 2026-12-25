@@ -21,10 +21,10 @@ function barcodeDetectorCtor(): BarcodeDetectorCtor | null {
 }
 
 /**
- * Camera barcode scanner for POS. Uses the native BarcodeDetector API
- * (Chrome on Android/desktop) with getUserMedia — no extra dependency.
- * Browsers without it (e.g. iOS Safari) get a clear message plus manual
- * code entry, so the flow never dead-ends.
+ * Camera barcode scanner for POS. Native BarcodeDetector when available
+ * (Chrome Android), otherwise ZXing (@zxing/browser, lazy-loaded) so
+ * desktop Chrome and iOS Safari also scan. Manual code entry always
+ * available as fallback.
  */
 export function CameraScannerModal({
   onScan,
@@ -41,20 +41,51 @@ export function CameraScannerModal({
   useEffect(() => {
     let stream: MediaStream | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
+    let stopZxing: (() => void) | null = null;
     let cancelled = false;
 
+    function succeed(code: string) {
+      if (doneRef.current) return;
+      doneRef.current = true;
+      navigator.vibrate?.(80);
+      onScan(code);
+    }
+
     async function start() {
-      const Detector = barcodeDetectorCtor();
-      if (!Detector) {
-        setError(
-          'Camera scanning is not supported in this browser (works in Chrome on Android/desktop). Type the barcode below instead, or use a USB/Bluetooth scanner.',
-        );
-        return;
-      }
       if (!navigator.mediaDevices?.getUserMedia) {
         setError('No camera access in this browser. Type the barcode below instead.');
         return;
       }
+      const video = videoRef.current;
+      if (!video) return;
+      const Detector = barcodeDetectorCtor();
+
+      if (!Detector) {
+        // ZXing fallback (desktop Chrome, iOS Safari): opens camera itself.
+        try {
+          const { BrowserMultiFormatReader } = await import('@zxing/browser');
+          if (cancelled) return;
+          const reader = new BrowserMultiFormatReader();
+          const controls = await reader.decodeFromConstraints(
+            { video: { facingMode: 'environment' }, audio: false },
+            video,
+            (result) => {
+              const code = result?.getText()?.trim();
+              if (code) succeed(code);
+            },
+          );
+          stopZxing = () => controls.stop();
+          if (cancelled) controls.stop();
+        } catch {
+          if (!cancelled) {
+            setError(
+              'Camera permission denied or no camera found. Allow camera access in the browser, or type the barcode below.',
+            );
+          }
+        }
+        return;
+      }
+
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'environment' },
@@ -72,8 +103,6 @@ export function CameraScannerModal({
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
-      const video = videoRef.current;
-      if (!video) return;
       video.srcObject = stream;
       await video.play().catch(() => undefined);
 
@@ -86,11 +115,7 @@ export function CameraScannerModal({
           .detect(video)
           .then((codes) => {
             const code = codes[0]?.rawValue?.trim();
-            if (code && !doneRef.current) {
-              doneRef.current = true;
-              navigator.vibrate?.(80);
-              onScan(code);
-            }
+            if (code) succeed(code);
           })
           .catch(() => undefined);
       }, 250);
@@ -100,6 +125,7 @@ export function CameraScannerModal({
     return () => {
       cancelled = true;
       if (timer) clearInterval(timer);
+      stopZxing?.();
       stream?.getTracks().forEach((t) => t.stop());
     };
     // onScan is stable enough for the modal lifetime.
