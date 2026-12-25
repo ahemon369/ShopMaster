@@ -46,10 +46,16 @@ branch `backup-2026-12-25` was forked from `production` (expires never;
 production remains default). Restoring beyond the 6-hour window means pointing
 the app at the backup branch, promoting it (Set as default), or copying data
 back — the Neon UI has no in-place restore into the parent from a branch.
-Scheduled snapshots are a paid feature, and there are no scheduled logical
-backups yet. Uptime monitoring: web + API health/ready checked every 5 minutes,
-alert after 2 consecutive failures and on recovery. Before real customers, do
-at least one of:
+Scheduled snapshots are a paid feature. Daily logical backup: Railway cron
+service `shopmaster-backup` (`railway.backup.json`, `backup/Dockerfile` +
+`backup/backup.sh`) runs `pg_dump` (custom format, pg_dump 18) at 20:30 UTC /
+02:30 Asia/Dhaka into the **private** R2 bucket `shopmaster-backups` under
+`backups/` with a `.sha256` sidecar, 30-day retention. Never dump into the
+public product-image bucket. Restore: download the `.dump`, verify sha256,
+`pg_restore --clean --if-exists --no-owner --dbname "$DIRECT_URL" <file>`
+into a branch first, verify, then promote. Uptime monitoring: web + API
+health/ready checked every 5 minutes, alert after 2 consecutive failures and
+on recovery. Before real customers, also do at least one of:
 
 1. **Neon paid plan** with longer PITR/history retention (recommended), and
    test a branch restore (below).
