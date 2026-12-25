@@ -69,7 +69,12 @@ on recovery. Before real customers, also do at least one of:
    Store dumps encrypted, in a different provider/account than Neon.
 
 Backup rule: an untested backup is not a backup. Run the restore drill
-quarterly and after any plan change.
+quarterly and after any plan change. Drill procedure: create a disposable Neon
+branch, set `MODE=restore-drill`, `RESTORE_CONFIRM=restore-drill` and
+`RESTORE_TARGET_URL` (branch direct URL) on `shopmaster-backup`, deploy, Run
+now, check `[drill] PASS` + count match in logs, then delete the three
+variables and redeploy. First drill passed 2026-12-25 (counts matched source
+exactly); the script refuses a target host equal to the source host.
 
 ## Restore drill (Neon branch)
 
