@@ -297,7 +297,7 @@ function BillingContent() {
                 <dt className="text-muted-foreground">Renews / ends</dt>
                 <dd className="font-medium">{formatDate(sub.currentPeriodEnd)}</dd>
               </div>
-              {sub.trialEndsAt && (
+              {sub.trialEndsAt && sub.status.toUpperCase().includes('TRIAL') && (
                 <div>
                   <dt className="text-muted-foreground">Trial ends</dt>
                   <dd className="font-medium">

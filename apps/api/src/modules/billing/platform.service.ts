@@ -317,6 +317,9 @@ export class PlatformService {
         cancelAtPeriodEnd: false,
         pendingPlanId: null,
         pendingCycle: null,
+        // Granted ACTIVE plan is no longer a trial — clear stale trial end
+        // so billing/admin never show "Trial ends" for a paid/granted sub.
+        trialEndsAt: null,
       },
       include: { plan: true, pendingPlan: true },
     });

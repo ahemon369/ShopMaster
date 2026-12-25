@@ -479,6 +479,7 @@ export class BillingService {
           currentPeriodEnd: periodEnd,
           cancelAtPeriodEnd: false,
           cancelledAt: null,
+          trialEndsAt: null,
           pendingPlanId: sub.pendingPlan?.code === payment.planCode ? null : sub.pendingPlanId,
           pendingCycle: sub.pendingPlan?.code === payment.planCode ? null : sub.pendingCycle,
         },
