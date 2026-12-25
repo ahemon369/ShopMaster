@@ -40,9 +40,16 @@ then update Railway variables and redeploy.
 
 ## Backups
 
-Current state (honest): Neon free plan point-in-time restore window is short
-(hours–1 day depending on plan); no scheduled logical backups yet. Before real
-customers, do at least one of:
+Current state (verified 2026-12-25): Neon Free plan history/PITR window is
+**6 hours** (the free maximum; up to 30 days on paid plans). A manual snapshot
+branch `backup-2026-12-25` was forked from `production` (expires never;
+production remains default). Restoring beyond the 6-hour window means pointing
+the app at the backup branch, promoting it (Set as default), or copying data
+back — the Neon UI has no in-place restore into the parent from a branch.
+Scheduled snapshots are a paid feature, and there are no scheduled logical
+backups yet. Uptime monitoring: web + API health/ready checked every 5 minutes,
+alert after 2 consecutive failures and on recovery. Before real customers, do
+at least one of:
 
 1. **Neon paid plan** with longer PITR/history retention (recommended), and
    test a branch restore (below).
