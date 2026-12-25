@@ -21,6 +21,7 @@ import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api, type DashboardParams, type DashboardPreset } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
@@ -181,6 +182,7 @@ function KpiCard({
 
 export default function DashboardPage() {
   const ready = useProtected();
+  const { t } = useLang();
   const branchId = useSessionStore((s) => s.branchId);
   const tenantId = useSessionStore((s) => s.tenantId);
   const [preset, setPreset] = useState<DashboardPreset>('today');
@@ -264,7 +266,7 @@ export default function DashboardPage() {
     <AppShell>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{t('dash.title')}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {me.data?.tenant.name ?? 'Your shop'} · {branchName}
             {rangeLabel ? ` · ${rangeLabel} (Asia/Dhaka)` : ''}
@@ -329,7 +331,7 @@ export default function DashboardPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <KpiCard
-          label="Total Sales"
+          label={t('dash.totalSales')}
           value={m ? formatTaka(m.totalSales) : '—'}
           sub="Gross, before discount"
           delta={d?.totalSales}
@@ -337,7 +339,7 @@ export default function DashboardPage() {
           loading={summary.isLoading}
         />
         <KpiCard
-          label="Total Revenue"
+          label={t('dash.totalRevenue')}
           value={m ? formatTaka(m.totalRevenue) : '—'}
           sub={m ? `${formatTaka(m.collectedAmount)} collected` : undefined}
           delta={d?.totalRevenue}
@@ -345,7 +347,7 @@ export default function DashboardPage() {
           loading={summary.isLoading}
         />
         <KpiCard
-          label="Total Expenses"
+          label={t('dash.totalExpenses')}
           value={m?.totalExpenses ? formatTaka(m.totalExpenses) : '—'}
           delta={d?.totalExpenses}
           invertDelta
@@ -353,7 +355,7 @@ export default function DashboardPage() {
           loading={summary.isLoading}
         />
         <KpiCard
-          label="Net Profit"
+          label={t('dash.netProfit')}
           value={m?.netProfit ? formatTaka(m.netProfit) : '—'}
           sub={m?.cogs ? `After ${formatTaka(m.cogs)} product cost` : undefined}
           delta={d?.netProfit}
@@ -361,7 +363,7 @@ export default function DashboardPage() {
           loading={summary.isLoading}
         />
         <KpiCard
-          label="Total Orders"
+          label={t('dash.totalOrders')}
           value={m ? String(m.totalOrders) : '—'}
           sub="Completed sales"
           delta={d?.totalOrders}
@@ -369,7 +371,7 @@ export default function DashboardPage() {
           loading={summary.isLoading}
         />
         <KpiCard
-          label="Total Products"
+          label={t('dash.totalProducts')}
           value={m ? String(m.totalProducts) : '—'}
           sub={m ? `${m.lowStockCount} low-stock alert${m.lowStockCount === 1 ? '' : 's'}` : undefined}
           icon={Boxes}
@@ -380,7 +382,7 @@ export default function DashboardPage() {
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="xl:col-span-2">
           <Widget
-            title="Sales Analytics"
+            title={t('dash.salesAnalytics')}
             subtitle={
               analytics.data?.bucket === 'week'
                 ? 'Weekly sales vs expenses (Asia/Dhaka)'
@@ -433,7 +435,7 @@ export default function DashboardPage() {
         </div>
 
         <Widget
-          title="Payment Statistics"
+          title={t('dash.paymentStats')}
           subtitle="Payments received by method"
           query={payments}
           empty={paymentItems.length === 0}
@@ -481,7 +483,7 @@ export default function DashboardPage() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Widget
-          title="Top Selling Products"
+          title={t('dash.topProducts')}
           subtitle="By quantity sold in period"
           query={topProducts}
           empty={(topProducts.data?.items.length ?? 0) === 0}
@@ -512,7 +514,7 @@ export default function DashboardPage() {
         </Widget>
 
         <Widget
-          title="Low Stock Alerts"
+          title={t('dash.lowStock')}
           subtitle={
             lowStock.data
               ? `${lowStock.data.count} product-branch${lowStock.data.count === 1 ? '' : 'es'} at/below reorder level`
@@ -555,7 +557,7 @@ export default function DashboardPage() {
         </Widget>
 
         <Widget
-          title="Recent Transactions"
+          title={t('dash.recentTx')}
           subtitle="Latest sales, payments and expenses"
           query={recent}
           empty={(recent.data?.items.length ?? 0) === 0}

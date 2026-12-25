@@ -32,6 +32,7 @@ import {
 } from '@/lib/offline/cached-session';
 import { notifyOutboxChanged } from '@/lib/offline/events';
 import { syncOutbox } from '@/lib/offline/sync';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
@@ -150,6 +151,7 @@ function snapshotAgeLabel(cachedAt: number): string {
 
 export default function PosPage() {
   const ready = useProtected();
+  const { t } = useLang();
   const queryClient = useQueryClient();
   const shellBranchId = useSessionStore((s) => s.branchId);
   const setBranch = useSessionStore((s) => s.setBranch);
@@ -1170,7 +1172,7 @@ export default function PosPage() {
           {/* --------------------------------------------- customer + payment */}
           <section className="space-y-4 rounded-xl border bg-card p-4">
             <div className="space-y-2">
-              <Label>Customer (required for due/baki)</Label>
+              <Label>{t('pos.customer')}</Label>
               {customer ? (
                 <div className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm">
                   <span className="flex-1">
@@ -1277,7 +1279,7 @@ export default function PosPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label htmlFor="invoice-discount">Invoice discount (৳)</Label>
+                <Label htmlFor="invoice-discount">{t('pos.invoiceDiscount')}</Label>
                 <Input
                   id="invoice-discount"
                   value={invoiceDiscount}
@@ -1288,7 +1290,7 @@ export default function PosPage() {
               </div>
               <div className="space-y-1">
                 <Label htmlFor="loyalty-redeem">
-                  Loyalty points{customer ? ` (balance ${customer.loyaltyPoints ?? 0})` : ''}
+                  {t('pos.loyalty')}{customer ? ` (balance ${customer.loyaltyPoints ?? 0})` : ''}
                 </Label>
                 <Input
                   id="loyalty-redeem"
@@ -1305,7 +1307,7 @@ export default function PosPage() {
                 ) : null}
               </div>
               <div className="space-y-1">
-                <Label htmlFor="tax-rate">VAT / tax %</Label>
+                <Label htmlFor="tax-rate">{t('pos.vat')}</Label>
                 <Input
                   id="tax-rate"
                   value={taxRate}
@@ -1318,12 +1320,12 @@ export default function PosPage() {
 
             <dl className="space-y-1 text-sm">
               <div className="flex justify-between">
-                <dt>Subtotal</dt>
+                <dt>{t('pos.subtotal')}</dt>
                 <dd>{formatBDT(totals.subtotal)}</dd>
               </div>
               {totals.discount > 0 ? (
                 <div className="flex justify-between">
-                  <dt>Discount</dt>
+                  <dt>{t('pos.discount')}</dt>
                   <dd>-{formatBDT(totals.discount)}</dd>
                 </div>
               ) : null}
@@ -1334,7 +1336,7 @@ export default function PosPage() {
                 </div>
               ) : null}
               <div className="flex justify-between border-t pt-2 text-lg font-bold">
-                <dt>Total</dt>
+                <dt>{t('pos.total')}</dt>
                 <dd>{formatBDT(totals.total)}</dd>
               </div>
             </dl>
@@ -1397,7 +1399,7 @@ export default function PosPage() {
                 </div>
                 {totals.change > 0 ? (
                   <div className="flex justify-between font-semibold">
-                    <dt>Change</dt>
+                    <dt>{t('pos.change')}</dt>
                     <dd>{formatBDT(totals.change)}</dd>
                   </div>
                 ) : null}
@@ -1405,7 +1407,7 @@ export default function PosPage() {
                   <div
                     className={`flex justify-between font-semibold ${customer ? '' : 'text-destructive'}`}
                   >
-                    <dt>Due (baki){customer ? ` — ${customer.name}` : ' — select a customer!'}</dt>
+                    <dt>{t('pos.due')}{customer ? ` — ${customer.name}` : ' — select a customer!'}</dt>
                     <dd>{formatBDT(totals.due)}</dd>
                   </div>
                 ) : null}

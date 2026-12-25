@@ -54,35 +54,36 @@ import {
   updateCachedSessionSelectedBranch,
 } from '@/lib/offline/cached-session';
 import { outboxCounts } from '@/lib/offline/db';
+import { useLang, type I18nKey } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
 const selectClass =
   'flex h-9 max-w-[11rem] rounded-md border border-input bg-background px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-none';
 
-type NavItem = { href: string; label: string; icon: typeof LayoutDashboard; feature?: string };
+type NavItem = { href: string; label: string; labelKey: I18nKey; icon: typeof LayoutDashboard; feature?: string };
 const NAV: NavItem[] = [
-  { href: '/app', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/app/pos', label: 'POS', icon: ShoppingCart },
-  { href: '/app/sales', label: 'Sales', icon: ReceiptText },
-  { href: '/app/customers', label: 'Customers & baki', icon: HandCoins },
-  { href: '/app/purchases', label: 'Purchases', icon: ClipboardList },
-  { href: '/app/suppliers', label: 'Suppliers', icon: Truck },
-  { href: '/app/accounting', label: 'Accounting', icon: Calculator },
-  { href: '/app/reports', label: 'Reports', icon: ChartColumn },
-  { href: '/app/notifications', label: 'Notifications', icon: BellRing },
-  { href: '/app/products', label: 'Products', icon: Package },
-  { href: '/app/inventory', label: 'Inventory', icon: Warehouse },
-  { href: '/app/categories', label: 'Categories', icon: FolderTree },
-  { href: '/app/restaurant', label: 'Restaurant', icon: UtensilsCrossed, feature: 'restaurant.tables' },
-  { href: '/app/pharmacy', label: 'Batches & expiry', icon: Pill, feature: 'pharmacy.batchExpiry' },
-  { href: '/app/electronics', label: 'Serials & warranty', icon: ScanBarcode, feature: 'electronics.serialWarranty' },
-  { href: '/app/branches', label: 'Branches', icon: Building2 },
-  { href: '/app/employees', label: 'Employees', icon: Briefcase },
-  { href: '/app/members', label: 'Members', icon: Users },
-  { href: '/app/settings', label: 'Settings', icon: Settings },
-  { href: '/app/billing', label: 'Billing', icon: CreditCard },
-  { href: '/app/sessions', label: 'Sessions', icon: MonitorSmartphone },
+  { href: '/app', label: 'Dashboard', labelKey: 'nav.dashboard', icon: LayoutDashboard },
+  { href: '/app/pos', label: 'POS', labelKey: 'nav.pos', icon: ShoppingCart },
+  { href: '/app/sales', label: 'Sales', labelKey: 'nav.sales', icon: ReceiptText },
+  { href: '/app/customers', label: 'Customers & baki', labelKey: 'nav.customers', icon: HandCoins },
+  { href: '/app/purchases', label: 'Purchases', labelKey: 'nav.purchases', icon: ClipboardList },
+  { href: '/app/suppliers', label: 'Suppliers', labelKey: 'nav.suppliers', icon: Truck },
+  { href: '/app/accounting', label: 'Accounting', labelKey: 'nav.accounting', icon: Calculator },
+  { href: '/app/reports', label: 'Reports', labelKey: 'nav.reports', icon: ChartColumn },
+  { href: '/app/notifications', label: 'Notifications', labelKey: 'nav.notifications', icon: BellRing },
+  { href: '/app/products', label: 'Products', labelKey: 'nav.products', icon: Package },
+  { href: '/app/inventory', label: 'Inventory', labelKey: 'nav.inventory', icon: Warehouse },
+  { href: '/app/categories', label: 'Categories', labelKey: 'nav.categories', icon: FolderTree },
+  { href: '/app/restaurant', label: 'Restaurant', labelKey: 'nav.restaurant', icon: UtensilsCrossed, feature: 'restaurant.tables' },
+  { href: '/app/pharmacy', label: 'Batches & expiry', labelKey: 'nav.pharmacy', icon: Pill, feature: 'pharmacy.batchExpiry' },
+  { href: '/app/electronics', label: 'Serials & warranty', labelKey: 'nav.electronics', icon: ScanBarcode, feature: 'electronics.serialWarranty' },
+  { href: '/app/branches', label: 'Branches', labelKey: 'nav.branches', icon: Building2 },
+  { href: '/app/employees', label: 'Employees', labelKey: 'nav.employees', icon: Briefcase },
+  { href: '/app/members', label: 'Members', labelKey: 'nav.members', icon: Users },
+  { href: '/app/settings', label: 'Settings', labelKey: 'nav.settings', icon: Settings },
+  { href: '/app/billing', label: 'Billing', labelKey: 'nav.billing', icon: CreditCard },
+  { href: '/app/sessions', label: 'Sessions', labelKey: 'nav.sessions', icon: MonitorSmartphone },
 ];
 
 function useTheme() {
@@ -120,6 +121,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const cachedSession = useSessionStore((s) => s.cachedSession);
   const storeTenantId = useSessionStore((s) => s.tenantId);
   const { dark, toggle: toggleTheme } = useTheme();
+  const { lang, setLang, t } = useLang();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [panel, setPanel] = useState<'notifications' | 'profile' | null>(null);
@@ -342,7 +344,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Link
               key={item.href}
               href={item.href}
-              title={collapsed ? item.label : undefined}
+              title={collapsed ? t(item.labelKey) : undefined}
               className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
                 active
                   ? 'bg-primary/10 font-medium text-primary'
@@ -350,7 +352,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               } ${collapsed ? 'justify-center px-0' : ''}`}
             >
               <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden />
-              {!collapsed && <span className="truncate">{item.label}</span>}
+              {!collapsed && <span className="truncate">{t(item.labelKey)}</span>}
             </Link>
           );
         })}
@@ -478,7 +480,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   updateCachedSessionSelectedBranch(next, tenant.id);
                 }}
               >
-                <option value="">All branches</option>
+                <option value="">{t('common.allBranches')}</option>
                 {branches.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name}
@@ -488,6 +490,16 @@ export function AppShell({ children }: { children: ReactNode }) {
               </select>
 
               <SyncBadge tenantId={tenant.id} />
+
+              <button
+                type="button"
+                onClick={() => setLang(lang === 'bn' ? 'en' : 'bn')}
+                aria-label={t('common.language')}
+                title={lang === 'bn' ? 'Switch to English' : 'বাংলায় দেখুন'}
+                className="rounded-md border border-input bg-background px-2 py-1.5 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                {lang === 'bn' ? 'EN' : 'বাং'}
+              </button>
 
               <button
                 type="button"
@@ -528,7 +540,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     />
                     <div className="absolute right-0 z-50 mt-2 w-[min(22rem,90vw)] rounded-xl border bg-card shadow-lg">
                       <div className="flex items-center justify-between border-b px-4 py-3">
-                        <p className="text-sm font-semibold">Notifications</p>
+                        <p className="text-sm font-semibold">{t('common.notifications')}</p>
                         {unreadCount > 0 && (
                           <button
                             type="button"
@@ -536,7 +548,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                             onClick={() => markAllRead.mutate()}
                             disabled={markAllRead.isPending}
                           >
-                            Mark all read
+                            {t('common.markAllRead')}
                           </button>
                         )}
                       </div>
