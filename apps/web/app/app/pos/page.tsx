@@ -2,9 +2,10 @@
 
 import { formatBDT } from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Minus, Plus, Search, ShoppingCart, Trash2, UserPlus, Wifi, WifiOff, X } from 'lucide-react';
+import { Camera, Minus, Plus, Search, ShoppingCart, Trash2, UserPlus, Wifi, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell } from '@/components/app-shell';
+import { CameraScannerModal } from '@/components/camera-scanner';
 import { ReceiptModal, taka } from '@/components/receipt';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -159,6 +160,8 @@ export default function PosPage() {
   const [branchId, setBranchId] = useState<string>('');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [showScanner, setShowScanner] = useState(false);
+  const [pendingScan, setPendingScan] = useState<string | null>(null);
   const [highlight, setHighlight] = useState(0);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [priceType, setPriceType] = useState<'RETAIL' | 'WHOLESALE'>('RETAIL');
@@ -503,6 +506,46 @@ export default function PosPage() {
     }
   }
 
+  /** Camera scan: search the code, auto-add exact match when results land. */
+  function handleScan(code: string) {
+    setShowScanner(false);
+    setError(null);
+    setSearch(code);
+    setDebouncedSearch(code);
+    setPendingScan(code);
+  }
+
+  useEffect(() => {
+    if (!pendingScan) return;
+    const exact =
+      items.find((i) => i.exactMatch) ??
+      items.find((i) => i.barcode === pendingScan || i.sku === pendingScan) ??
+      items.find((i) => i.variants.some((v) => v.barcode === pendingScan || v.sku === pendingScan));
+    if (exact) {
+      const variant = exact.variants.find(
+        (v) => v.barcode === pendingScan || v.sku === pendingScan,
+      );
+      setPendingScan(null);
+      addToCart(exact, variant?.variantId);
+      return;
+    }
+    const settled =
+      debouncedSearch === pendingScan &&
+      !results.isFetching &&
+      (offlineMode ? Boolean(snapshot) : Boolean(results.data));
+    if (settled) {
+      setPendingScan(null);
+      if (items.length === 1 && items[0]) {
+        addToCart(items[0]);
+      } else {
+        setError(
+          `No product found for barcode ${pendingScan}. Check the code, or add the product with this barcode/SKU first.`,
+        );
+      }
+    }
+    // addToCart is recreated each render; deps below cover the state it reads.
+  }, [pendingScan, items, debouncedSearch, results.isFetching, results.data, offlineMode, snapshot]);
+
   function clearCart() {
     setCart([]);
     setPriceType('RETAIL');
@@ -842,21 +885,35 @@ export default function PosPage() {
                   : 'Retail prices apply to the whole cart.'}
               </p>
             </div>
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-                aria-hidden
-              />
-              <Input
-                ref={searchRef}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={onSearchKeyDown}
-                placeholder="Search name / SKU / scan barcode…"
-                className="h-11 pl-9 text-base"
-                aria-label="Product search or barcode"
-              />
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden
+                />
+                <Input
+                  ref={searchRef}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={onSearchKeyDown}
+                  placeholder="Search name / SKU / scan barcode…"
+                  className="h-11 pl-9 text-base"
+                  aria-label="Product search or barcode"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-11 shrink-0"
+                onClick={() => setShowScanner(true)}
+                aria-label="Scan barcode with camera"
+              >
+                <Camera className="mr-1 h-4 w-4" aria-hidden /> Scan
+              </Button>
             </div>
+            {pendingScan ? (
+              <p className="text-sm text-muted-foreground">Looking up barcode {pendingScan}…</p>
+            ) : null}
             {results.isLoading && !offlineMode ? (
               <p className="text-sm text-muted-foreground">Loading products…</p>
             ) : offlineMode && !snapshot ? (
@@ -1369,6 +1426,9 @@ export default function PosPage() {
           queryClient.invalidateQueries({ queryKey: ['customers'] });
         }}
       />
+      {showScanner ? (
+        <CameraScannerModal onScan={handleScan} onClose={() => setShowScanner(false)} />
+      ) : null}
       {receipt ? <ReceiptModal sale={receipt} onClose={() => setReceipt(null)} /> : null}
       {provisional ? (
         <ProvisionalReceipt data={provisional} onClose={() => setProvisional(null)} />

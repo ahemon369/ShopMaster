@@ -70,8 +70,18 @@
   #receipt-print,
   #receipt-print *,
   #report-print,
-  #report-print * {
+  #report-print *,
+  #label-print,
+  #label-print * {
     visibility: visible;
+  }
+  /* Barcode labels: exact mm sizes set inline by components/barcode-label. */
+  #label-print {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    gap: 0;
   }
   #receipt-print {
     position: absolute;

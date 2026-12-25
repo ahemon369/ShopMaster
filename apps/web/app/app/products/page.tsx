@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { Fragment, useMemo, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { AppShell } from '@/components/app-shell';
+import { LabelPrintModal, type LabelProduct } from '@/components/barcode-label';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -65,6 +66,7 @@ export default function ProductsPage() {
   const [branchId, setBranchId] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [labelProduct, setLabelProduct] = useState<LabelProduct | null>(null);
   const [adjusting, setAdjusting] = useState<string | null>(null);
   const [adjustDelta, setAdjustDelta] = useState('');
   const [adjustReason, setAdjustReason] = useState('');
@@ -725,6 +727,20 @@ export default function ProductsPage() {
                             Variants
                           </Button>
                           <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              setLabelProduct({
+                                name: p.name,
+                                barcode: p.barcode,
+                                sku: p.sku,
+                                salePricePoisha: p.salePricePoisha,
+                              })
+                            }
+                          >
+                            Label
+                          </Button>
+                          <Button
                             variant="ghost"
                             size="sm"
                             onClick={() => archiveProduct.mutate(p.id)}
@@ -852,6 +868,13 @@ export default function ProductsPage() {
           )}
         </div>
       </section>
+      {labelProduct && (
+        <LabelPrintModal
+          product={labelProduct}
+          shopName={me.data?.tenant.name}
+          onClose={() => setLabelProduct(null)}
+        />
+      )}
     </AppShell>
   );
 }
