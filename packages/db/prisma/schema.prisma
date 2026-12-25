@@ -818,6 +818,8 @@ model Customer {
   openingBalance Decimal   @default(0) @db.Decimal(14, 2)
   /// Baki (credit) receivable: positive = customer owes the shop.
   currentBalance Decimal   @default(0) @db.Decimal(14, 2)
+  /// Loyalty points balance (earn on paid sales, redeem as discount).
+  loyaltyPoints  Int       @default(0)
   isActive       Boolean   @default(true)
   deletedAt      DateTime?
   createdAt      DateTime  @default(now())
@@ -890,6 +892,11 @@ model Sale {
   changeAmount           Decimal       @default(0) @db.Decimal(14, 2)
   /// Cumulative value of accepted returns against this sale.
   returnedAmount         Decimal       @default(0) @db.Decimal(14, 2)
+  /// Loyalty: points earned (on paid amount) / redeemed on this sale.
+  /// loyaltyDiscountAmount is included inside discountAmount.
+  loyaltyPointsEarned    Int           @default(0)
+  loyaltyPointsRedeemed  Int           @default(0)
+  loyaltyDiscountAmount  Decimal       @default(0) @db.Decimal(14, 2)
   /// Phase 14 offline POS: device that captured the sale offline, the
   /// on-device completion time (also used as soldAt), and the
   /// idempotency key of the conflicted entry this sale supersedes.

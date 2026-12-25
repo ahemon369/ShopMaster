@@ -36,6 +36,9 @@ const schema = z.object({
   allowNegativeStock: z.boolean(),
   cashOpeningBalance: z.coerce.number().min(0).max(999999999),
   allowExpiredSale: z.boolean(),
+  loyaltyEnabled: z.boolean(),
+  loyaltyEarnPer100Taka: z.coerce.number().int().min(0).max(1000),
+  loyaltyPointValuePoisha: z.coerce.number().int().min(1).max(100000),
   features: z.record(z.string(), z.boolean()),
 });
 
@@ -69,6 +72,9 @@ function toForm(profile: BusinessProfile): FormState {
     allowNegativeStock: profile.settings.allowNegativeStock ?? false,
     cashOpeningBalance: profile.settings.cashOpeningBalance ?? 0,
     allowExpiredSale: profile.settings.allowExpiredSale ?? false,
+    loyaltyEnabled: profile.settings.loyaltyEnabled ?? true,
+    loyaltyEarnPer100Taka: profile.settings.loyaltyEarnPer100Taka ?? 1,
+    loyaltyPointValuePoisha: profile.settings.loyaltyPointValuePoisha ?? 100,
     features: { ...(profile.features ?? {}) },
   };
 }
@@ -119,6 +125,9 @@ export default function SettingsPage() {
           allowNegativeStock: input.allowNegativeStock,
           cashOpeningBalance: input.cashOpeningBalance,
           allowExpiredSale: input.allowExpiredSale,
+          loyaltyEnabled: input.loyaltyEnabled,
+          loyaltyEarnPer100Taka: input.loyaltyEarnPer100Taka,
+          loyaltyPointValuePoisha: input.loyaltyPointValuePoisha,
           features: overrides,
         },
       });
@@ -295,6 +304,45 @@ export default function SettingsPage() {
                 />
                 Low-stock alerts
               </label>
+              <div className="rounded-lg border p-3 sm:col-span-2">
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={form.loyaltyEnabled}
+                    onChange={(e) => update('loyaltyEnabled', e.target.checked)}
+                  />
+                  Loyalty points
+                </label>
+                <p className="mt-1 pl-6 text-sm text-muted-foreground">
+                  Customers earn points on paid sales and redeem them as discount at POS.
+                </p>
+                <div className="mt-3 grid gap-3 pl-6 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="loyaltyEarnPer100Taka">Points per 100 taka paid</Label>
+                    <Input
+                      id="loyaltyEarnPer100Taka"
+                      type="number"
+                      min={0}
+                      max={1000}
+                      value={form.loyaltyEarnPer100Taka}
+                      disabled={!form.loyaltyEnabled}
+                      onChange={(e) => update('loyaltyEarnPer100Taka', Number(e.target.value))}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="loyaltyPointValuePoisha">1 point value (poisha, 100 = 1 taka)</Label>
+                    <Input
+                      id="loyaltyPointValuePoisha"
+                      type="number"
+                      min={1}
+                      max={100000}
+                      value={form.loyaltyPointValuePoisha}
+                      disabled={!form.loyaltyEnabled}
+                      onChange={(e) => update('loyaltyPointValuePoisha', Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+              </div>
               <div
                 className={`rounded-lg border p-3 sm:col-span-2 ${
                   form.allowNegativeStock

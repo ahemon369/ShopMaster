@@ -25,6 +25,7 @@ export interface OfflineSalePayload {
   }[];
   invoiceDiscountPercent?: number;
   invoiceDiscountAmount?: number;
+  loyaltyPointsToRedeem?: number;
   taxRatePercent?: number;
   payments: { method: string; amount: number; reference?: string }[];
   idempotencyKey: string;

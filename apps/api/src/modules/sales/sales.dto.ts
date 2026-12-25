@@ -155,6 +155,16 @@ export class CreateSaleDto {
   invoiceDiscountAmount?: number;
 
   @ApiPropertyOptional({
+    example: 20,
+    description: 'Loyalty points to redeem as discount (customer required; capped server-side)',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1000000)
+  loyaltyPointsToRedeem?: number;
+
+  @ApiPropertyOptional({
     example: 5,
     description: 'VAT/tax percent override; defaults to business settings taxRatePercent',
   })

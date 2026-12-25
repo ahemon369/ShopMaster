@@ -1,6 +1,6 @@
 'use client';
 
-import { formatBDT } from '@shopmaster/shared';
+import { formatBDT, loyaltyRedeem } from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, Minus, Plus, Search, ShoppingCart, Trash2, UserPlus, Wifi, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -166,6 +166,7 @@ export default function PosPage() {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [priceType, setPriceType] = useState<'RETAIL' | 'WHOLESALE'>('RETAIL');
   const [invoiceDiscount, setInvoiceDiscount] = useState('');
+  const [loyaltyInput, setLoyaltyInput] = useState('');
   const [taxRate, setTaxRate] = useState<string>('');
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [customerSearch, setCustomerSearch] = useState('');
@@ -421,7 +422,20 @@ export default function PosPage() {
       0,
     );
     const invoiceDisc = Math.min(toPoisha(invoiceDiscount), subtotal - lineDiscount);
-    const discount = lineDiscount + invoiceDisc;
+    const loyaltySettings = {
+      loyaltyEnabled: business.data?.settings.loyaltyEnabled ?? true,
+      loyaltyEarnPer100Taka: business.data?.settings.loyaltyEarnPer100Taka ?? 1,
+      loyaltyPointValuePoisha: business.data?.settings.loyaltyPointValuePoisha ?? 100,
+    };
+    const loyalty = customer
+      ? loyaltyRedeem(
+          Number(loyaltyInput) || 0,
+          customer.loyaltyPoints ?? 0,
+          subtotal - lineDiscount - invoiceDisc,
+          loyaltySettings,
+        )
+      : { points: 0, discountPoisha: 0 };
+    const discount = lineDiscount + invoiceDisc + loyalty.discountPoisha;
     const taxable = subtotal - discount;
     const tax = pct(taxable, Number(taxRate) || 0);
     const total = taxable + tax;
@@ -431,6 +445,8 @@ export default function PosPage() {
       subtotal,
       lineDiscount,
       invoiceDisc,
+      loyaltyPoints: loyalty.points,
+      loyaltyDiscount: loyalty.discountPoisha,
       discount,
       taxable,
       tax,
@@ -440,7 +456,7 @@ export default function PosPage() {
       due: total - paid,
       change: tendered - paid,
     };
-  }, [cart, invoiceDiscount, taxRate, payments, priceType]);
+  }, [cart, invoiceDiscount, loyaltyInput, customer, business.data, taxRate, payments, priceType]);
 
   function addToCart(product: PosProduct, variantId?: string) {
     const variant = product.variants.find((v) => v.variantId === variantId);
@@ -550,6 +566,7 @@ export default function PosPage() {
     setCart([]);
     setPriceType('RETAIL');
     setInvoiceDiscount('');
+    setLoyaltyInput('');
     setPayments({ CASH: '' });
     setReferences({});
     setCustomer(null);
@@ -610,6 +627,7 @@ export default function PosPage() {
       })),
       invoiceDiscountAmount:
         toPoisha(invoiceDiscount) > 0 ? toPoisha(invoiceDiscount) / 100 : undefined,
+      loyaltyPointsToRedeem: totals.loyaltyPoints > 0 ? totals.loyaltyPoints : undefined,
       taxRatePercent: taxRate === '' ? undefined : Number(taxRate),
       payments: paymentEntries,
       idempotencyKey: idempotencyRef.current,
@@ -1267,6 +1285,24 @@ export default function PosPage() {
                   placeholder="0"
                   onChange={(e) => setInvoiceDiscount(e.target.value)}
                 />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="loyalty-redeem">
+                  Loyalty points{customer ? ` (balance ${customer.loyaltyPoints ?? 0})` : ''}
+                </Label>
+                <Input
+                  id="loyalty-redeem"
+                  value={loyaltyInput}
+                  inputMode="numeric"
+                  placeholder={customer ? 'Points to redeem' : 'Select customer first'}
+                  disabled={!customer}
+                  onChange={(e) => setLoyaltyInput(e.target.value.replace(/[^\d]/g, ''))}
+                />
+                {totals.loyaltyDiscount > 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    {totals.loyaltyPoints} points = -{formatBDT(totals.loyaltyDiscount)}
+                  </p>
+                ) : null}
               </div>
               <div className="space-y-1">
                 <Label htmlFor="tax-rate">VAT / tax %</Label>

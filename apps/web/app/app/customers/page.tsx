@@ -357,6 +357,7 @@ export default function CustomersPage() {
                   <span className={Number(c.currentBalance) > 0 ? 'font-bold text-destructive' : 'text-muted-foreground'}>
                     Due {taka(c.currentBalance)}
                   </span>
+                  <span className="text-muted-foreground">★ {c.loyaltyPoints ?? 0} pts</span>
                   {Number(c.currentBalance) > 0 &&
                   whatsAppLink(
                     c.phone,

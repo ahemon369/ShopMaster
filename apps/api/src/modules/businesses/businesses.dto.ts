@@ -5,6 +5,7 @@ import {
   IsBoolean,
   IsEmail,
   IsIn,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
@@ -97,6 +98,25 @@ export class BusinessSettingsDto {
   @IsOptional()
   @IsBoolean()
   allowExpiredSale?: boolean;
+
+  @ApiPropertyOptional({ example: true, description: 'Loyalty points earn/redeem on POS sales' })
+  @IsOptional()
+  @IsBoolean()
+  loyaltyEnabled?: boolean;
+
+  @ApiPropertyOptional({ example: 1, description: 'Points earned per full 100 taka paid' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1000)
+  loyaltyEarnPer100Taka?: number;
+
+  @ApiPropertyOptional({ example: 100, description: 'Poisha value of 1 redeemed point (100 = 1 taka)' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  loyaltyPointValuePoisha?: number;
 }
 
 class BusinessProfileFields {

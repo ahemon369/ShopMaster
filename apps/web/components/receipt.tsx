@@ -83,6 +83,15 @@ function ThermalReceipt({ sale, widthMm }: { sale: SaleDetail; widthMm: 58 | 80 
       {Number(sale.returnedAmount) > 0 ? (
         <Row label="Returned" value={taka(sale.returnedAmount)} />
       ) : null}
+      {(sale.loyaltyPointsRedeemed ?? 0) > 0 ? (
+        <Row
+          label={`Loyalty redeemed (${sale.loyaltyPointsRedeemed} pts)`}
+          value={`-${taka(sale.loyaltyDiscountAmount ?? 0)}`}
+        />
+      ) : null}
+      {(sale.loyaltyPointsEarned ?? 0) > 0 ? (
+        <Row label="Loyalty points earned" value={`${sale.loyaltyPointsEarned} pts`} />
+      ) : null}
       <p>{line}</p>
       <p className="text-center">{b.settings.receiptFooter || 'Thank you!'}</p>
       <p className="text-center">Powered by ShopMaster</p>

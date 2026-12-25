@@ -1440,6 +1440,9 @@ export interface BusinessSettings {
   cashOpeningBalance?: number;
   features?: Record<string, boolean>;
   allowExpiredSale?: boolean;
+  loyaltyEnabled?: boolean;
+  loyaltyEarnPer100Taka?: number;
+  loyaltyPointValuePoisha?: number;
 }
 
 export interface BusinessProfile {
@@ -1588,6 +1591,7 @@ export interface CreateSaleInput {
   }[];
   invoiceDiscountPercent?: number;
   invoiceDiscountAmount?: number;
+  loyaltyPointsToRedeem?: number;
   taxRatePercent?: number;
   payments: { method: string; amount: number; reference?: string }[];
   idempotencyKey: string;
@@ -1631,6 +1635,9 @@ export interface SaleDetail {
   dueAmount: string;
   changeAmount: string;
   returnedAmount: string;
+  loyaltyPointsEarned?: number;
+  loyaltyPointsRedeemed?: number;
+  loyaltyDiscountAmount?: string;
   note: string | null;
   soldAt: string;
   idempotentReplay?: boolean;
@@ -1727,6 +1734,7 @@ export interface Customer {
   creditLimit: string;
   openingBalance?: string;
   currentBalance: string;
+  loyaltyPoints?: number;
   isActive: boolean;
   createdAt: string;
 }

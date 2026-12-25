@@ -350,6 +350,10 @@ export const DEFAULT_BUSINESS_SETTINGS = {
   // pharmacy batches cannot be sold unless explicitly allowed.
   features: {},
   allowExpiredSale: false,
+  // Loyalty points: earn per full 100 taka paid; 1 point = 100 poisha (1 taka).
+  loyaltyEnabled: true,
+  loyaltyEarnPer100Taka: 1,
+  loyaltyPointValuePoisha: 100,
 } as const;
 export interface BusinessSettings {
   currency: string;
@@ -363,6 +367,9 @@ export interface BusinessSettings {
   cashOpeningBalance: number;
   features: Record<string, boolean>;
   allowExpiredSale: boolean;
+  loyaltyEnabled: boolean;
+  loyaltyEarnPer100Taka: number;
+  loyaltyPointValuePoisha: number;
 }
 
 /** Default expense categories seeded per tenant (Phase 10); lazily seeded

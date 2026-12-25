@@ -6,7 +6,14 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { DEFAULT_BUSINESS_SETTINGS, toBaseQuantity, unitFactor, type BusinessSettings } from '@shopmaster/shared';
+import {
+  DEFAULT_BUSINESS_SETTINGS,
+  loyaltyEarn,
+  loyaltyRedeem,
+  toBaseQuantity,
+  unitFactor,
+  type BusinessSettings,
+} from '@shopmaster/shared';
 import { createHash } from 'node:crypto';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
 import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
@@ -65,6 +72,7 @@ export function serializeSale(sale: any) {
     'dueAmount',
     'changeAmount',
     'returnedAmount',
+    'loyaltyDiscountAmount',
   ] as const;
   const out = { ...sale };
   for (const key of money) out[key] = Number(sale[key] ?? 0).toFixed(2);
@@ -405,6 +413,7 @@ export class SalesService {
     let customer: {
       id: string;
       name: string;
+      loyaltyPoints: number;
       group: { name: string; discountPercent: unknown; isActive: boolean } | null;
     } | null = null;
     if (dto.customerId) {
@@ -413,6 +422,7 @@ export class SalesService {
         select: {
           id: true,
           name: true,
+          loyaltyPoints: true,
           group: { select: { name: true, discountPercent: true, isActive: true } },
         },
       });
@@ -524,7 +534,22 @@ export class SalesService {
       dto.invoiceDiscountAmount != null
         ? Math.min(poishaOf(dto.invoiceDiscountAmount), afterLineDiscount)
         : pctOf(afterLineDiscount, dto.invoiceDiscountPercent ?? groupDiscountPercent);
-    const discountAmount = lineDiscountTotal + invoiceDiscount;
+    // Loyalty redeem: points -> discount, capped by balance + remaining
+    // amount. Included in discountAmount; tracked separately on the sale.
+    const redeemRequested = dto.loyaltyPointsToRedeem ?? 0;
+    if (redeemRequested > 0 && !customer) {
+      throw new UnprocessableEntityException('Select a customer to redeem loyalty points');
+    }
+    if (redeemRequested > 0 && !settings.loyaltyEnabled) {
+      throw new UnprocessableEntityException('Loyalty points are disabled in settings');
+    }
+    const loyalty = loyaltyRedeem(
+      redeemRequested,
+      customer?.loyaltyPoints ?? 0,
+      afterLineDiscount - invoiceDiscount,
+      settings,
+    );
+    const discountAmount = lineDiscountTotal + invoiceDiscount + loyalty.discountPoisha;
     const taxable = subtotal - discountAmount;
     const taxAmount = pctOf(taxable, taxRatePercent);
     const total = taxable + taxAmount;
@@ -562,6 +587,7 @@ export class SalesService {
       );
     }
     const paymentStatus = due === 0 ? 'PAID' : paid > 0 ? 'PARTIALLY_PAID' : 'UNPAID';
+    const loyaltyEarned = customer ? loyaltyEarn(paid, settings) : 0;
 
     // Aggregate tracked stock need per (product, variant) identity
     // (branch-specific). A variant line deducts ONLY the variant row; a
@@ -619,24 +645,35 @@ export class SalesService {
         }
         await tx.tenantCounter.update({ where: { id: counter.id }, data: { value: next } });
 
-        // Customer baki: lock row, enforce credit limit, add due.
-        if (customer && due > 0) {
+        // Customer baki + loyalty: lock row, enforce credit limit, add due,
+        // move points (-redeemed +earned) atomically with the sale. The
+        // locked points balance is re-checked so concurrent redeems cannot
+        // overdraw.
+        if (customer && (due > 0 || loyalty.points > 0 || loyaltyEarned > 0)) {
           const rows = await tx.$queryRaw<
-            { currentBalance: string; creditLimit: string }[]
-          >`SELECT "currentBalance"::text AS "currentBalance", "creditLimit"::text AS "creditLimit"
+            { currentBalance: string; creditLimit: string; loyaltyPoints: number }[]
+          >`SELECT "currentBalance"::text AS "currentBalance", "creditLimit"::text AS "creditLimit", "loyaltyPoints"
             FROM "Customer" WHERE "id" = ${customer.id} AND "tenantId" = ${user.tenantId} FOR UPDATE`;
           const row = rows[0];
           if (!row) throw new NotFoundException('Customer not found');
           const balance = poishaOf(row.currentBalance);
           const limit = poishaOf(row.creditLimit);
-          if (limit > 0 && balance + due > limit) {
+          if (due > 0 && limit > 0 && balance + due > limit) {
             throw new UnprocessableEntityException(
               `Credit limit exceeded: balance ${dec(balance)} + due ${dec(due)} > limit ${dec(limit)}`,
             );
           }
+          if (loyalty.points > row.loyaltyPoints) {
+            throw new UnprocessableEntityException(
+              `Not enough loyalty points: balance ${row.loyaltyPoints}, redeem ${loyalty.points}`,
+            );
+          }
           await tx.customer.update({
             where: { id: customer.id },
-            data: { currentBalance: dec(balance + due) },
+            data: {
+              currentBalance: dec(balance + due),
+              loyaltyPoints: row.loyaltyPoints - loyalty.points + loyaltyEarned,
+            },
           });
         }
 
@@ -716,6 +753,9 @@ export class SalesService {
             paidAmount: dec(paid),
             dueAmount: dec(due),
             changeAmount: dec(change),
+            loyaltyPointsEarned: loyaltyEarned,
+            loyaltyPointsRedeemed: loyalty.points,
+            loyaltyDiscountAmount: dec(loyalty.discountPoisha),
             taxRatePercent: taxRatePercent.toFixed(2),
             note: dto.note?.trim() || null,
             idempotencyKey,
@@ -866,6 +906,9 @@ export class SalesService {
                 : {}),
               paid: dec(paid),
               due: dec(due),
+              ...(loyalty.points > 0 || loyaltyEarned > 0
+                ? { loyaltyRedeemed: loyalty.points, loyaltyEarned }
+                : {}),
               items: lines.length,
               ...(options.offlineMeta
                 ? {
@@ -1357,14 +1400,19 @@ export class SalesService {
         });
       }
       const due = poishaOf(sale.dueAmount);
-      if (sale.customerId && due > 0) {
-        const rows = await tx.$queryRaw<{ currentBalance: string }[]>`
-          SELECT "currentBalance"::text AS "currentBalance" FROM "Customer"
+      const pointsBack = (sale.loyaltyPointsRedeemed ?? 0) - (sale.loyaltyPointsEarned ?? 0);
+      if (sale.customerId && (due > 0 || pointsBack !== 0)) {
+        const rows = await tx.$queryRaw<{ currentBalance: string; loyaltyPoints: number }[]>`
+          SELECT "currentBalance"::text AS "currentBalance", "loyaltyPoints" FROM "Customer"
           WHERE "id" = ${sale.customerId} AND "tenantId" = ${user.tenantId} FOR UPDATE`;
         if (rows[0]) {
           await tx.customer.update({
             where: { id: sale.customerId },
-            data: { currentBalance: dec(Math.max(0, poishaOf(rows[0].currentBalance) - due)) },
+            data: {
+              currentBalance: dec(Math.max(0, poishaOf(rows[0].currentBalance) - due)),
+              // Refund redeemed, claw back earned (clamp at 0 if already spent).
+              loyaltyPoints: Math.max(0, rows[0].loyaltyPoints + pointsBack),
+            },
           });
         }
       }
