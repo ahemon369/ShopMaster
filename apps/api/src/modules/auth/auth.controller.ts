@@ -32,6 +32,24 @@ import { LoginRateLimitGuard } from './login-rate-limit.guard';
 import { RateLimitService } from './rate-limit.service';
 import { AuthService, REFRESH_COOKIE, type AuthResult } from './auth.service';
 
+/**
+ * Refresh cookie attributes. Web and API are cross-site in deployment
+ * (e.g. *.vercel.app -> *.railway.app): SameSite=Lax cookies are not sent
+ * on cross-site fetch POSTs, so /auth/refresh lost the session on every
+ * full page load (proven on staging 2026-12-25). Production therefore
+ * uses SameSite=None + Secure; CSRF is covered by the exact-origin check
+ * on cookie-authenticated endpoints. Local dev stays Lax.
+ */
+export function refreshCookieOptions(env: ReturnType<typeof loadEnv>) {
+  const production = env.NODE_ENV === 'production';
+  return {
+    httpOnly: true,
+    sameSite: production ? ('none' as const) : ('lax' as const),
+    secure: production,
+    path: '/api/v1/auth',
+  };
+}
+
 function readCookie(req: Request, name: string): string | undefined {
   const header = req.headers.cookie;
   if (!header) return undefined;
@@ -99,8 +117,8 @@ export class AuthController {
   })
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     // Phase 15 CSRF: cookie-authenticated endpoint — browser Origin (when
-    // present) must be an allowed web origin. SameSite=Lax is the first
-    // line; this also stops same-site subdomain abuse.
+    // present) must be an allowed web origin. This exact-origin check is
+    // what makes SameSite=None (cross-site web/API) safe here.
     if (!assertAllowedOrigin(req, loadEnv().WEB_ORIGIN)) {
       throw new ForbiddenException('Cross-origin refresh rejected');
     }
@@ -127,7 +145,7 @@ export class AuthController {
       throw new ForbiddenException('Cross-origin logout rejected');
     }
     await this.auth.logout(readCookie(req, REFRESH_COOKIE), user ?? undefined, req.ip);
-    res.clearCookie(REFRESH_COOKIE, { path: '/api/v1/auth' });
+    res.clearCookie(REFRESH_COOKIE, refreshCookieOptions(loadEnv()));
     return { ok: true };
   }
 
@@ -262,10 +280,7 @@ export class AuthController {
   private respond(result: AuthResult, res: Response) {
     const env = loadEnv();
     res.cookie(REFRESH_COOKIE, result.refreshToken, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: env.NODE_ENV === 'production',
-      path: '/api/v1/auth',
+      ...refreshCookieOptions(env),
       maxAge: env.JWT_REFRESH_TTL_DAYS * 24 * 60 * 60 * 1000,
     });
     const { refreshToken: _omit, ...body } = result;
