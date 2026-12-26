@@ -1168,6 +1168,49 @@ export const api = {
       { method: 'POST', body: JSON.stringify(input) },
       true,
     ),
+  splitRestaurantOrder: (id: string, shares: number) =>
+    request<RestaurantSplitView>(
+      `/restaurant/orders/${id}/split`,
+      { method: 'POST', body: JSON.stringify({ shares }) },
+      true,
+    ),
+  payRestaurantSplitShare: (orderId: string, shareId: string, method: string) =>
+    request<RestaurantSplitView>(
+      `/restaurant/orders/${orderId}/split/${shareId}/pay`,
+      { method: 'POST', body: JSON.stringify({ method }) },
+      true,
+    ),
+  restaurantReservations: (branchId?: string, date?: string) => {
+    const qs = new URLSearchParams();
+    if (branchId) qs.set('branchId', branchId);
+    if (date) qs.set('date', date);
+    return request<{ items: RestaurantReservation[] }>(
+      `/restaurant/reservations?${qs}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  createRestaurantReservation: (input: {
+    branchId: string;
+    tableId?: string;
+    customerName: string;
+    customerPhone?: string;
+    partySize?: number;
+    reservedAt: string;
+    durationMinutes?: number;
+    notes?: string;
+  }) =>
+    request<RestaurantReservation>(
+      '/restaurant/reservations',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  updateRestaurantReservationStatus: (id: string, status: string) =>
+    request<RestaurantReservation>(
+      `/restaurant/reservations/${id}/status`,
+      { method: 'PATCH', body: JSON.stringify({ status }) },
+      true,
+    ),
   menuProducts: () =>
     request<{ items: Product[]; total: number }>(
       '/products?menuOnly=true&pageSize=100',
@@ -2765,6 +2808,45 @@ export interface RestaurantOrder {
   createdAt: string;
   table: RestaurantTable | null;
   items: RestaurantOrderItem[];
+  splitShares?: RestaurantSplitShare[];
+}
+
+export interface RestaurantSplitShare {
+  id: string;
+  orderId: string;
+  shareIndex: number;
+  amount: string;
+  status: 'UNPAID' | 'PAID';
+  method: string | null;
+  reference: string | null;
+  paidAt: string | null;
+}
+
+export interface RestaurantSplitView {
+  order: RestaurantOrder;
+  split: {
+    shares: RestaurantSplitShare[];
+    total: string;
+    paid: string;
+    remaining: string;
+    paidCount: number;
+    shareCount: number;
+    complete: boolean;
+  };
+}
+
+export interface RestaurantReservation {
+  id: string;
+  branchId: string;
+  tableId: string | null;
+  customerName: string;
+  customerPhone: string | null;
+  partySize: number;
+  reservedAt: string;
+  durationMinutes: number;
+  status: 'BOOKED' | 'SEATED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
+  notes: string | null;
+  table: { id: string; name: string; code: string } | null;
 }
 
 // ---------------------------------------- Phase 12 billing / platform types

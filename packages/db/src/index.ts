@@ -91,6 +91,9 @@ export const TENANT_OWNED_MODELS = [
   'WarrantyClaim',
   // POS coupons
   'Coupon',
+  // Restaurant split billing + reservations
+  'RestaurantBillSplitShare',
+  'RestaurantReservation',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

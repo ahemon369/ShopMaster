@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChefHat, Plus, ReceiptText, UtensilsCrossed } from 'lucide-react';
+import { CalendarClock, ChefHat, Plus, ReceiptText, Split, UtensilsCrossed } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
@@ -19,6 +19,11 @@ const NEXT_ITEM: Record<string, string> = {
   READY: 'SERVED',
 };
 const KITCHEN_COLUMNS = ['PENDING', 'PREPARING', 'READY'] as const;
+const PAY_METHODS = ['CASH', 'BKASH', 'NAGAD', 'ROCKET', 'CARD', 'BANK'] as const;
+const RES_NEXT: Record<string, string[]> = {
+  BOOKED: ['SEATED', 'CANCELLED', 'NO_SHOW'],
+  SEATED: ['COMPLETED', 'CANCELLED'],
+};
 
 /**
  * Phase 11 restaurant: tables, dine-in / takeaway orders, kitchen board,
@@ -67,6 +72,20 @@ export default function RestaurantPage() {
   const [customerName, setCustomerName] = useState('');
   const [cart, setCart] = useState<Record<string, number>>({});
   const [billAmounts, setBillAmounts] = useState<Record<string, string>>({});
+  const [splitCounts, setSplitCounts] = useState<Record<string, number>>({});
+  const [shareMethods, setShareMethods] = useState<Record<string, string>>({});
+  const [resDate, setResDate] = useState(() =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date()),
+  );
+  const [resForm, setResForm] = useState({
+    customerName: '',
+    customerPhone: '',
+    partySize: 2,
+    tableId: '',
+    reservedAt: '',
+    durationMinutes: 90,
+    notes: '',
+  });
   const [message, setMessage] = useState<string | null>(null);
 
   const tables = useQuery({
@@ -79,10 +98,15 @@ export default function RestaurantPage() {
     refetchInterval: 30_000,
   });
   const menu = useQuery({ queryKey: ['menu-products'], queryFn: api.menuProducts });
+  const reservations = useQuery({
+    queryKey: ['restaurant-reservations', branchId, resDate],
+    queryFn: () => api.restaurantReservations(branchId, resDate),
+  });
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['restaurant-tables'] });
     void queryClient.invalidateQueries({ queryKey: ['restaurant-orders'] });
+    void queryClient.invalidateQueries({ queryKey: ['restaurant-reservations'] });
   };
   const createTable = useMutation({
     mutationFn: () =>
@@ -137,18 +161,82 @@ export default function RestaurantPage() {
     },
   });
 
+  const splitBill = useMutation({
+    mutationFn: (order: RestaurantOrder) =>
+      api.splitRestaurantOrder(order.id, splitCounts[order.id] ?? 2),
+    onSuccess: invalidate,
+  });
+  const payShare = useMutation({
+    mutationFn: (input: { orderId: string; shareId: string }) =>
+      api.payRestaurantSplitShare(input.orderId, input.shareId, shareMethods[input.shareId] ?? 'CASH'),
+    onSuccess: (result) => {
+      if (result.split.complete) setMessage(t('restaurant.splitComplete'));
+      invalidate();
+    },
+  });
+  const createReservation = useMutation({
+    mutationFn: () =>
+      api.createRestaurantReservation({
+        branchId: branchId!,
+        tableId: resForm.tableId || undefined,
+        customerName: resForm.customerName,
+        customerPhone: resForm.customerPhone || undefined,
+        partySize: resForm.partySize,
+        reservedAt: new Date(resForm.reservedAt).toISOString(),
+        durationMinutes: resForm.durationMinutes,
+        notes: resForm.notes || undefined,
+      }),
+    onSuccess: () => {
+      setResForm({ ...resForm, customerName: '', customerPhone: '', notes: '' });
+      invalidate();
+    },
+  });
+  const reservationStatus = useMutation({
+    mutationFn: (input: { id: string; status: string }) =>
+      api.updateRestaurantReservationStatus(input.id, input.status),
+    onSuccess: invalidate,
+  });
+
   const activeOrders = useMemo(
     () => (orders.data?.items ?? []).filter((o) => !['BILLED', 'CANCELLED'].includes(o.status)),
     [orders.data],
   );
   const cartCount = Object.values(cart).reduce((sum, qty) => sum + qty, 0);
   const error =
-    createTable.error ?? createOrder.error ?? advanceItem.error ?? bill.error ?? cancelOrder.error;
+    createTable.error ??
+    createOrder.error ??
+    advanceItem.error ??
+    bill.error ??
+    cancelOrder.error ??
+    splitBill.error ??
+    payShare.error ??
+    createReservation.error ??
+    reservationStatus.error;
 
   function submitTable(event: FormEvent) {
     event.preventDefault();
     if (branchId) createTable.mutate();
   }
+  function submitReservation(event: FormEvent) {
+    event.preventDefault();
+    if (branchId && resForm.customerName && resForm.reservedAt) createReservation.mutate();
+  }
+  const reservationLabel = (status: string): string => {
+    switch (status) {
+      case 'BOOKED':
+        return t('restaurant.resBooked');
+      case 'SEATED':
+        return t('restaurant.resSeated');
+      case 'COMPLETED':
+        return t('restaurant.resCompleted');
+      case 'CANCELLED':
+        return t('restaurant.resCancelled');
+      case 'NO_SHOW':
+        return t('restaurant.resNoShow');
+      default:
+        return status;
+    }
+  };
   function submitOrder(event: FormEvent) {
     event.preventDefault();
     if (branchId && cartCount > 0) createOrder.mutate();
@@ -391,6 +479,155 @@ export default function RestaurantPage() {
           </div>
         </section>
 
+
+        {/* Reservations */}
+        <section className="space-y-3 rounded-xl border bg-card p-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <h2 className="flex items-center gap-2 font-semibold">
+              <CalendarClock className="h-5 w-5" aria-hidden /> {t('restaurant.reservations')}
+            </h2>
+            <div>
+              <Label htmlFor="res-date">{t('restaurant.reservationDate')}</Label>
+              <Input
+                id="res-date"
+                type="date"
+                value={resDate}
+                onChange={(e) => setResDate(e.target.value)}
+                className="w-44"
+              />
+            </div>
+          </div>
+          <div className="space-y-2">
+            {(reservations.data?.items ?? []).map((res) => (
+              <div
+                key={res.id}
+                className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm"
+              >
+                <div className="min-w-40 flex-1">
+                  <p className="font-medium">
+                    {res.customerName}
+                    {res.customerPhone ? ` · ${res.customerPhone}` : ''}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {new Date(res.reservedAt).toLocaleString()} · {res.partySize}{' '}
+                    {t('restaurant.guestsSuffix')}
+                    {res.table ? ` · ${res.table.name} (${res.table.code})` : ''}
+                    {res.notes ? ` · ${res.notes}` : ''}
+                  </p>
+                </div>
+                <span className="text-xs font-medium">
+                  {reservationLabel(res.status).toUpperCase()}
+                </span>
+                {(RES_NEXT[res.status] ?? []).map((next) => (
+                  <Button
+                    key={next}
+                    size="sm"
+                    variant="outline"
+                    disabled={reservationStatus.isPending}
+                    onClick={() => reservationStatus.mutate({ id: res.id, status: next })}
+                  >
+                    {next === 'SEATED'
+                      ? t('restaurant.seat')
+                      : next === 'COMPLETED'
+                        ? t('restaurant.complete')
+                        : next === 'NO_SHOW'
+                          ? t('restaurant.noShow')
+                          : t('restaurant.cancel')}
+                  </Button>
+                ))}
+              </div>
+            ))}
+            {!reservations.isLoading && (reservations.data?.items.length ?? 0) === 0 && (
+              <p className="text-sm text-muted-foreground">{t('restaurant.noReservations')}</p>
+            )}
+          </div>
+          <form onSubmit={submitReservation} className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            <div>
+              <Label htmlFor="res-name">{t('restaurant.guestName')}</Label>
+              <Input
+                id="res-name"
+                value={resForm.customerName}
+                onChange={(e) => setResForm({ ...resForm, customerName: e.target.value })}
+                required
+              />
+            </div>
+            <div>
+              <Label htmlFor="res-phone">{t('restaurant.guestPhone')}</Label>
+              <Input
+                id="res-phone"
+                value={resForm.customerPhone}
+                onChange={(e) => setResForm({ ...resForm, customerPhone: e.target.value })}
+              />
+            </div>
+            <div>
+              <Label htmlFor="res-table">{t('restaurant.table')}</Label>
+              <select
+                id="res-table"
+                className={selectClass}
+                value={resForm.tableId}
+                onChange={(e) => setResForm({ ...resForm, tableId: e.target.value })}
+              >
+                <option value="">{t('restaurant.anyTable')}</option>
+                {(tables.data?.items ?? []).map((table) => (
+                  <option key={table.id} value={table.id}>
+                    {table.name} ({table.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <Label htmlFor="res-party">{t('restaurant.partySize')}</Label>
+              <Input
+                id="res-party"
+                type="number"
+                min={1}
+                max={100}
+                value={resForm.partySize}
+                onChange={(e) =>
+                  setResForm({ ...resForm, partySize: Number(e.target.value) || 1 })
+                }
+              />
+            </div>
+            <div>
+              <Label htmlFor="res-at">{t('restaurant.reservedAt')}</Label>
+              <Input
+                id="res-at"
+                type="datetime-local"
+                value={resForm.reservedAt}
+                onChange={(e) => setResForm({ ...resForm, reservedAt: e.target.value })}
+                required
+              />
+            </div>
+            <div>
+              <Label htmlFor="res-duration">{t('restaurant.duration')}</Label>
+              <Input
+                id="res-duration"
+                type="number"
+                min={15}
+                max={720}
+                step={15}
+                value={resForm.durationMinutes}
+                onChange={(e) =>
+                  setResForm({ ...resForm, durationMinutes: Number(e.target.value) || 90 })
+                }
+              />
+            </div>
+            <div>
+              <Label htmlFor="res-notes">{t('restaurant.notesOptional')}</Label>
+              <Input
+                id="res-notes"
+                value={resForm.notes}
+                onChange={(e) => setResForm({ ...resForm, notes: e.target.value })}
+              />
+            </div>
+            <div className="flex items-end">
+              <Button type="submit" disabled={createReservation.isPending || !branchId}>
+                <Plus className="mr-1 h-4 w-4" aria-hidden /> {t('restaurant.bookTable')}
+              </Button>
+            </div>
+          </form>
+        </section>
+
         {/* Active orders + billing */}
         <section className="space-y-3">
           <h2 className="font-semibold">{t('restaurant.activeOrders')}</h2>
@@ -453,6 +690,92 @@ export default function RestaurantPage() {
                   >
                     {t('restaurant.cancelOrder')}
                   </Button>
+                </div>
+
+                {/* Split billing */}
+                <div className="space-y-2 rounded-lg border border-dashed p-3">
+                  <p className="flex items-center gap-1 text-sm font-medium">
+                    <Split className="h-4 w-4" aria-hidden /> {t('restaurant.splitBill')}
+                  </p>
+                  {(order.splitShares?.length ?? 0) === 0 ? (
+                    <div className="flex flex-wrap items-end gap-2">
+                      <div>
+                        <Label htmlFor={`split-${order.id}`}>{t('restaurant.shares')}</Label>
+                        <select
+                          id={`split-${order.id}`}
+                          className={selectClass}
+                          value={splitCounts[order.id] ?? 2}
+                          onChange={(e) =>
+                            setSplitCounts({ ...splitCounts, [order.id]: Number(e.target.value) })
+                          }
+                        >
+                          {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                            <option key={n} value={n}>
+                              {n} × ৳{(Number(order.total) / n).toFixed(2)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <Button
+                        variant="outline"
+                        disabled={splitBill.isPending}
+                        onClick={() => splitBill.mutate(order)}
+                      >
+                        {t('restaurant.split')}
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="text-xs text-muted-foreground">
+                        {order.splitShares!.filter((sh) => sh.status === 'PAID').length}/
+                        {order.splitShares!.length} {t('restaurant.splitProgress')} · ৳
+                        {order.splitShares!
+                          .filter((sh) => sh.status !== 'PAID')
+                          .reduce((sum, sh) => sum + Number(sh.amount), 0)
+                          .toFixed(2)}{' '}
+                        {t('restaurant.splitRemaining')}
+                      </p>
+                      {order.splitShares!.map((share) => (
+                        <div key={share.id} className="flex flex-wrap items-center gap-2 text-sm">
+                          <span className="min-w-28 flex-1">
+                            {t('restaurant.share')} {share.shareIndex + 1} · ৳{share.amount}
+                          </span>
+                          {share.status === 'PAID' ? (
+                            <span className="text-xs font-medium text-emerald-600">
+                              {t('restaurant.paid')}
+                              {share.method ? ` · ${share.method}` : ''}
+                            </span>
+                          ) : (
+                            <>
+                              <select
+                                aria-label={`${t('restaurant.share')} ${share.shareIndex + 1}`}
+                                className="flex h-9 rounded-md border border-input bg-background px-2 py-1 text-sm"
+                                value={shareMethods[share.id] ?? 'CASH'}
+                                onChange={(e) =>
+                                  setShareMethods({ ...shareMethods, [share.id]: e.target.value })
+                                }
+                              >
+                                {PAY_METHODS.map((m) => (
+                                  <option key={m} value={m}>
+                                    {m}
+                                  </option>
+                                ))}
+                              </select>
+                              <Button
+                                size="sm"
+                                disabled={payShare.isPending}
+                                onClick={() =>
+                                  payShare.mutate({ orderId: order.id, shareId: share.id })
+                                }
+                              >
+                                {t('restaurant.payShare')} ৳{share.amount}
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </article>
             ))}

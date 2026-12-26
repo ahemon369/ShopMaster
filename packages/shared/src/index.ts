@@ -4,3 +4,4 @@ export * from './specialized';
 export * from './billing';
 export * from './loyalty';
 export * from './coupon';
+export * from './restaurant';

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -38,7 +39,9 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { splitBillPoisha } from '@shopmaster/shared';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
+import { dec, pctOf, poishaOf } from '../../common/money';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { CurrentUser, RequirePermissions } from '../../common/auth/decorators';
 import { JwtAuthGuard, PermissionsGuard } from '../../common/auth/guards';
@@ -46,7 +49,7 @@ import { FeatureGuard, RequireFeature } from '../../common/features';
 import { PrismaService } from '../prisma/prisma.service';
 import { SalePaymentInputDto } from '../sales/sales.dto';
 import { SalesModule } from '../sales/sales.module';
-import { SalesService } from '../sales/sales.service';
+import { mergedSettings, SalesService } from '../sales/sales.service';
 
 /**
  * Phase 11 specialized modules. Every endpoint is feature-gated by
@@ -188,6 +191,55 @@ export class BillOrderDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) idempotencyKey?: string;
 }
 
+export class CreateSplitDto {
+  @ApiProperty({ example: 3, description: 'Equal shares, 2-10' })
+  @IsInt() @Min(2) @Max(10) shares!: number;
+}
+
+export class PaySplitShareDto {
+  @ApiProperty({ enum: ['CASH', 'BKASH', 'NAGAD', 'ROCKET', 'CARD', 'BANK'] })
+  @IsEnum(['CASH', 'BKASH', 'NAGAD', 'ROCKET', 'CARD', 'BANK'])
+  method!: 'CASH' | 'BKASH' | 'NAGAD' | 'ROCKET' | 'CARD' | 'BANK';
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) reference?: string;
+}
+
+export const RESERVATION_STATUSES = ['BOOKED', 'SEATED', 'COMPLETED', 'CANCELLED', 'NO_SHOW'] as const;
+export type ReservationStatusValue = (typeof RESERVATION_STATUSES)[number];
+export const RESERVATION_TRANSITIONS: Record<ReservationStatusValue, ReservationStatusValue[]> = {
+  BOOKED: ['SEATED', 'CANCELLED', 'NO_SHOW'],
+  SEATED: ['COMPLETED', 'CANCELLED'],
+  COMPLETED: [],
+  CANCELLED: [],
+  NO_SHOW: [],
+};
+
+export class CreateReservationDto {
+  @ApiProperty() @IsString() branchId!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() tableId?: string;
+  @ApiProperty() @IsString() @MaxLength(160) customerName!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(30) customerPhone?: string;
+  @ApiProperty({ default: 2 }) @IsOptional() @IsInt() @Min(1) @Max(100) partySize?: number;
+  @ApiProperty({ example: '2026-12-27T13:00:00.000Z' }) @IsDateString() reservedAt!: string;
+  @ApiProperty({ default: 90 }) @IsOptional() @IsInt() @Min(15) @Max(720) durationMinutes?: number;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) notes?: string;
+}
+
+export class UpdateReservationDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() tableId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) customerName?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(30) customerPhone?: string;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(100) partySize?: number;
+  @ApiPropertyOptional() @IsOptional() @IsDateString() reservedAt?: string;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(15) @Max(720) durationMinutes?: number;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) notes?: string;
+}
+
+export class UpdateReservationStatusDto {
+  @ApiProperty({ enum: RESERVATION_STATUSES })
+  @IsEnum(RESERVATION_STATUSES)
+  status!: ReservationStatusValue;
+}
+
 
 export const WARRANTY_CLAIM_STATUSES = [
   'RECEIVED',
@@ -275,6 +327,10 @@ const serializeOrder = (o: any) => ({
         .toFixed(2)
     : undefined,
   items: o.items?.map((i: Record<string, unknown>) => ({ ...i, unitPrice: dec2(i.unitPrice) })),
+  splitShares: o.splitShares?.map((sh: Record<string, unknown>) => ({
+    ...sh,
+    amount: dec2(sh.amount),
+  })),
 });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1000,7 +1056,7 @@ export class SpecializedService {
             : {}),
         ...(query.status ? { status: query.status as never } : {}),
       },
-      include: { items: { orderBy: { createdAt: 'asc' } }, table: true },
+      include: { items: { orderBy: { createdAt: 'asc' } }, table: true, splitShares: { orderBy: { shareIndex: 'asc' } } },
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
@@ -1010,7 +1066,11 @@ export class SpecializedService {
   private async getOrderRow(user: AuthenticatedUser, id: string) {
     const order = await this.tenant(user).restaurantOrder.findFirst({
       where: { id },
-      include: { items: { orderBy: { createdAt: 'asc' } }, table: true },
+      include: {
+        items: { orderBy: { createdAt: 'asc' } },
+        table: true,
+        splitShares: { orderBy: { shareIndex: 'asc' } },
+      },
     });
     if (!order) throw new NotFoundException('Restaurant order not found');
     await this.branchAccess.assertBranchAccess(user, order.branchId);
@@ -1023,6 +1083,9 @@ export class SpecializedService {
 
   async addOrderItems(user: AuthenticatedUser, id: string, dto: AddOrderItemsDto) {
     const order = await this.getOrderRow(user, id);
+    if ((order as { splitShares?: unknown[] }).splitShares?.length) {
+      throw new UnprocessableEntityException('Order bill is split; items can no longer change');
+    }
     if (!['OPEN', 'PREPARING'].includes(order.status)) {
       throw new UnprocessableEntityException(`Cannot add items to a ${order.status} order`);
     }
@@ -1086,6 +1149,14 @@ export class SpecializedService {
       BILLED: [],
       CANCELLED: [],
     };
+    if (
+      dto.status === 'CANCELLED' &&
+      ((order as { splitShares?: { status: string }[] }).splitShares ?? []).some(
+        (sh) => sh.status === 'PAID',
+      )
+    ) {
+      throw new UnprocessableEntityException('Cannot cancel: split shares already paid');
+    }
     if (!transitions[order.status]?.includes(dto.status)) {
       throw new UnprocessableEntityException(
         `Order cannot go from ${order.status} to ${dto.status}`,
@@ -1153,6 +1224,13 @@ export class SpecializedService {
     if (order.status === 'CANCELLED') {
       throw new UnprocessableEntityException('Cannot bill a cancelled order');
     }
+    const splitShares =
+      (order as { splitShares?: { status: string }[] }).splitShares ?? [];
+    if (splitShares.length && !splitShares.every((sh) => sh.status === 'PAID')) {
+      throw new UnprocessableEntityException(
+        'Order bill is split; collect all shares instead of billing directly',
+      );
+    }
     const activeItems = order.items.filter((i) => i.status !== 'CANCELLED');
     if (activeItems.length === 0)
       throw new UnprocessableEntityException('Order has no items to bill');
@@ -1196,6 +1274,324 @@ export class SpecializedService {
       });
     });
     return { order: await this.getOrder(user, id), sale, replayed };
+  }
+
+  // ------------------------------------------------------- split billing
+  private async splitView(user: AuthenticatedUser, orderId: string) {
+    const order = await this.getOrder(user, orderId);
+    const shares = (order.splitShares ?? []) as { amount: string; status: string }[];
+    const totalPoisha = shares.reduce((sum, sh) => sum + poishaOf(sh.amount), 0);
+    const paidPoisha = shares
+      .filter((sh) => sh.status === 'PAID')
+      .reduce((sum, sh) => sum + poishaOf(sh.amount), 0);
+    return {
+      order,
+      split: {
+        shares: order.splitShares ?? [],
+        total: dec(totalPoisha),
+        paid: dec(paidPoisha),
+        remaining: dec(totalPoisha - paidPoisha),
+        paidCount: shares.filter((sh) => sh.status === 'PAID').length,
+        shareCount: shares.length,
+        complete: shares.length > 0 && shares.every((sh) => sh.status === 'PAID'),
+      },
+    };
+  }
+
+  /** Create equal split shares from order total + tenant tax (integer
+   * poisha, exact sum). Idempotent: existing split is returned as-is. */
+  async createSplit(user: AuthenticatedUser, id: string, dto: CreateSplitDto) {
+    const order = await this.getOrderRow(user, id);
+    if (['BILLED', 'CANCELLED'].includes(order.status)) {
+      throw new UnprocessableEntityException(`Cannot split a ${order.status} order`);
+    }
+    const existing = (order as { splitShares?: unknown[] }).splitShares ?? [];
+    if (existing.length) return this.splitView(user, id);
+    const activeItems = order.items.filter((i) => i.status !== 'CANCELLED');
+    if (!activeItems.length) throw new UnprocessableEntityException('Order has no items to split');
+    const subtotalPoisha = activeItems.reduce(
+      (sum, i) => sum + i.quantity * poishaOf(i.unitPrice),
+      0,
+    );
+    const tenant = await this.prisma.db.tenant.findUnique({
+      where: { id: user.tenantId },
+      select: { settings: true },
+    });
+    const taxPoisha = pctOf(subtotalPoisha, mergedSettings(tenant?.settings).taxRatePercent);
+    const amounts = splitBillPoisha(subtotalPoisha + taxPoisha, dto.shares);
+    await this.prisma.db.$transaction(async (tx) => {
+      await tx.restaurantBillSplitShare.createMany({
+        data: amounts.map((amount, shareIndex) => ({
+          tenantId: user.tenantId,
+          orderId: id,
+          shareIndex,
+          amount: dec(amount),
+        })),
+      });
+      await tx.auditLog.create({
+        data: {
+          tenantId: user.tenantId,
+          actorUserId: user.userId,
+          action: 'restaurant.order.split',
+          entityType: 'RestaurantOrder',
+          entityId: id,
+          metadata: { shares: dto.shares, total: dec(subtotalPoisha + taxPoisha) },
+        },
+      });
+    });
+    return this.splitView(user, id);
+  }
+
+  /** Mark one share paid. When the last share is paid the order is billed
+   * into ONE Sale (payments built from shares) — revenue counted once. */
+  async paySplitShare(user: AuthenticatedUser, id: string, shareId: string, dto: PaySplitShareDto) {
+    const order = await this.getOrderRow(user, id);
+    if (order.status === 'CANCELLED') {
+      throw new UnprocessableEntityException('Cannot pay a share of a cancelled order');
+    }
+    const share = await this.tenant(user).restaurantBillSplitShare.findFirst({
+      where: { id: shareId, orderId: id },
+    });
+    if (!share) throw new NotFoundException('Split share not found');
+    if (share.status === 'PAID') return this.splitView(user, id);
+    await this.prisma.db.$transaction(async (tx) => {
+      await tx.restaurantBillSplitShare.update({
+        where: { id: share.id },
+        data: {
+          status: 'PAID',
+          method: dto.method,
+          reference: dto.reference?.trim() || null,
+          paidAt: new Date(),
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenantId: user.tenantId,
+          actorUserId: user.userId,
+          action: 'restaurant.order.split.pay',
+          entityType: 'RestaurantOrder',
+          entityId: id,
+          metadata: { shareIndex: share.shareIndex, amount: dec(poishaOf(share.amount)), method: dto.method },
+        },
+      });
+    });
+    const shares = await this.tenant(user).restaurantBillSplitShare.findMany({
+      where: { orderId: id },
+      orderBy: { shareIndex: 'asc' },
+    });
+    if (shares.length && shares.every((sh) => sh.status === 'PAID') && order.status !== 'BILLED') {
+      await this.billOrder(user, id, {
+        payments: shares
+          .filter((sh) => poishaOf(sh.amount) > 0)
+          .map((sh) => ({
+            method: (sh.method ?? 'CASH') as never,
+            amount: poishaOf(sh.amount) / 100,
+            reference: sh.reference ?? undefined,
+          })),
+        // Explicit 0 disables customer-group auto discount so the Sale
+        // total matches the split total guests already paid against.
+        invoiceDiscountPercent: 0,
+      });
+    }
+    return this.splitView(user, id);
+  }
+
+  // -------------------------------------------------------- reservations
+  private async assertNoReservationConflict(
+    user: AuthenticatedUser,
+    input: { tableId?: string | null; reservedAt: Date; durationMinutes: number; excludeId?: string },
+  ) {
+    if (!input.tableId) return;
+    const start = input.reservedAt.getTime();
+    const end = start + input.durationMinutes * 60_000;
+    const candidates = await this.tenant(user).restaurantReservation.findMany({
+      where: {
+        tableId: input.tableId,
+        status: { in: ['BOOKED', 'SEATED'] },
+        ...(input.excludeId ? { id: { not: input.excludeId } } : {}),
+        reservedAt: { lt: new Date(end) },
+      },
+      select: { id: true, reservedAt: true, durationMinutes: true, customerName: true },
+    });
+    const clash = candidates.find(
+      (c) => c.reservedAt.getTime() + c.durationMinutes * 60_000 > start,
+    );
+    if (clash) {
+      throw new ConflictException(
+        `Table already reserved at that time (${clash.customerName}, ${clash.reservedAt.toISOString()})`,
+      );
+    }
+  }
+
+  private async validateReservationTable(
+    user: AuthenticatedUser,
+    branchId: string,
+    tableId?: string,
+  ) {
+    if (!tableId) return;
+    const table = await this.tenant(user).restaurantTable.findFirst({
+      where: { id: tableId, branchId, isActive: true },
+      select: { id: true },
+    });
+    if (!table) throw new NotFoundException('Table not found in this branch');
+  }
+
+  async listReservations(
+    user: AuthenticatedUser,
+    query: { branchId?: string; date?: string; status?: string },
+  ) {
+    if (query.branchId) await this.branchAccess.assertBranchAccess(user, query.branchId);
+    const allowed = await this.branchAccess.allowedBranchIds(user);
+    // date = YYYY-MM-DD in Asia/Dhaka; default = today (Dhaka).
+    const dateStr =
+      query.date ??
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
+    const from = new Date(`${dateStr}T00:00:00+06:00`);
+    const to = new Date(from.getTime() + 24 * 60 * 60_000);
+    if (Number.isNaN(from.getTime())) throw new BadRequestException('Invalid date');
+    return {
+      items: await this.tenant(user).restaurantReservation.findMany({
+        where: {
+          ...(query.branchId
+            ? { branchId: query.branchId }
+            : allowed !== null
+              ? { branchId: { in: allowed } }
+              : {}),
+          reservedAt: { gte: from, lt: to },
+          ...(query.status ? { status: query.status as never } : {}),
+        },
+        include: { table: { select: { id: true, name: true, code: true } } },
+        orderBy: { reservedAt: 'asc' },
+        take: 200,
+      }),
+    };
+  }
+
+  async createReservation(user: AuthenticatedUser, dto: CreateReservationDto) {
+    await this.branchAccess.assertBranchAccess(user, dto.branchId);
+    const branch = await this.tenant(user).branch.findFirst({
+      where: { id: dto.branchId, deletedAt: null, isActive: true },
+      select: { id: true },
+    });
+    if (!branch) throw new NotFoundException('Branch not found');
+    await this.validateReservationTable(user, dto.branchId, dto.tableId);
+    const reservedAt = new Date(dto.reservedAt);
+    const durationMinutes = dto.durationMinutes ?? 90;
+    await this.assertNoReservationConflict(user, {
+      tableId: dto.tableId,
+      reservedAt,
+      durationMinutes,
+    });
+    const created = await this.tenant(user).restaurantReservation.create({
+      data: {
+        tenantId: user.tenantId,
+        branchId: dto.branchId,
+        tableId: dto.tableId ?? null,
+        customerName: dto.customerName.trim(),
+        customerPhone: dto.customerPhone?.trim() || null,
+        partySize: dto.partySize ?? 2,
+        reservedAt,
+        durationMinutes,
+        notes: dto.notes?.trim() || null,
+        createdByMembershipId: user.membershipId,
+      },
+      include: { table: { select: { id: true, name: true, code: true } } },
+    });
+    await this.prisma.db.auditLog.create({
+      data: {
+        tenantId: user.tenantId,
+        actorUserId: user.userId,
+        action: 'restaurant.reservation.create',
+        entityType: 'RestaurantReservation',
+        entityId: created.id,
+        metadata: { tableId: created.tableId, reservedAt: created.reservedAt.toISOString() },
+      },
+    });
+    return created;
+  }
+
+  private async getReservationRow(user: AuthenticatedUser, id: string) {
+    const row = await this.tenant(user).restaurantReservation.findFirst({
+      where: { id },
+      include: { table: { select: { id: true, name: true, code: true } } },
+    });
+    if (!row) throw new NotFoundException('Reservation not found');
+    await this.branchAccess.assertBranchAccess(user, row.branchId);
+    return row;
+  }
+
+  async updateReservation(user: AuthenticatedUser, id: string, dto: UpdateReservationDto) {
+    const row = await this.getReservationRow(user, id);
+    if (['COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(row.status)) {
+      throw new UnprocessableEntityException(`Reservation is ${row.status}`);
+    }
+    const tableId = dto.tableId ?? row.tableId ?? undefined;
+    await this.validateReservationTable(user, row.branchId, tableId);
+    const reservedAt = dto.reservedAt ? new Date(dto.reservedAt) : row.reservedAt;
+    const durationMinutes = dto.durationMinutes ?? row.durationMinutes;
+    await this.assertNoReservationConflict(user, {
+      tableId,
+      reservedAt,
+      durationMinutes,
+      excludeId: id,
+    });
+    await this.tenant(user).restaurantReservation.updateMany({
+      where: { id },
+      data: {
+        ...(dto.tableId !== undefined ? { tableId: dto.tableId } : {}),
+        ...(dto.customerName !== undefined ? { customerName: dto.customerName.trim() } : {}),
+        ...(dto.customerPhone !== undefined
+          ? { customerPhone: dto.customerPhone.trim() || null }
+          : {}),
+        ...(dto.partySize !== undefined ? { partySize: dto.partySize } : {}),
+        ...(dto.reservedAt !== undefined ? { reservedAt } : {}),
+        ...(dto.durationMinutes !== undefined ? { durationMinutes } : {}),
+        ...(dto.notes !== undefined ? { notes: dto.notes.trim() || null } : {}),
+      },
+    });
+    return this.getReservationRow(user, id);
+  }
+
+  async updateReservationStatus(
+    user: AuthenticatedUser,
+    id: string,
+    dto: UpdateReservationStatusDto,
+  ) {
+    const row = await this.getReservationRow(user, id);
+    if (!RESERVATION_TRANSITIONS[row.status as ReservationStatusValue]?.includes(dto.status)) {
+      throw new UnprocessableEntityException(
+        `Reservation cannot go from ${row.status} to ${dto.status}`,
+      );
+    }
+    await this.prisma.db.$transaction(async (tx) => {
+      await tx.restaurantReservation.update({ where: { id }, data: { status: dto.status } });
+      if (row.tableId && dto.status === 'SEATED') {
+        await tx.restaurantTable.update({
+          where: { id: row.tableId },
+          data: { status: 'RESERVED' },
+        });
+      }
+      if (row.tableId && ['COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(dto.status)) {
+        const table = await tx.restaurantTable.findUnique({ where: { id: row.tableId } });
+        if (table?.status === 'RESERVED') {
+          await tx.restaurantTable.update({
+            where: { id: row.tableId },
+            data: { status: 'AVAILABLE' },
+          });
+        }
+      }
+      await tx.auditLog.create({
+        data: {
+          tenantId: user.tenantId,
+          actorUserId: user.userId,
+          action: 'restaurant.reservation.status',
+          entityType: 'RestaurantReservation',
+          entityId: id,
+          metadata: { from: row.status, to: dto.status },
+        },
+      });
+    });
+    return this.getReservationRow(user, id);
   }
 }
 
@@ -1457,6 +1853,63 @@ export class RestaurantController {
   @ApiOperation({ summary: 'Bill order into a real Sale (shared POS service), free the table' })
   bill(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Body() dto: BillOrderDto) {
     return this.specialized.billOrder(user, id, dto);
+  }
+  @Post('orders/:id/split')
+  @RequirePermissions('restaurant.bill')
+  @ApiOperation({ summary: 'Split order bill into equal shares (exact-sum poisha)' })
+  split(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Body() dto: CreateSplitDto) {
+    return this.specialized.createSplit(user, id, dto);
+  }
+
+  @Post('orders/:id/split/:shareId/pay')
+  @RequirePermissions('restaurant.bill', 'sale.create')
+  @ApiOperation({ summary: 'Mark a split share paid; last share bills the order into one Sale' })
+  payShare(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Param('shareId') shareId: string,
+    @Body() dto: PaySplitShareDto,
+  ) {
+    return this.specialized.paySplitShare(user, id, shareId, dto);
+  }
+
+  @Get('reservations')
+  @RequirePermissions('restaurant.view')
+  @ApiOperation({ summary: 'Reservations for a Dhaka date (default today)' })
+  reservations(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('branchId') branchId?: string,
+    @Query('date') date?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.specialized.listReservations(user, { branchId, date, status });
+  }
+
+  @Post('reservations')
+  @RequirePermissions('restaurant.manage')
+  @ApiOperation({ summary: 'Create reservation (table overlap = 409)' })
+  createReservation(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateReservationDto) {
+    return this.specialized.createReservation(user, dto);
+  }
+
+  @Patch('reservations/:id')
+  @RequirePermissions('restaurant.manage')
+  updateReservation(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateReservationDto,
+  ) {
+    return this.specialized.updateReservation(user, id, dto);
+  }
+
+  @Patch('reservations/:id/status')
+  @RequirePermissions('restaurant.manage')
+  reservationStatus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateReservationStatusDto,
+  ) {
+    return this.specialized.updateReservationStatus(user, id, dto);
   }
 }
 

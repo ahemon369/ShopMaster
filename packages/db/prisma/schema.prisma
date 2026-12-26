@@ -121,6 +121,8 @@ model Tenant {
   restaurantTables   RestaurantTable[]
   restaurantOrders   RestaurantOrder[]
   restaurantOrderItems RestaurantOrderItem[]
+  restaurantBillSplitShares RestaurantBillSplitShare[]
+  restaurantReservations    RestaurantReservation[]
   warrantyClaims       WarrantyClaim[]
   coupons              Coupon[]
 
@@ -251,6 +253,7 @@ model Branch {
   stockBatches   StockBatch[]
   restaurantTables RestaurantTable[]
   restaurantOrders RestaurantOrder[]
+  restaurantReservations RestaurantReservation[]
   warrantyClaims   WarrantyClaim[]
 
   @@unique([tenantId, code])
@@ -1895,6 +1898,7 @@ model RestaurantTable {
   tenant Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
   orders RestaurantOrder[]
+  reservations RestaurantReservation[]
 
   @@unique([tenantId, branchId, code])
   @@index([tenantId, branchId, status])
@@ -1946,6 +1950,7 @@ model RestaurantOrder {
   branch Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade)
   table  RestaurantTable?      @relation(fields: [tableId], references: [id], onDelete: SetNull)
   items  RestaurantOrderItem[]
+  splitShares RestaurantBillSplitShare[]
 
   @@index([tenantId, branchId, status, createdAt])
   @@index([tenantId, tableId, status])
@@ -1974,4 +1979,68 @@ model RestaurantOrderItem {
 
   @@index([tenantId, orderId, status])
   @@index([tenantId, status, createdAt])
+}
+
+enum RestaurantSplitShareStatus {
+  UNPAID
+  PAID
+}
+
+/// One equal share of a split restaurant bill. Shares are created from the
+/// order total (+ tax) in integer poisha and sum exactly to it. Share
+/// payments are recorded here first; when every share is PAID the order is
+/// billed into ONE Sale whose Payment rows are created from the shares, so
+/// revenue/collected are counted exactly once.
+model RestaurantBillSplitShare {
+  id         String                       @id @default(cuid())
+  tenantId   String
+  orderId    String
+  shareIndex Int
+  amount     Decimal                      @db.Decimal(14, 2)
+  status     RestaurantSplitShareStatus   @default(UNPAID)
+  method     PaymentMethod?
+  reference  String?
+  paidAt     DateTime?
+  createdAt  DateTime                     @default(now())
+  updatedAt  DateTime                     @updatedAt
+
+  tenant Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  order  RestaurantOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([orderId, shareIndex])
+  @@index([tenantId, orderId, status])
+}
+
+enum RestaurantReservationStatus {
+  BOOKED
+  SEATED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+/// Table reservation. Overlap for the same table among BOOKED/SEATED rows
+/// is rejected server-side (409) using reservedAt + durationMinutes.
+model RestaurantReservation {
+  id              String                      @id @default(cuid())
+  tenantId        String
+  branchId        String
+  tableId         String?
+  customerName    String
+  customerPhone   String?
+  partySize       Int                         @default(2)
+  reservedAt      DateTime
+  durationMinutes Int                         @default(90)
+  status          RestaurantReservationStatus @default(BOOKED)
+  notes           String?
+  createdByMembershipId String?
+  createdAt       DateTime                    @default(now())
+  updatedAt       DateTime                    @updatedAt
+
+  tenant Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  table  RestaurantTable? @relation(fields: [tableId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, branchId, reservedAt])
+  @@index([tenantId, tableId, status, reservedAt])
 }

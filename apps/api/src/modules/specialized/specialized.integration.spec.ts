@@ -411,6 +411,192 @@ describeLocal('Phase 11 specialized modules (integration)', () => {
       .expect(404);
   });
 
+
+  it('restaurant split billing: exact shares, per-share pay, one sale; reservations conflict + lifecycle', async () => {
+    const s = shops.restaurant!;
+    const pasta = await product('restaurant', {
+      name: 'Pasta',
+      isMenuItem: true,
+      menuAvailable: true,
+      costPricePoisha: 15000,
+      salePricePoisha: 33333,
+      openingQuantity: 10,
+    });
+    const table = await http()
+      .post('/api/v1/restaurant/tables')
+      .set(auth(s.token))
+      .send({ branchId: s.branchId, name: 'Table 2', code: 'T2', seats: 6 })
+      .expect(201);
+    const order = await http()
+      .post('/api/v1/restaurant/orders')
+      .set(auth(s.token))
+      .send({
+        branchId: s.branchId,
+        type: 'DINE_IN',
+        tableId: table.body.id,
+        items: [{ productId: pasta.id, quantity: 1 }],
+      })
+      .expect(201);
+    // 333.33 split 3 ways -> 111.11 each, exact sum.
+    const split = await http()
+      .post(`/api/v1/restaurant/orders/${order.body.id}/split`)
+      .set(auth(s.token))
+      .send({ shares: 3 })
+      .expect(201);
+    expect(split.body.split).toMatchObject({
+      total: '333.33',
+      paid: '0.00',
+      remaining: '333.33',
+      paidCount: 0,
+      shareCount: 3,
+      complete: false,
+    });
+    expect(split.body.split.shares.map((sh: { amount: string }) => sh.amount)).toEqual([
+      '111.11',
+      '111.11',
+      '111.11',
+    ]);
+    // Idempotent re-split returns same shares.
+    const resplit = await http()
+      .post(`/api/v1/restaurant/orders/${order.body.id}/split`)
+      .set(auth(s.token))
+      .send({ shares: 2 })
+      .expect(201);
+    expect(resplit.body.split.shareCount).toBe(3);
+    // Direct bill blocked while shares unpaid.
+    await http()
+      .post(`/api/v1/restaurant/orders/${order.body.id}/bill`)
+      .set(auth(s.token))
+      .send({ payments: [{ method: 'CASH', amount: 333.33 }] })
+      .expect(422);
+    const shares = split.body.split.shares;
+    const pay1 = await http()
+      .post(`/api/v1/restaurant/orders/${order.body.id}/split/${shares[0].id}/pay`)
+      .set(auth(s.token))
+      .send({ method: 'CASH' })
+      .expect(201);
+    expect(pay1.body.split).toMatchObject({ paid: '111.11', remaining: '222.22', paidCount: 1 });
+    expect(pay1.body.order.status).not.toBe('BILLED');
+    await http()
+      .post(`/api/v1/restaurant/orders/${order.body.id}/split/${shares[1].id}/pay`)
+      .set(auth(s.token))
+      .send({ method: 'BKASH', reference: 'TRX1' })
+      .expect(201);
+    const pay3 = await http()
+      .post(`/api/v1/restaurant/orders/${order.body.id}/split/${shares[2].id}/pay`)
+      .set(auth(s.token))
+      .send({ method: 'CARD' })
+      .expect(201);
+    expect(pay3.body.split.complete).toBe(true);
+    expect(pay3.body.order.status).toBe('BILLED');
+    expect(pay3.body.order.saleId).toBeTruthy();
+    // Exactly one sale, paid in full, 3 payment rows summing to total.
+    const sale = await http()
+      .get(`/api/v1/sales/${pay3.body.order.saleId}`)
+      .set(auth(s.token))
+      .expect(200);
+    expect(sale.body).toMatchObject({
+      totalAmount: '333.33',
+      paidAmount: '333.33',
+      dueAmount: '0.00',
+      paymentStatus: 'PAID',
+    });
+    const payments = sale.body.payments ?? [];
+    expect(payments).toHaveLength(3);
+    expect(
+      payments.reduce((sum: number, p: { amount: string }) => sum + Number(p.amount), 0),
+    ).toBeCloseTo(333.33, 2);
+    // Table freed after final share.
+    const tables = await http()
+      .get(`/api/v1/restaurant/tables?branchId=${s.branchId}`)
+      .set(auth(s.token))
+      .expect(200);
+    expect(tables.body.items.find((t: { id: string }) => t.id === table.body.id).status).toBe(
+      'AVAILABLE',
+    );
+    // Cross-tenant split/reservation isolation.
+    await http()
+      .post(`/api/v1/restaurant/orders/${order.body.id}/split`)
+      .set(auth(shops.restaurant2!.token))
+      .send({ shares: 2 })
+      .expect(404);
+
+    // Reservations: create, overlap 409, adjacent ok, lifecycle, list by date.
+    const day = '2027-01-15';
+    const res1 = await http()
+      .post('/api/v1/restaurant/reservations')
+      .set(auth(s.token))
+      .send({
+        branchId: s.branchId,
+        tableId: table.body.id,
+        customerName: 'Rahim',
+        customerPhone: '01700000000',
+        partySize: 4,
+        reservedAt: `${day}T13:00:00+06:00`,
+        durationMinutes: 90,
+      })
+      .expect(201);
+    expect(res1.body.status).toBe('BOOKED');
+    await http()
+      .post('/api/v1/restaurant/reservations')
+      .set(auth(s.token))
+      .send({
+        branchId: s.branchId,
+        tableId: table.body.id,
+        customerName: 'Karim',
+        partySize: 2,
+        reservedAt: `${day}T13:30:00+06:00`,
+        durationMinutes: 60,
+      })
+      .expect(409);
+    // Adjacent slot (starts exactly when first ends) is fine.
+    await http()
+      .post('/api/v1/restaurant/reservations')
+      .set(auth(s.token))
+      .send({
+        branchId: s.branchId,
+        tableId: table.body.id,
+        customerName: 'Karim',
+        partySize: 2,
+        reservedAt: `${day}T14:30:00+06:00`,
+        durationMinutes: 60,
+      })
+      .expect(201);
+    const listed = await http()
+      .get(`/api/v1/restaurant/reservations?branchId=${s.branchId}&date=${day}`)
+      .set(auth(s.token))
+      .expect(200);
+    expect(listed.body.items).toHaveLength(2);
+    const seated = await http()
+      .patch(`/api/v1/restaurant/reservations/${res1.body.id}/status`)
+      .set(auth(s.token))
+      .send({ status: 'SEATED' })
+      .expect(200);
+    expect(seated.body.status).toBe('SEATED');
+    // Invalid transition rejected.
+    await http()
+      .patch(`/api/v1/restaurant/reservations/${res1.body.id}/status`)
+      .set(auth(s.token))
+      .send({ status: 'BOOKED' })
+      .expect(422);
+    await http()
+      .patch(`/api/v1/restaurant/reservations/${res1.body.id}/status`)
+      .set(auth(s.token))
+      .send({ status: 'COMPLETED' })
+      .expect(200);
+    // Cross-tenant: other restaurant sees none of these.
+    const otherList = await http()
+      .get(`/api/v1/restaurant/reservations?date=${day}`)
+      .set(auth(shops.restaurant2!.token))
+      .expect(200);
+    expect(otherList.body.items).toHaveLength(0);
+    await http()
+      .patch(`/api/v1/restaurant/reservations/${res1.body.id}/status`)
+      .set(auth(shops.restaurant2!.token))
+      .send({ status: 'CANCELLED' })
+      .expect(404);
+  });
+
   it('electronics: serial required, IMEI sale + warranty lookup, duplicate blocked, return reactivates', async () => {
     const s = shops.electronics!;
     const imei1 = `IMEI-${stamp}-1`;
