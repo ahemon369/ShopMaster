@@ -73,6 +73,18 @@ const BN_SUMMARY: Record<string, string> = {
   purchasedValue: 'ক্রয়ের মূল্য', totalSalaryPaid: 'মোট বেতন দেওয়া',
   totalCostValue: 'মোট ক্রয়মূল্য', totalRetailValue: 'মোট খুচরা মূল্য',
   totalTaxable: 'মোট করযোগ্য', totalVat: 'মোট ভ্যাট', totalReturned: 'মোট ফেরত',
+  previousRevenue: 'আগের আয়', revenueDeltaPercent: 'আয়ের পরিবর্তন %',
+  ordersDeltaPercent: 'অর্ডারের পরিবর্তন %', netProfitDeltaPercent: 'নিট লাভের পরিবর্তন %',
+  customersWithDue: 'বাকি থাকা ক্রেতা', customersWithPurchases: 'ক্রয় করা ক্রেতা',
+  dueAmount: 'বাকির পরিমাণ', employees: 'কর্মচারী', inQuantity: 'ঢুকেছে (পরিমাণ)',
+  inValueAtCost: 'ঢুকেছে (ক্রয়মূল্যে)', invoices: 'ইনভয়েস', itemCount: 'আইটেম সংখ্যা',
+  movements: 'চলাচল', netQuantity: 'নিট পরিমাণ', orders: 'অর্ডার',
+  otherIncome: 'অন্যান্য আয়', outQuantity: 'বেরিয়েছে (পরিমাণ)', outValueAtCost: 'বেরিয়েছে (ক্রয়মূল্যে)',
+  paidAmount: 'পরিশোধিত পরিমাণ', potentialMargin: 'সম্ভাব্য মার্জিন',
+  suppliersWithDue: 'বাকি থাকা সরবরাহকারী', totalAbsent: 'মোট অনুপস্থিত',
+  totalAdvance: 'মোট অগ্রিম', totalCost: 'মোট খরচ', totalExpenses: 'মোট ব্যয়',
+  totalPurchased: 'মোট ক্রয়', totalRetail: 'মোট খুচরা মূল্য', totalSalesValue: 'মোট বিক্রির মূল্য',
+  totalUnits: 'মোট পরিমাণ',
 };
 
 const labelize = (key: string) =>
