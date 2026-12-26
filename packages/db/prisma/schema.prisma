@@ -887,6 +887,9 @@ model Supplier {
   openingBalance Decimal   @default(0) @db.Decimal(14, 2)
   /// Payable: positive = shop owes the supplier; negative = advance paid.
   currentBalance Decimal   @default(0) @db.Decimal(14, 2)
+  /// Supplier payment schedule: date shop promised to pay this supplier.
+  promisedPaymentDate DateTime? @db.Date
+  promisedPaymentNote String?
   isActive       Boolean   @default(true)
   deletedAt      DateTime?
   createdAt      DateTime  @default(now())

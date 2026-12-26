@@ -3,7 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Truck } from 'lucide-react';
 import Link from 'next/link';
-import { useState, type FormEvent } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState, type FormEvent } from 'react';
 import { AppShell } from '@/components/app-shell';
 import { taka } from '@/components/receipt';
 import { Button } from '@/components/ui/button';
@@ -18,6 +19,15 @@ const selectClass =
 const METHODS = ['CASH', 'BANK', 'BKASH', 'NAGAD', 'CARD', 'ROCKET'];
 
 export default function SuppliersPage() {
+  return (
+    <Suspense fallback={null}>
+      <SuppliersPageInner />
+    </Suspense>
+  );
+}
+
+function SuppliersPageInner() {
+  const searchParams = useSearchParams();
   const { t } = useLang();
   const statusLabel = (status: string) =>
     status === 'DRAFT'
@@ -51,6 +61,10 @@ export default function SuppliersPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  useEffect(() => {
+    const fromQuery = searchParams.get('supplier');
+    if (fromQuery) setSelectedId(fromQuery);
+  }, [searchParams]);
   const [editing, setEditing] = useState<Supplier | null>(null);
   const [form, setForm] = useState({
     name: '',

@@ -16,6 +16,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -140,6 +141,22 @@ export class UpdateSupplierDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+}
+
+export class UpdateSupplierPromiseDto {
+  @ApiPropertyOptional({ description: 'Promised payment date YYYY-MM-DD, null clears', nullable: true })
+  @ValidateIf((o) => o.promisedPaymentDate !== null)
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  promisedPaymentDate?: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @ValidateIf((o) => o.promisedPaymentNote !== null)
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  promisedPaymentNote?: string | null;
 }
 
 export class ListSuppliersQueryDto {

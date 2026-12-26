@@ -26,6 +26,7 @@ import {
   SupplierPaymentDto,
   UpdatePurchaseDto,
   UpdateSupplierDto,
+  UpdateSupplierPromiseDto,
 } from './purchases.dto';
 import { PurchasesService } from './purchases.service';
 import { SuppliersService } from './suppliers.service';
@@ -45,6 +46,13 @@ export class SuppliersController {
   @ApiOperation({ summary: 'Suppliers with payable due / advance balance (search + pagination)' })
   list(@CurrentUser() user: AuthenticatedUser, @Query() query: ListSuppliersQueryDto) {
     return this.suppliers.list(user, query);
+  }
+
+  @Get('payment-schedule')
+  @RequirePermissions('purchase.view')
+  @ApiOperation({ summary: 'Supplier payment schedule: due suppliers by effective due date (promised date or oldest due +30d), filter overdue|7|30' })
+  paymentSchedule(@CurrentUser() user: AuthenticatedUser, @Query('filter') filter?: string) {
+    return this.suppliers.paymentSchedule(user, filter);
   }
 
   @Post()
@@ -72,6 +80,17 @@ export class SuppliersController {
     @Body() dto: UpdateSupplierDto,
   ) {
     return this.suppliers.update(user, id, dto);
+  }
+
+  @Patch(':id/promise')
+  @RequirePermissions('supplier.manage')
+  @ApiOperation({ summary: 'Set/clear promised payment date + note for supplier schedule' })
+  updatePromise(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateSupplierPromiseDto,
+  ) {
+    return this.suppliers.updatePromise(user, id, dto);
   }
 
   @Delete(':id')

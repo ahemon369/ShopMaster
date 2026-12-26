@@ -241,6 +241,12 @@ export default function DashboardPage() {
   });
   const expiryUrgent = (expiry.data?.items ?? []).filter((i) => i.daysLeft <= 30);
 
+  const supplierDue = useQuery({
+    queryKey: ['dashboard', 'supplier-due', tenantId],
+    queryFn: () => api.supplierPaymentSchedule('7'),
+    enabled: ready,
+  });
+
   const m = summary.data?.metrics;
   const d = summary.data?.deltas;
   const branchName = branchId
@@ -581,6 +587,31 @@ export default function DashboardPage() {
                 </span>
                 <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.daysLeft < 0 ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'}`}>
                   {item.daysLeft < 0 ? t('expiry.expiredBadge') : `${item.daysLeft} ${t('expiry.daysSuffix')}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Widget>
+
+
+        <Widget
+          title={t('dash.supplierDue')}
+          subtitle={supplierDue.data ? `${supplierDue.data.summary.dueThisWeekCount} ${t('dash.supplierDueSubtitle')}` : undefined}
+          query={supplierDue}
+          empty={(supplierDue.data?.items.length ?? 0) === 0}
+          emptyMessage={t('dash.supplierDueEmpty')}
+          action={<Link href="/app/supplier-payments" className="text-xs font-medium text-primary hover:underline">{t('dash.viewSupplierPayments')}</Link>}
+        >
+          <ul className="divide-y">
+            {(supplierDue.data?.items ?? []).slice(0, 5).map((item) => (
+              <li key={item.supplierId} className="flex items-center gap-3 py-2.5 text-sm">
+                <AlertTriangle className={`h-4 w-4 shrink-0 ${item.daysUntilDue < 0 ? 'text-destructive' : 'text-amber-500'}`} aria-hidden />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{item.name}</span>
+                  <span className="block text-xs text-muted-foreground">{item.effectiveDueDate}</span>
+                </span>
+                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.daysUntilDue < 0 ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'}`}>
+                  {formatTaka(item.dueAmount)}
                 </span>
               </li>
             ))}

@@ -830,6 +830,17 @@ export const api = {
   },
   createSupplier: (input: CreateSupplierInput) =>
     request<Supplier>('/suppliers', { method: 'POST', body: JSON.stringify(input) }, true),
+  supplierPaymentSchedule: (filter?: string) =>
+    request<SupplierScheduleResponse>(
+      `/suppliers/payment-schedule${filter ? `?filter=${filter}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  updateSupplierPromise: (
+    id: string,
+    input: { promisedPaymentDate?: string | null; promisedPaymentNote?: string | null },
+  ) =>
+    request<Supplier>(`/suppliers/${id}/promise`, { method: 'PATCH', body: JSON.stringify(input) }, true),
   supplier: (id: string) => request<SupplierDetail>(`/suppliers/${id}`, { method: 'GET' }, true),
   updateSupplier: (id: string, input: Partial<CreateSupplierInput> & { isActive?: boolean }) =>
     request<Supplier>(`/suppliers/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
@@ -2558,8 +2569,37 @@ export interface Supplier {
   currentBalance: string;
   dueAmount: string;
   advanceAmount: string;
+  promisedPaymentDate?: string | null;
+  promisedPaymentNote?: string | null;
   isActive: boolean;
   createdAt: string;
+}
+export interface SupplierScheduleItem {
+  supplierId: string;
+  name: string;
+  phone: string | null;
+  contactPerson: string | null;
+  dueAmount: string;
+  oldestPurchaseNo: string | null;
+  oldestPurchaseDate: string;
+  ageDays: number;
+  promisedPaymentDate: string | null;
+  promisedPaymentNote: string | null;
+  effectiveDueDate: string;
+  daysUntilDue: number;
+  bucket: 'overdue' | 'due7' | 'due30' | 'later';
+  lastPaymentDate: string | null;
+}
+export interface SupplierScheduleResponse {
+  summary: {
+    totalDue: string;
+    suppliersWithDue: number;
+    overdueAmount: string;
+    overdueCount: number;
+    dueThisWeekAmount: string;
+    dueThisWeekCount: number;
+  };
+  items: SupplierScheduleItem[];
 }
 export interface CreateSupplierInput {
   name: string;

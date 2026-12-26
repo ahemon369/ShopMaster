@@ -12,6 +12,10 @@ export function serializeSupplier(s: any) {
     openingBalance: dec(poishaOf(s.openingBalance)),
     currentBalance: dec(balance),
     dueAmount: dec(Math.max(balance, 0)),
+    promisedPaymentDate: s.promisedPaymentDate
+      ? new Date(s.promisedPaymentDate).toISOString().slice(0, 10)
+      : null,
+    promisedPaymentNote: s.promisedPaymentNote ?? null,
     advanceAmount: dec(Math.max(-balance, 0)),
   };
 }

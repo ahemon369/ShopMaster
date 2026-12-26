@@ -76,6 +76,7 @@ const NAV: NavItem[] = [
   { href: '/app/installments', label: 'Installments (kisti)', labelKey: 'nav.installments', icon: CalendarClock },
   { href: '/app/purchases', label: 'Purchases', labelKey: 'nav.purchases', icon: ClipboardList },
   { href: '/app/suppliers', label: 'Suppliers', labelKey: 'nav.suppliers', icon: Truck },
+  { href: '/app/supplier-payments', label: 'Supplier payments', labelKey: 'nav.supplierPayments', icon: CalendarClock },
   { href: '/app/accounting', label: 'Accounting', labelKey: 'nav.accounting', icon: Calculator },
   { href: '/app/day-closing', label: 'Day closing', labelKey: 'nav.dayClosing', icon: Banknote },
   { href: '/app/reports', label: 'Reports', labelKey: 'nav.reports', icon: ChartColumn },
