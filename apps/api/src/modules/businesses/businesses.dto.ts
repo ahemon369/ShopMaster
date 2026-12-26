@@ -117,6 +117,14 @@ export class BusinessSettingsDto {
   @Min(1)
   @Max(100000)
   loyaltyPointValuePoisha?: number;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Owner daily summary email at 08:00 Asia/Dhaka (default true)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  dailySummaryEmail?: boolean;
 }
 
 class BusinessProfileFields {

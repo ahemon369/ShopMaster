@@ -58,6 +58,14 @@ async function bootstrap(): Promise<void> {
       jobId: 'notification-daily-digest',
     })
     .catch((err) => logger.warn(`notification digest job not scheduled: ${err.message}`));
+  // Owner daily summary email — yesterday's sales/profit/due to OWNER
+  // members, same 08:00 Dhaka slot as the digest, own stable job id.
+  await notificationsQueue
+    .add('daily-summary', {}, {
+      repeat: { pattern: '0 8 * * *', tz: 'Asia/Dhaka' },
+      jobId: 'owner-daily-summary',
+    })
+    .catch((err) => logger.warn(`daily summary job not scheduled: ${err.message}`));
   await notificationsQueue
     .add('subscription-check', {}, {
       repeat: { pattern: '15 * * * *', tz: 'Asia/Dhaka' },
@@ -70,7 +78,7 @@ async function bootstrap(): Promise<void> {
   notificationsWorker.on('error', (err) =>
     logRedisErrorThrottled('notifications-worker', err.message),
   );
-  logger.log('notification jobs registered (daily 08:00 Asia/Dhaka digest, hourly subscription check)');
+  logger.log('notification jobs registered (daily 08:00 Asia/Dhaka digest + owner summary, hourly subscription check)');
 
   worker.on('failed', (job, err) => {
     logger.error(`system job ${job?.name} (${job?.id}) failed: ${err.message}`);

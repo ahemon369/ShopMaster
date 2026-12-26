@@ -438,6 +438,13 @@ export const api = {
       { method: 'PATCH', body: JSON.stringify({ scope, preferences }) },
       true,
     ),
+  sendDailySummaryTest: () =>
+    request<{
+      tenantId: string;
+      date: string;
+      status: string;
+      recipients: string[];
+    }>('/notifications/daily-summary/test', { method: 'POST', body: '{}' }, true),
   runNotificationChecks: () =>
     request<{ tenantsChecked: number; created: number; byType: Record<string, number> }>(
       '/notifications/run-checks',
@@ -1476,6 +1483,8 @@ export interface BusinessSettings {
   loyaltyEnabled?: boolean;
   loyaltyEarnPer100Taka?: number;
   loyaltyPointValuePoisha?: number;
+  /** Owner daily summary email 08:00 Asia/Dhaka (default true). */
+  dailySummaryEmail?: boolean;
 }
 
 export interface BusinessProfile {

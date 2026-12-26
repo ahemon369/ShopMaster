@@ -354,6 +354,8 @@ export const DEFAULT_BUSINESS_SETTINGS = {
   loyaltyEnabled: true,
   loyaltyEarnPer100Taka: 1,
   loyaltyPointValuePoisha: 100,
+  // Owner daily summary email (yesterday's sales/profit/due, 08:00 Dhaka).
+  dailySummaryEmail: true,
 } as const;
 export interface BusinessSettings {
   currency: string;
@@ -370,6 +372,7 @@ export interface BusinessSettings {
   loyaltyEnabled: boolean;
   loyaltyEarnPer100Taka: number;
   loyaltyPointValuePoisha: number;
+  dailySummaryEmail: boolean;
 }
 
 /** Default expense categories seeded per tenant (Phase 10); lazily seeded

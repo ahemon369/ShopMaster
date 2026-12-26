@@ -158,3 +158,4 @@ export function tenantScopedClient(tenantId: string) {
 export type TenantScopedClient = ReturnType<typeof tenantScopedClient>;
 
 export * from "./notifications";
+export * from "./daily-summary";

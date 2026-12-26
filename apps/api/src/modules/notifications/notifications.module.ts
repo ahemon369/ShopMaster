@@ -22,6 +22,7 @@ import {
   createNotification,
   notifyRoles,
   runNotificationChecks,
+  sendDailySummaryForTenant,
   type NotifyInput,
 } from '@shopmaster/db';
 import { Transform, Type } from 'class-transformer';
@@ -284,6 +285,25 @@ export class NotificationService {
     return this.getPreferences(user);
   }
 
+  /**
+   * Send yesterday's owner daily summary to this tenant's OWNER members
+   * right now (test trigger; bypasses the daily toggle/dedupe, delivery
+   * status is honest — sent only when the provider accepted it).
+   */
+  async sendDailySummaryTest(user: AuthenticatedUser) {
+    if (!['OWNER', 'ADMIN'].includes(user.role)) {
+      throw new ForbiddenException('Only owner/admin can send the daily summary test');
+    }
+    const result = await sendDailySummaryForTenant(this.prisma.db, user.tenantId, {
+      emailSender: this.emailSender,
+      test: true,
+    });
+    this.logger.log(
+      `daily summary test tenant=${user.tenantId} date=${result.date} status=${result.status} recipients=${result.recipients.length}`,
+    );
+    return result;
+  }
+
   /** Manual trigger of the scheduled digests for the caller's tenant. */
   async runChecks(user: AuthenticatedUser) {
     if (!['OWNER', 'ADMIN'].includes(user.role)) {
@@ -326,6 +346,16 @@ export class NotificationsController {
   @ApiOperation({ summary: 'Update my preferences (scope=tenant needs owner/admin)' })
   updatePreferences(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdatePreferencesDto) {
     return this.notifications.updatePreferences(user, dto);
+  }
+
+  @Post('daily-summary/test')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      "Send yesterday's owner daily summary email now to OWNER members (owner/admin, honest delivery status)",
+  })
+  dailySummaryTest(@CurrentUser() user: AuthenticatedUser) {
+    return this.notifications.sendDailySummaryTest(user);
   }
 
   @Post('run-checks')

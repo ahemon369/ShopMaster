@@ -40,6 +40,7 @@ const schema = z.object({
   loyaltyEnabled: z.boolean(),
   loyaltyEarnPer100Taka: z.coerce.number().int().min(0).max(1000),
   loyaltyPointValuePoisha: z.coerce.number().int().min(1).max(100000),
+  dailySummaryEmail: z.boolean(),
   features: z.record(z.string(), z.boolean()),
 });
 
@@ -76,6 +77,7 @@ function toForm(profile: BusinessProfile): FormState {
     loyaltyEnabled: profile.settings.loyaltyEnabled ?? true,
     loyaltyEarnPer100Taka: profile.settings.loyaltyEarnPer100Taka ?? 1,
     loyaltyPointValuePoisha: profile.settings.loyaltyPointValuePoisha ?? 100,
+    dailySummaryEmail: profile.settings.dailySummaryEmail ?? true,
     features: { ...(profile.features ?? {}) },
   };
 }
@@ -89,6 +91,23 @@ export default function SettingsPage() {
   const [form, setForm] = useState<FormState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [summaryMsg, setSummaryMsg] = useState<string | null>(null);
+
+  const sendTestSummary = useMutation({
+    mutationFn: api.sendDailySummaryTest,
+    onSuccess: (result) => {
+      setSummaryMsg(
+        result.status === 'sent'
+          ? t('settings.testSummarySent')
+          : result.status === 'not_configured'
+            ? t('settings.testSummaryNotConfigured')
+            : result.status === 'skipped_no_owner'
+              ? t('settings.testSummaryNoOwner')
+              : t('settings.testSummaryFailed'),
+      );
+    },
+    onError: (err) => setSummaryMsg((err as Error).message),
+  });
 
   const profile = useQuery({
     queryKey: ['business-current'],
@@ -130,6 +149,7 @@ export default function SettingsPage() {
           loyaltyEnabled: input.loyaltyEnabled,
           loyaltyEarnPer100Taka: input.loyaltyEarnPer100Taka,
           loyaltyPointValuePoisha: input.loyaltyPointValuePoisha,
+          dailySummaryEmail: input.dailySummaryEmail,
           features: overrides,
         },
       });
@@ -341,6 +361,35 @@ export default function SettingsPage() {
                       onChange={(e) => update('loyaltyPointValuePoisha', Number(e.target.value))}
                     />
                   </div>
+                </div>
+              </div>
+              <div className="rounded-lg border p-3 sm:col-span-2">
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={form.dailySummaryEmail}
+                    onChange={(e) => update('dailySummaryEmail', e.target.checked)}
+                  />
+                  {t('settings.dailySummaryEmail')}
+                </label>
+                <p className="mt-1 pl-6 text-sm text-muted-foreground">
+                  {t('settings.dailySummaryEmailDesc')}
+                </p>
+                <div className="mt-3 flex items-center gap-3 pl-6">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={sendTestSummary.isPending}
+                    onClick={() => {
+                      setSummaryMsg(null);
+                      sendTestSummary.mutate();
+                    }}
+                  >
+                    {sendTestSummary.isPending
+                      ? t('settings.sendingTestSummary')
+                      : t('settings.sendTestSummary')}
+                  </Button>
+                  {summaryMsg && <p className="text-sm text-muted-foreground">{summaryMsg}</p>}
                 </div>
               </div>
               <div
