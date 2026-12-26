@@ -63,6 +63,18 @@ import { PrismaService } from '../prisma/prisma.service';
  * quantity == SUM(deltas) == last balanceAfter. Negative balances are
  * rejected (422) unless business settings allowNegativeStock=true.
  */
+
+/**
+ * QA: stock aggregates (valuation, warehouse totals, CSV export) must match
+ * the stock list, which only shows active products/variants. Archived
+ * (isActive=false / deletedAt set) product or variant stock lines are
+ * excluded; there is no include-archived toggle on these endpoints.
+ */
+const activeStockLineWhere = {
+  product: { isActive: true, deletedAt: null },
+  OR: [{ variantId: null }, { variant: { isActive: true, deletedAt: null } }],
+};
+
 export class AdjustStockDto {
   @ApiProperty()
   @IsString()
@@ -782,7 +794,7 @@ export class InventoryService {
     });
     const totals = await this.tenant(user).warehouseStock.groupBy({
       by: ['warehouseId'],
-      where: { warehouseId: { in: warehouses.map((w) => w.id) } },
+      where: { warehouseId: { in: warehouses.map((w) => w.id) }, ...activeStockLineWhere },
       _sum: { quantity: true },
       _count: { _all: true },
     });
@@ -1297,6 +1309,7 @@ export class InventoryService {
       const stocks = await db.branchStock.findMany({
         where: {
           quantity: { not: 0 },
+          ...activeStockLineWhere,
           ...(branchIds ? { branchId: { in: branchIds } } : {}),
         },
         include: {
@@ -1335,6 +1348,7 @@ export class InventoryService {
       const stocks = await db.warehouseStock.findMany({
         where: {
           quantity: { not: 0 },
+          ...activeStockLineWhere,
           ...(warehouseIds ? { warehouseId: { in: warehouseIds } } : {}),
         },
         include: {
@@ -1595,7 +1609,7 @@ export class InventoryService {
         branchIds = allowed;
       }
       const stocks = await db.branchStock.findMany({
-        where: branchIds ? { branchId: { in: branchIds } } : {},
+        where: { ...activeStockLineWhere, ...(branchIds ? { branchId: { in: branchIds } } : {}) },
         orderBy: [{ branchId: 'asc' }],
         include: {
           branch: { select: { name: true, code: true } },
@@ -1613,7 +1627,10 @@ export class InventoryService {
         warehouseIds = (await this.listWarehouses(user)).map((w) => w.id);
       }
       const stocks = await db.warehouseStock.findMany({
-        where: warehouseIds ? { warehouseId: { in: warehouseIds } } : {},
+        where: {
+          ...activeStockLineWhere,
+          ...(warehouseIds ? { warehouseId: { in: warehouseIds } } : {}),
+        },
         orderBy: [{ warehouseId: 'asc' }],
         include: {
           warehouse: { select: { name: true, code: true } },

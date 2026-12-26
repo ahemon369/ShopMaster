@@ -380,7 +380,7 @@ export default function AccountingPage() {
               )}
             </section>
             {summary.data ? (
-              <p className="text-xs text-muted-foreground">{summary.data.formula}</p>
+              <p className="text-xs text-muted-foreground">{t('accounting.netPositionFormula')}</p>
             ) : null}
 
             <section className="rounded-xl border bg-card p-4">

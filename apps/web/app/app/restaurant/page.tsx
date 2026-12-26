@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock, ChefHat, Plus, ReceiptText, Split, UtensilsCrossed } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { AppShell } from '@/components/app-shell';
+import { ModuleChecking, ModuleNotEnabled, useModuleEnabled } from '@/components/module-not-enabled';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -32,6 +33,7 @@ const RES_NEXT: Record<string, string[]> = {
  */
 export default function RestaurantPage() {
   const { t } = useLang();
+  const moduleState = useModuleEnabled('restaurant.tables');
   const queryClient = useQueryClient();
   // Enum display labels only — API values stay untouched.
   const statusLabel = (status: string): string => {
@@ -91,16 +93,23 @@ export default function RestaurantPage() {
   const tables = useQuery({
     queryKey: ['restaurant-tables', branchId],
     queryFn: () => api.restaurantTables(branchId),
+    enabled: moduleState.enabled,
   });
   const orders = useQuery({
     queryKey: ['restaurant-orders', branchId],
     queryFn: () => api.restaurantOrders(branchId),
     refetchInterval: 30_000,
+    enabled: moduleState.enabled,
   });
-  const menu = useQuery({ queryKey: ['menu-products'], queryFn: api.menuProducts });
+  const menu = useQuery({
+    queryKey: ['menu-products'],
+    queryFn: api.menuProducts,
+    enabled: moduleState.enabled,
+  });
   const reservations = useQuery({
     queryKey: ['restaurant-reservations', branchId, resDate],
     queryFn: () => api.restaurantReservations(branchId, resDate),
+    enabled: moduleState.enabled,
   });
 
   const invalidate = () => {
@@ -241,6 +250,9 @@ export default function RestaurantPage() {
     event.preventDefault();
     if (branchId && cartCount > 0) createOrder.mutate();
   }
+
+  if (moduleState.off) return <ModuleNotEnabled titleKey="nav.restaurant" />;
+  if (moduleState.checking) return <ModuleChecking />;
 
   return (
     <AppShell>

@@ -44,6 +44,7 @@ export default function MembersPage() {
   }>({ id: null, name: '', permissions: [] });
   const [confirmDeleteRoleId, setConfirmDeleteRoleId] = useState<string | null>(null);
 
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me, enabled: ready });
   const members = useQuery({ queryKey: ['members'], queryFn: api.members, enabled: ready });
   const roles = useQuery({ queryKey: ['roles'], queryFn: api.roles, enabled: ready });
   const branches = useQuery({ queryKey: ['branches'], queryFn: api.branches, enabled: ready });
@@ -180,6 +181,21 @@ export default function MembersPage() {
     </div>
   );
 
+  // The API blocks disabling yourself and disabling/demoting the last
+  // active Owner — mirror that here so the button is never offered enabled
+  // for an action that can only fail (QA: signed-in owner could click it).
+  const activeOwnerCount = (members.data ?? []).filter(
+    (m) => m.role === 'OWNER' && m.isActive,
+  ).length;
+  const cannotDisable = (member: Member): string | null => {
+    if (!member.isActive) return null;
+    if (me.data && member.user.id === me.data.user.id)
+      return 'You cannot disable your own account.';
+    if (member.role === 'OWNER' && activeOwnerCount <= 1)
+      return 'The last active owner cannot be disabled.';
+    return null;
+  };
+
   return (
     <AppShell>
       <section className="rounded-lg border bg-card p-5">
@@ -206,6 +222,7 @@ export default function MembersPage() {
               draft.roleId !== member.roleId ||
               JSON.stringify([...draft.branchIds].sort()) !==
                 JSON.stringify([...member.branchIds].sort());
+            const disableBlockedReason = cannotDisable(member);
             return (
               <li key={member.membershipId} className="space-y-3 py-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -262,7 +279,8 @@ export default function MembersPage() {
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={updateMember.isPending}
+                      disabled={updateMember.isPending || Boolean(disableBlockedReason)}
+                      title={disableBlockedReason ?? undefined}
                       onClick={() =>
                         updateMember.mutate({
                           membershipId: member.membershipId,
@@ -297,6 +315,17 @@ export default function MembersPage() {
       <section className="rounded-lg border bg-card p-5">
         <h2 className="font-semibold">{t('members.rolesPermissions')}</h2>
         <p className="mt-1 text-sm text-muted-foreground">{t('members.rolesDesc')}</p>
+        {roles.isLoading && (
+          <p className="mt-3 text-sm text-muted-foreground">{t('members.loading')}</p>
+        )}
+        {roles.isError && (
+          <p className="mt-3 text-sm text-destructive">
+            {(roles.error as Error).message}{' '}
+            <button type="button" className="underline" onClick={() => roles.refetch()}>
+              {t('notifications.retry')}
+            </button>
+          </p>
+        )}
         <ul className="mt-4 divide-y">
           {(roles.data ?? []).map((role) => (
             <li key={role.id} className="flex flex-wrap items-center gap-2 py-3">
@@ -459,15 +488,26 @@ export default function MembersPage() {
                 id="invite-role"
                 className={`${selectClass} h-10 w-full`}
                 value={inviteForm.roleId}
+                disabled={roles.isLoading || roles.isError}
                 onChange={(e) => setInviteForm((f) => ({ ...f, roleId: e.target.value }))}
               >
-                <option value="">{t('members.chooseRole')}</option>
+                <option value="">
+                  {roles.isLoading ? t('members.loading') : t('members.chooseRole')}
+                </option>
                 {(roles.data ?? []).map((role) => (
                   <option key={role.id} value={role.id}>
                     {role.label}
                   </option>
                 ))}
               </select>
+              {roles.isError && (
+                <p className="text-sm text-destructive">
+                  {(roles.error as Error).message}{' '}
+                  <button type="button" className="underline" onClick={() => roles.refetch()}>
+                    {t('notifications.retry')}
+                  </button>
+                </p>
+              )}
             </div>
           </div>
           <div className="space-y-2">

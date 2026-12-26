@@ -22,6 +22,7 @@ import {
   formatDate,
   formatDateTime,
   formatMoney,
+  limitLabel,
   moneyValue,
   statusBadgeClass,
 } from '@/lib/billing-format';
@@ -208,10 +209,13 @@ export default function AdminPage() {
     enabled: enabled && tab === 'businesses',
   });
 
+  // Load plans as soon as admin access is confirmed (not only on the
+  // Plans/Businesses tabs) so the "Grant plan" dropdown is already
+  // populated when the Businesses tab opens.
   const plans = useQuery({
     queryKey: ['platform-plans'],
     queryFn: api.platformPlans,
-    enabled: enabled && (tab === 'plans' || tab === 'businesses'),
+    enabled,
   });
   const [editingPlan, setEditingPlan] = useState<BillingPlan | null>(null);
   const [planForm, setPlanForm] = useState<PlanForm>(EMPTY_PLAN_FORM);
@@ -693,15 +697,24 @@ export default function AdminPage() {
                 className={selectClass}
                 value={grantPlanCode}
                 aria-label="Plan to grant"
+                disabled={plans.isLoading || plans.isError}
                 onChange={(e) => setGrantPlanCode(e.target.value)}
               >
-                <option value="">Choose plan…</option>
+                <option value="">{plans.isLoading ? 'Loading plans…' : 'Choose plan…'}</option>
                 {sortedPlans.map((plan) => (
                   <option key={plan.id} value={plan.code}>
                     {plan.name} ({plan.code})
                   </option>
                 ))}
               </select>
+              {plans.isError && (
+                <span className="text-sm text-destructive">
+                  Could not load plans: {(plans.error as Error).message}{' '}
+                  <button type="button" className="underline" onClick={() => plans.refetch()}>
+                    Retry
+                  </button>
+                </span>
+              )}
               <select
                 className={selectClass}
                 value={grantCycle}
@@ -889,9 +902,10 @@ export default function AdminPage() {
                       · {plan.trialDays}-day trial
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Branches {plan.limits.maxBranches ?? '∞'} · Users{' '}
-                      {plan.limits.maxUsers ?? '∞'} · Products {plan.limits.maxProducts ?? '∞'} ·
-                      Warehouses {plan.limits.maxWarehouses ?? '∞'} · Sort {plan.sortOrder}
+                      Branches {limitLabel(plan.limits.maxBranches)} · Users{' '}
+                      {limitLabel(plan.limits.maxUsers)} · Products{' '}
+                      {limitLabel(plan.limits.maxProducts)} · Warehouses{' '}
+                      {limitLabel(plan.limits.maxWarehouses)} · Sort {plan.sortOrder}
                     </p>
                     {featureLabels(plan.features).length > 0 && (
                       <p className="mt-2 text-xs text-muted-foreground">

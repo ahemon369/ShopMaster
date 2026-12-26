@@ -24,8 +24,10 @@ export async function usageCounts(prisma: PrismaService, tenantId: string) {
   const [branches, users, products, warehouses] = await Promise.all([
     db.branch.count({ where: { tenantId, deletedAt: null } }),
     db.membership.count({ where: { tenantId, status: 'ACTIVE' } }),
-    db.product.count({ where: { tenantId, deletedAt: null } }),
-    db.warehouse.count({ where: { tenantId } }),
+    // Archived (isActive=false) products/warehouses are hidden from their
+    // lists, so they must not consume plan quota or inflate usage counts.
+    db.product.count({ where: { tenantId, isActive: true, deletedAt: null } }),
+    db.warehouse.count({ where: { tenantId, isActive: true, deletedAt: null } }),
   ]);
   return { branches, users, products, warehouses };
 }

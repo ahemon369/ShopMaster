@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Pill, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { AppShell } from '@/components/app-shell';
+import { ModuleChecking, ModuleNotEnabled, useModuleEnabled } from '@/components/module-not-enabled';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
@@ -17,16 +18,22 @@ import { useSessionStore } from '@/stores/session';
  */
 export default function PharmacyPage() {
   const { t } = useLang();
+  const moduleState = useModuleEnabled('pharmacy.batchExpiry');
   const branchId = useSessionStore((s) => s.branchId) ?? undefined;
   const [days, setDays] = useState(30);
   const batches = useQuery({
     queryKey: ['pharmacy-batches', branchId],
     queryFn: () => api.pharmacyBatches(branchId),
+    enabled: moduleState.enabled,
   });
   const alerts = useQuery({
     queryKey: ['expiry-alerts', days, branchId],
     queryFn: () => api.expiryAlerts(days, branchId),
+    enabled: moduleState.enabled,
   });
+
+  if (moduleState.off) return <ModuleNotEnabled titleKey="nav.pharmacy" />;
+  if (moduleState.checking) return <ModuleChecking />;
 
   return (
     <AppShell>

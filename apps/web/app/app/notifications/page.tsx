@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import { api, type AppNotification, type NotificationPreferenceItem } from '@/lib/api';
+import { unreadNotificationTotal } from '@/lib/list-response';
 import { useLang, type I18nKey } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 
@@ -154,6 +155,13 @@ export default function NotificationsPage() {
     queryFn: api.notificationPreferences,
     enabled: ready,
   });
+  // Same query key as the shell header badge, so the badge count and the
+  // "Mark all read" enable state always come from one shared source.
+  const unread = useQuery({
+    queryKey: ['notifications', 'unread-count'],
+    queryFn: api.unreadNotificationCount,
+    enabled: ready,
+  });
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['notifications-center'] });
@@ -212,6 +220,14 @@ export default function NotificationsPage() {
     };
 
   const totalPages = list.data ? Math.max(1, Math.ceil(list.data.total / list.data.pageSize)) : 1;
+  // Enabled whenever ANY source reports unread (list count, unread-count
+  // endpoint behind the header badge, or unread rows on screen) — a stale
+  // or failed list response must not leave the button disabled.
+  const unreadTotal = unreadNotificationTotal([
+    list.data?.unreadCount,
+    unread.data?.unreadCount,
+    list.data?.items.filter((n) => n.status === 'UNREAD').length,
+  ]);
 
   return (
     <AppShell>
@@ -235,7 +251,7 @@ export default function NotificationsPage() {
             <Button
               variant="outline"
               onClick={() => markAll.mutate()}
-              disabled={markAll.isPending || !list.data?.unreadCount}
+              disabled={markAll.isPending || unreadTotal === 0}
             >
               <CheckCheck className="mr-1.5 h-4 w-4" /> {t('common.markAllRead')}
             </Button>
@@ -290,7 +306,7 @@ export default function NotificationsPage() {
               }}
             />
             {t('notifications.unreadOnly')}
-            {list.data ? ` (${list.data.unreadCount})` : ''}
+            {list.data || unread.data ? ` (${unreadTotal})` : ''}
           </label>
         </div>
 

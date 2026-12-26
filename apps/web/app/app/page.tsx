@@ -21,7 +21,7 @@ import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api, type DashboardParams, type DashboardPreset } from '@/lib/api';
-import { useLang } from '@/lib/i18n';
+import { useLang, type I18nKey } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
@@ -31,12 +31,12 @@ import { useSessionStore } from '@/stores/session';
  * shop shows honest zeros and empty states.
  */
 
-const PRESETS: { value: DashboardPreset; label: string }[] = [
-  { value: 'today', label: 'Today' },
-  { value: 'yesterday', label: 'Yesterday' },
-  { value: 'last7', label: 'Last 7 days' },
-  { value: 'last30', label: 'Last 30 days' },
-  { value: 'custom', label: 'Custom range' },
+const PRESETS: { value: DashboardPreset; labelKey: I18nKey }[] = [
+  { value: 'today', labelKey: 'dash.presetToday' },
+  { value: 'yesterday', labelKey: 'dash.presetYesterday' },
+  { value: 'last7', labelKey: 'dash.presetLast7' },
+  { value: 'last30', labelKey: 'dash.presetLast30' },
+  { value: 'custom', labelKey: 'dash.presetCustom' },
 ];
 
 const METHOD_LABELS: Record<string, string> = {
@@ -273,7 +273,7 @@ export default function DashboardPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap gap-1 rounded-xl border bg-card p-1" role="tablist" aria-label="Date range">
+          <div className="flex flex-wrap gap-1 rounded-xl border bg-card p-1" role="tablist" aria-label={t('dash.dateRange')}>
             {PRESETS.map((p) => (
               <button
                 key={p.value}
@@ -287,7 +287,7 @@ export default function DashboardPage() {
                     : 'text-muted-foreground hover:bg-accent hover:text-foreground'
                 }`}
               >
-                {p.label}
+                {t(p.labelKey)}
               </button>
             ))}
           </div>
@@ -295,16 +295,16 @@ export default function DashboardPage() {
             <div className="flex items-center gap-2">
               <Input
                 type="date"
-                aria-label="From date"
+                aria-label={t('accounting.from')}
                 value={customFrom}
                 max={customTo}
                 onChange={(e) => setCustomFrom(e.target.value)}
                 className="w-auto"
               />
-              <span className="text-sm text-muted-foreground">to</span>
+              <span className="text-sm text-muted-foreground">{t('accounting.to')}</span>
               <Input
                 type="date"
-                aria-label="To date"
+                aria-label={t('accounting.to')}
                 value={customTo}
                 min={customFrom}
                 onChange={(e) => setCustomTo(e.target.value)}
@@ -365,7 +365,7 @@ export default function DashboardPage() {
         <KpiCard
           label={t('dash.totalOrders')}
           value={m ? String(m.totalOrders) : '—'}
-          sub="Completed sales"
+          sub={t('dash.completedSales')}
           delta={d?.totalOrders}
           icon={ClipboardList}
           loading={summary.isLoading}
@@ -484,10 +484,10 @@ export default function DashboardPage() {
       <div className="grid gap-4 lg:grid-cols-3">
         <Widget
           title={t('dash.topProducts')}
-          subtitle="By quantity sold in period"
+          subtitle={t('dash.topProductsSubtitle')}
           query={topProducts}
           empty={(topProducts.data?.items.length ?? 0) === 0}
-          emptyMessage="No products sold in this period yet."
+          emptyMessage={t('dash.topProductsEmpty')}
         >
           <ol className="space-y-3">
             {topProducts.data?.items.map((item, index) => (
@@ -517,15 +517,15 @@ export default function DashboardPage() {
           title={t('dash.lowStock')}
           subtitle={
             lowStock.data
-              ? `${lowStock.data.count} product-branch${lowStock.data.count === 1 ? '' : 'es'} at/below reorder level`
+              ? `${lowStock.data.count}${t('dash.lowStockSubtitleSuffix')}`
               : undefined
           }
           query={lowStock}
           empty={(lowStock.data?.items.length ?? 0) === 0}
-          emptyMessage="Stock levels look healthy — nothing at or below reorder level."
+          emptyMessage={t('dash.lowStockEmpty')}
           action={
             <Link href="/app/products" className="text-xs font-medium text-primary hover:underline">
-              Manage stock
+              {t('dash.manageStock')}
             </Link>
           }
         >
@@ -539,7 +539,7 @@ export default function DashboardPage() {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">{item.name}</span>
                   <span className="block text-xs text-muted-foreground">
-                    {item.branch.name} · reorder at {item.reorderLevel}
+                    {item.branch.name} · {t('dash.reorderAt')} {item.reorderLevel}
                   </span>
                 </span>
                 <span
@@ -549,7 +549,7 @@ export default function DashboardPage() {
                       : 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
                   }`}
                 >
-                  {item.quantity} left
+                  {item.quantity} {t('dash.leftSuffix')}
                 </span>
               </li>
             ))}
@@ -558,10 +558,10 @@ export default function DashboardPage() {
 
         <Widget
           title={t('dash.recentTx')}
-          subtitle="Latest sales, payments and expenses"
+          subtitle={t('dash.recentTxSubtitle')}
           query={recent}
           empty={(recent.data?.items.length ?? 0) === 0}
-          emptyMessage="No transactions in this period yet."
+          emptyMessage={t('dash.recentTxEmpty')}
           skeletonRows={5}
         >
           <ul className="divide-y">
@@ -604,8 +604,7 @@ export default function DashboardPage() {
 
       <p className="flex items-center gap-2 text-xs text-muted-foreground">
         <Package className="h-3.5 w-3.5" aria-hidden />
-        Figures are live from your shop data. Total Sales is gross (before discount); Total Revenue
-        is net of discount including tax; Net Profit subtracts product cost and expenses.
+        {t('dash.footerNote')}
       </p>
     </AppShell>
   );

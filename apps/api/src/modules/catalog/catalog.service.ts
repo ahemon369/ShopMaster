@@ -181,7 +181,11 @@ export class CatalogService {
     return this.tenant(user).brand.findMany({
       where: { isActive: true, deletedAt: null },
       orderBy: { name: 'asc' },
-      include: { _count: { select: { products: true } } },
+      // QA: chip count must match the product list, which hides archived
+      // (isActive=false) products unless includeInactive is requested.
+      include: {
+        _count: { select: { products: { where: { isActive: true, deletedAt: null } } } },
+      },
     });
   }
 

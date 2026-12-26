@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ScanBarcode, ShieldCheck, ShieldOff } from 'lucide-react';
 import { useState } from 'react';
 import { AppShell } from '@/components/app-shell';
+import { ModuleChecking, ModuleNotEnabled, useModuleEnabled } from '@/components/module-not-enabled';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -21,12 +22,14 @@ const STATUSES = ['', 'IN_STOCK', 'SOLD', 'RETURNED', 'DAMAGED', 'CLAIMED'];
  */
 export default function ElectronicsPage() {
   const { t } = useLang();
+  const moduleState = useModuleEnabled('electronics.serialWarranty');
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const serials = useQuery({
     queryKey: ['serials', search, status],
     queryFn: () => api.serials(search || undefined, status || undefined),
+    enabled: moduleState.enabled,
   });
   const update = useMutation({
     mutationFn: (input: { id: string; status: string }) => api.updateSerial(input.id, input),
@@ -45,6 +48,9 @@ export default function ElectronicsPage() {
             : s === 'CLAIMED'
               ? t('electronics.statusClaimed')
               : s;
+
+  if (moduleState.off) return <ModuleNotEnabled titleKey="nav.electronics" />;
+  if (moduleState.checking) return <ModuleChecking />;
 
   return (
     <AppShell>

@@ -29,10 +29,12 @@ export default function SessionsPage() {
   });
 
   if (!ready || sessions.isLoading) {
+    // Inside the shell so nav/topbar stay put while sessions load
+    // (AppShell shows its own loading state until auth is ready).
     return (
-      <main className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
-        {t('sessions.loading')}
-      </main>
+      <AppShell>
+        <p className="py-10 text-center text-sm text-muted-foreground">{t('sessions.loading')}</p>
+      </AppShell>
     );
   }
 

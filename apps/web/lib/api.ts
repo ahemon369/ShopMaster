@@ -1,4 +1,5 @@
 import { env } from './env';
+import { asList, asPagedList } from './list-response';
 import {
   clearCachedSession,
   loadCachedSession,
@@ -252,7 +253,10 @@ export const api = {
       },
       true,
     ),
-  roles: () => request<RoleInfo[]>('/roles', { method: 'GET' }, true),
+  // Bare array today; asList also accepts { items } so the invite/member
+  // role dropdowns never silently render empty on a shape drift.
+  roles: () =>
+    request<unknown>('/roles', { method: 'GET' }, true).then((body) => asList<RoleInfo>(body)),
   createRole: (input: { name: string; permissions: string[] }) =>
     request<RoleInfo>('/roles', { method: 'POST', body: JSON.stringify(input) }, true),
   updateRole: (id: string, input: { name?: string; permissions?: string[] }) =>
@@ -423,11 +427,25 @@ export const api = {
     if (filters.type) qs.set('type', filters.type);
     if (filters.severity) qs.set('severity', filters.severity);
     if (filters.unreadOnly) qs.set('unreadOnly', 'true');
-    return request<NotificationsResponse>(
+    return request<Partial<NotificationsResponse>>(
       `/notifications?${qs.toString()}`,
       { method: 'GET' },
       true,
-    );
+    ).then((body) => {
+      const items = asList<AppNotification>(body);
+      return {
+        items,
+        total: typeof body?.total === 'number' ? body.total : items.length,
+        // Never let a missing count disable "Mark all read" while unread
+        // rows are on screen.
+        unreadCount:
+          typeof body?.unreadCount === 'number'
+            ? body.unreadCount
+            : items.filter((n) => n.status === 'UNREAD').length,
+        page: typeof body?.page === 'number' ? body.page : page,
+        pageSize: typeof body?.pageSize === 'number' ? body.pageSize : pageSize,
+      } satisfies NotificationsResponse;
+    });
   },
   notificationPreferences: () =>
     request<NotificationPreferences>('/notifications/preferences', { method: 'GET' }, true),
@@ -703,10 +721,8 @@ export const api = {
   suppliers: (search?: string) => {
     const qs = new URLSearchParams({ pageSize: '100' });
     if (search) qs.set('search', search);
-    return request<{ items: Supplier[]; total: number }>(
-      `/suppliers?${qs.toString()}`,
-      { method: 'GET' },
-      true,
+    return request<unknown>(`/suppliers?${qs.toString()}`, { method: 'GET' }, true).then((body) =>
+      asPagedList<Supplier>(body),
     );
   },
   createSupplier: (input: CreateSupplierInput) =>
@@ -1221,7 +1237,10 @@ export const api = {
   // ------------------------------------- Phase 12 billing / subscription
   // Plans are public (landing pricing); auth=true only attaches the token
   // when one exists, so the same call works logged-out and in /app/billing.
-  billingPlans: () => request<BillingPlan[]>('/billing/plans', { method: 'GET' }, true),
+  billingPlans: () =>
+    request<unknown>('/billing/plans', { method: 'GET' }, true).then((body) =>
+      asList<BillingPlan>(body),
+    ),
   billingSubscription: () =>
     request<BillingSubscriptionResponse>('/billing/subscription', { method: 'GET' }, true),
   changePlan: (input: { planCode: string; cycle: BillingCycle }) =>
@@ -1277,7 +1296,10 @@ export const api = {
       { method: 'POST', body: JSON.stringify(input) },
       true,
     ),
-  platformPlans: () => request<BillingPlan[]>('/platform/plans', { method: 'GET' }, true),
+  platformPlans: () =>
+    request<unknown>('/platform/plans', { method: 'GET' }, true).then((body) =>
+      asList<BillingPlan>(body),
+    ),
   platformCreatePlan: (input: PlatformPlanInput) =>
     request<BillingPlan>('/platform/plans', { method: 'POST', body: JSON.stringify(input) }, true),
   platformUpdatePlan: (id: string, input: Partial<PlatformPlanInput>) =>

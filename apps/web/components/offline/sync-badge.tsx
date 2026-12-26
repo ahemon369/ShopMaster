@@ -4,6 +4,7 @@ import { AlertTriangle, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { outboxCounts, type OutboxCounts } from '@/lib/offline/db';
 import { OUTBOX_CHANGED_EVENT, notifyOutboxChanged } from '@/lib/offline/events';
 import { syncOutbox } from '@/lib/offline/sync';
@@ -17,6 +18,7 @@ import { useSessionStore } from '@/stores/session';
  * browser `online`, service-worker Background Sync message, and mount.
  */
 export function SyncBadge({ tenantId }: { tenantId: string }) {
+  const { t } = useLang();
   const [counts, setCounts] = useState<OutboxCounts | null>(null);
   const [syncing, setSyncing] = useState(false);
   const tenantRef = useRef(tenantId);
@@ -89,19 +91,15 @@ export function SyncBadge({ tenantId }: { tenantId: string }) {
   if (pending + conflict + failed + otherTenantUnsynced === 0) return null;
 
   const parts: string[] = [];
-  if (pending) parts.push(`${pending} pending`);
-  if (conflict) parts.push(`${conflict} conflict`);
-  if (failed) parts.push(`${failed} failed`);
-  if (otherTenantUnsynced) parts.push(`${otherTenantUnsynced} in another business`);
+  if (pending) parts.push(`${pending} ${t('sync.pending')}`);
+  if (conflict) parts.push(`${conflict} ${t('sync.conflict')}`);
+  if (failed) parts.push(`${failed} ${t('sync.failed')}`);
+  if (otherTenantUnsynced) parts.push(`${otherTenantUnsynced} ${t('sync.inAnotherBusiness')}`);
 
   return (
     <Link
       href="/app/pos"
-      title={
-        otherTenantUnsynced
-          ? 'Unsynced offline sales from another business are kept on this device. Switch to that business and open POS to sync them — they are never deleted automatically.'
-          : 'Offline sales waiting to sync — open POS to review'
-      }
+      title={otherTenantUnsynced ? t('sync.titleOtherBusiness') : t('sync.titleWaiting')}
       className={`flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium ${
         conflict || failed
           ? 'border-destructive/40 bg-destructive/10 text-destructive'
@@ -113,7 +111,7 @@ export function SyncBadge({ tenantId }: { tenantId: string }) {
       ) : (
         <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden />
       )}
-      <span className="hidden sm:inline">Offline sync: {parts.join(' · ')}</span>
+      <span className="hidden sm:inline">{t('sync.offlineSync')}: {parts.join(' · ')}</span>
       <span className="sm:hidden">{pending + conflict + failed + otherTenantUnsynced}</span>
     </Link>
   );

@@ -364,8 +364,13 @@ export default function PurchasesPage() {
                   value={supplierId}
                   onChange={(e) => setSupplierId(e.target.value)}
                   className={`${selectClass} w-full`}
+                  disabled={suppliers.isLoading || suppliers.isError}
                 >
-                  <option value="">{t('purchases.selectSupplier')}</option>
+                  <option value="">
+                    {suppliers.isLoading
+                      ? t('suppliers.loadingSuppliers')
+                      : t('purchases.selectSupplier')}
+                  </option>
                   {(suppliers.data?.items ?? [])
                     .filter((s) => s.isActive)
                     .map((s) => (
@@ -623,14 +628,25 @@ export default function PurchasesPage() {
             onChange={(e) => setSupplierFilter(e.target.value)}
             className={selectClass}
             aria-label={t('purchases.supplierFilterAria')}
+            disabled={suppliers.isLoading || suppliers.isError}
           >
-            <option value="">{t('purchases.allSuppliers')}</option>
+            <option value="">
+              {suppliers.isLoading ? t('suppliers.loadingSuppliers') : t('purchases.allSuppliers')}
+            </option>
             {(suppliers.data?.items ?? []).map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
               </option>
             ))}
           </select>
+          {suppliers.isError && (
+            <p className="self-center text-sm text-destructive">
+              {(suppliers.error as Error).message}{' '}
+              <button type="button" className="underline" onClick={() => suppliers.refetch()}>
+                {t('purchases.retry')}
+              </button>
+            </p>
+          )}
         </div>
 
         <section className="rounded-xl border bg-card p-4">
