@@ -122,6 +122,7 @@ model Tenant {
   restaurantOrders   RestaurantOrder[]
   restaurantOrderItems RestaurantOrderItem[]
   warrantyClaims       WarrantyClaim[]
+  coupons              Coupon[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -900,6 +901,11 @@ model Sale {
   loyaltyPointsEarned    Int           @default(0)
   loyaltyPointsRedeemed  Int           @default(0)
   loyaltyDiscountAmount  Decimal       @default(0) @db.Decimal(14, 2)
+  /// Coupon applied at checkout: FK + code snapshot (survives coupon
+  /// delete/rename). couponDiscountAmount is included in discountAmount.
+  couponId               String?
+  couponCode             String?
+  couponDiscountAmount   Decimal       @default(0) @db.Decimal(14, 2)
   /// Phase 14 offline POS: device that captured the sale offline, the
   /// on-device completion time (also used as soldAt), and the
   /// idempotency key of the conflicted entry this sale supersedes.
@@ -916,6 +922,7 @@ model Sale {
   branch   Branch       @relation(fields: [branchId], references: [id])
   customer Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
   cashier  Membership?  @relation("SaleCashier", fields: [cashierMembershipId], references: [id], onDelete: SetNull)
+  coupon   Coupon?      @relation(fields: [couponId], references: [id], onDelete: SetNull)
   items    SaleItem[]
   payments Payment[]
   invoice  Invoice?
@@ -976,6 +983,39 @@ model SaleItem {
   @@index([tenantId, saleId])
   @@index([tenantId, productId])
   @@index([tenantId, variantId])
+}
+
+enum CouponType {
+  PERCENT
+  FIXED
+}
+
+/// POS discount code. `value`: PERCENT = percent 0-100, FIXED = taka
+/// amount. Code is stored uppercase-normalized, unique per tenant.
+/// usedCount is incremented atomically inside the sale transaction and
+/// decremented (floor 0) when that sale is voided.
+model Coupon {
+  id           String     @id @default(cuid())
+  tenantId     String
+  code         String
+  description  String?
+  type         CouponType @default(PERCENT)
+  value        Decimal    @default(0) @db.Decimal(14, 2)
+  minSubtotal  Decimal?   @db.Decimal(14, 2)
+  maxDiscount  Decimal?   @db.Decimal(14, 2)
+  startsAt     DateTime?
+  endsAt       DateTime?
+  usageLimit   Int?
+  usedCount    Int        @default(0)
+  active       Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sales  Sale[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, active])
 }
 
 model Purchase {

@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { AppShell } from '@/components/app-shell';
+import { CouponsSettings } from '@/components/coupons-settings';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -491,6 +492,7 @@ export default function SettingsPage() {
           </form>
         )}
       </section>
+      <CouponsSettings />
     </AppShell>
   );
 }

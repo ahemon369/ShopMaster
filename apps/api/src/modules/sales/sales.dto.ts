@@ -44,27 +44,39 @@ export class SaleItemInputDto {
   @IsString()
   variantId?: string;
 
-  @ApiPropertyOptional({ example: 2, description: 'Integer quantity (base units for weight products if quantityDecimal absent)' })
+  @ApiPropertyOptional({
+    example: 2,
+    description: 'Integer quantity (base units for weight products if quantityDecimal absent)',
+  })
   @IsOptional()
   @IsInt()
   @Min(1)
   @Max(1000000)
   quantity?: number;
 
-  @ApiPropertyOptional({ example: 0.5, description: 'Phase 11 weight quantity in display unit (0.5 = 0.5 kg)' })
+  @ApiPropertyOptional({
+    example: 0.5,
+    description: 'Phase 11 weight quantity in display unit (0.5 = 0.5 kg)',
+  })
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0.0001)
   @Max(100000)
   quantityDecimal?: number;
 
-  @ApiPropertyOptional({ example: 'kg', description: 'Display unit for quantityDecimal (kg/litre/dozen/g/ml/pcs)' })
+  @ApiPropertyOptional({
+    example: 'kg',
+    description: 'Display unit for quantityDecimal (kg/litre/dozen/g/ml/pcs)',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(20)
   displayUnit?: string;
 
-  @ApiPropertyOptional({ type: [String], description: 'Phase 11 serial/IMEI list (required for trackSerial products)' })
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Phase 11 serial/IMEI list (required for trackSerial products)',
+  })
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(1000)
@@ -163,6 +175,16 @@ export class CreateSaleDto {
   @Min(0)
   @Max(1000000)
   loyaltyPointsToRedeem?: number;
+
+  @ApiPropertyOptional({
+    example: 'EID10',
+    description:
+      'Coupon/discount code; server recomputes the discount from the coupon terms (client amount never trusted)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  couponCode?: string;
 
   @ApiPropertyOptional({
     example: 5,
@@ -286,7 +308,9 @@ export class CreateReturnDto {
   @MaxLength(500)
   reason?: string;
 
-  @ApiPropertyOptional({ description: 'Phase 10: bank account to debit; refundMethod must be BANK' })
+  @ApiPropertyOptional({
+    description: 'Phase 10: bank account to debit; refundMethod must be BANK',
+  })
   @IsOptional()
   @IsString()
   bankAccountId?: string;
@@ -362,7 +386,8 @@ export class SyncSaleItemDto {
   clientCreatedAt?: string;
 
   @ApiPropertyOptional({
-    description: 'idempotencyKey of the conflicted entry this sale replaces (recorded on the Sale + audit)',
+    description:
+      'idempotencyKey of the conflicted entry this sale replaces (recorded on the Sale + audit)',
   })
   @IsOptional()
   supersedesKey?: string;
@@ -374,7 +399,9 @@ export class SyncSaleItemDto {
   @IsOptional()
   forceOversell?: boolean;
 
-  @ApiPropertyOptional({ description: 'Why overselling was forced; required with forceOversell, audit-logged' })
+  @ApiPropertyOptional({
+    description: 'Why overselling was forced; required with forceOversell, audit-logged',
+  })
   @IsOptional()
   forceReason?: string;
 
@@ -552,7 +579,8 @@ export class CreateCustomerGroupDto {
 
   @ApiPropertyOptional({
     example: 5,
-    description: 'Auto POS invoice discount percent for group members (when no explicit invoice discount)',
+    description:
+      'Auto POS invoice discount percent for group members (when no explicit invoice discount)',
   })
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })

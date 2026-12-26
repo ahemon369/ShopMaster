@@ -201,9 +201,7 @@ export const api = {
    * (no tokens/passwords/phone) used by the offline cold-reload fallback. */
   me: () =>
     request<MeResponse>('/auth/me', { method: 'GET' }, true).then((me) => {
-      saveCachedSession(
-        toCachedSessionProfile(me, useSessionStore.getState().branchId),
-      );
+      saveCachedSession(toCachedSessionProfile(me, useSessionStore.getState().branchId));
       return me;
     }),
 
@@ -425,7 +423,11 @@ export const api = {
     if (filters.type) qs.set('type', filters.type);
     if (filters.severity) qs.set('severity', filters.severity);
     if (filters.unreadOnly) qs.set('unreadOnly', 'true');
-    return request<NotificationsResponse>(`/notifications?${qs.toString()}`, { method: 'GET' }, true);
+    return request<NotificationsResponse>(
+      `/notifications?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
   },
   notificationPreferences: () =>
     request<NotificationPreferences>('/notifications/preferences', { method: 'GET' }, true),
@@ -480,6 +482,18 @@ export const api = {
   },
   createSale: (input: CreateSaleInput) =>
     request<SaleDetail>('/sales', { method: 'POST', body: JSON.stringify(input) }, true),
+  coupons: () => request<{ items: Coupon[] }>('/coupons', { method: 'GET' }, true),
+  createCoupon: (input: CouponInput) =>
+    request<Coupon>('/coupons', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateCoupon: (id: string, input: Partial<CouponInput>) =>
+    request<Coupon>(`/coupons/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  deleteCoupon: (id: string) => request<{ ok: true }>(`/coupons/${id}`, { method: 'DELETE' }, true),
+  validateCoupon: (code: string, subtotal: number) =>
+    request<CouponValidation>(
+      '/coupons/validate',
+      { method: 'POST', body: JSON.stringify({ code, subtotal }) },
+      true,
+    ),
   /** Phase 14: full catalog/customer snapshot cached in IndexedDB for offline POS. */
   posSnapshot: (branchId: string, since?: string | number) =>
     request<PosSnapshot | PosSnapshotUnchanged>(
@@ -539,13 +553,21 @@ export const api = {
   createCustomer: (input: CreateCustomerInput) =>
     request<Customer>('/customers', { method: 'POST', body: JSON.stringify(input) }, true),
   updateCustomer: (id: string, input: Partial<CreateCustomerInput> & { isActive?: boolean }) =>
-    request<CustomerDetail>(`/customers/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+    request<CustomerDetail>(
+      `/customers/${id}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
   customerLedger: (id: string) =>
     request<CustomerLedger>(`/customers/${id}/ledger`, { method: 'GET' }, true),
   customerGroups: () =>
     request<{ items: CustomerGroup[] }>('/customer-groups', { method: 'GET' }, true),
   createCustomerGroup: (input: { name: string; discountPercent?: number; note?: string }) =>
-    request<CustomerGroup>('/customer-groups', { method: 'POST', body: JSON.stringify(input) }, true),
+    request<CustomerGroup>(
+      '/customer-groups',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
   updateCustomerGroup: (
     id: string,
     input: { name?: string; discountPercent?: number; note?: string; isActive?: boolean },
@@ -558,7 +580,10 @@ export const api = {
   archiveCustomerGroup: (id: string) =>
     request<CustomerGroup>(`/customer-groups/${id}`, { method: 'DELETE' }, true),
   customer: (id: string) => request<CustomerDetail>(`/customers/${id}`, { method: 'GET' }, true),
-  collectDue: (id: string, input: { amount: number; method?: string; reference?: string; bankAccountId?: string }) =>
+  collectDue: (
+    id: string,
+    input: { amount: number; method?: string; reference?: string; bankAccountId?: string },
+  ) =>
     request<{
       customer: CustomerDetail;
       allocations: { saleId: string; invoiceNo: string; amount: string }[];
@@ -771,7 +796,11 @@ export const api = {
 
   // ------------------------------------- Phase 10 accounting / employees
   expenseCategories: () =>
-    request<{ items: ExpenseCategory[] }>('/accounting/expense-categories', { method: 'GET' }, true),
+    request<{ items: ExpenseCategory[] }>(
+      '/accounting/expense-categories',
+      { method: 'GET' },
+      true,
+    ),
   createExpenseCategory: (input: { name: string }) =>
     request<ExpenseCategory>(
       '/accounting/expense-categories',
@@ -790,9 +819,17 @@ export const api = {
     );
   },
   createExpense: (input: ExpenseInput) =>
-    request<ExpenseEntry>('/accounting/expenses', { method: 'POST', body: JSON.stringify(input) }, true),
+    request<ExpenseEntry>(
+      '/accounting/expenses',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
   updateExpense: (id: string, input: Partial<ExpenseInput>) =>
-    request<ExpenseEntry>(`/accounting/expenses/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+    request<ExpenseEntry>(
+      `/accounting/expenses/${id}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
   voidExpense: (id: string, reason?: string) =>
     request<ExpenseEntry>(
       `/accounting/expenses/${id}/void`,
@@ -809,7 +846,11 @@ export const api = {
     );
   },
   createIncome: (input: IncomeInput) =>
-    request<IncomeEntry>('/accounting/income', { method: 'POST', body: JSON.stringify(input) }, true),
+    request<IncomeEntry>(
+      '/accounting/income',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
   voidIncome: (id: string, reason?: string) =>
     request<IncomeEntry>(
       `/accounting/income/${id}/void`,
@@ -869,7 +910,11 @@ export const api = {
   employees: (params: Record<string, string | undefined> = {}) => {
     const qs = new URLSearchParams({ pageSize: '100' });
     for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
-    return request<{ items: Employee[]; total: number }>(`/employees?${qs.toString()}`, { method: 'GET' }, true);
+    return request<{ items: Employee[]; total: number }>(
+      `/employees?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
   },
   createEmployee: (input: EmployeeInput) =>
     request<Employee>('/employees', { method: 'POST', body: JSON.stringify(input) }, true),
@@ -893,9 +938,17 @@ export const api = {
       true,
     ),
   checkIn: (input: { employeeId?: string } = {}) =>
-    request<AttendanceRecord>('/attendance/check-in', { method: 'POST', body: JSON.stringify(input) }, true),
+    request<AttendanceRecord>(
+      '/attendance/check-in',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
   checkOut: (input: { employeeId?: string } = {}) =>
-    request<AttendanceRecord>('/attendance/check-out', { method: 'POST', body: JSON.stringify(input) }, true),
+    request<AttendanceRecord>(
+      '/attendance/check-out',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
   employeeAttendance: (id: string, month?: string) =>
     request<EmployeeAttendance>(
       `/employees/${id}/attendance${month ? `?month=${month}` : ''}`,
@@ -921,7 +974,11 @@ export const api = {
       true,
     ),
   payroll: (month?: string) =>
-    request<Payroll>(`/employees/payroll${month ? `?month=${month}` : ''}`, { method: 'GET' }, true),
+    request<Payroll>(
+      `/employees/payroll${month ? `?month=${month}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
   employeeActivity: (id: string) =>
     request<{ items: ActivityLogEntry[]; total: number; note?: string }>(
       `/employees/${id}/activity`,
@@ -930,11 +987,11 @@ export const api = {
     ),
   // ------------------------------------- Phase 11 specialized modules
   currentFeatures: () =>
-    request<{ businessType: { code: string; name: string } | null; features: Record<string, boolean>; allowExpiredSale: boolean }>(
-      '/businesses/current/features',
-      { method: 'GET' },
-      true,
-    ),
+    request<{
+      businessType: { code: string; name: string } | null;
+      features: Record<string, boolean>;
+      allowExpiredSale: boolean;
+    }>('/businesses/current/features', { method: 'GET' }, true),
   pharmacyBatches: (branchId?: string) =>
     request<{ items: StockBatch[] }>(
       `/pharmacy/batches${branchId ? `?branchId=${branchId}` : ''}`,
@@ -969,8 +1026,17 @@ export const api = {
     return request<{ items: SerialUnit[] }>(`/electronics/serials?${qs}`, { method: 'GET' }, true);
   },
   updateSerial: (id: string, input: { status?: string; note?: string }) =>
-    request<SerialUnit>(`/electronics/serials/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
-  warrantyClaims: (params?: { status?: string; search?: string; page?: number; pageSize?: number }) => {
+    request<SerialUnit>(
+      `/electronics/serials/${id}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
+  warrantyClaims: (params?: {
+    status?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
     const qs = new URLSearchParams();
     if (params?.status) qs.set('status', params.status);
     if (params?.search) qs.set('search', params.search);
@@ -989,37 +1055,80 @@ export const api = {
     expectedAt?: string;
     serviceCost?: number;
   }) =>
-    request<WarrantyClaim>('/warranty-claims', { method: 'POST', body: JSON.stringify(input) }, true),
+    request<WarrantyClaim>(
+      '/warranty-claims',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
   updateWarrantyClaimStatus: (id: string, input: { status: string; resolutionNotes?: string }) =>
-    request<WarrantyClaim>(`/warranty-claims/${id}/status`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+    request<WarrantyClaim>(
+      `/warranty-claims/${id}/status`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
   updateWarrantyClaim: (
     id: string,
     input: { resolutionNotes?: string; serviceCost?: number; expectedAt?: string },
   ) =>
-    request<WarrantyClaim>(`/warranty-claims/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+    request<WarrantyClaim>(
+      `/warranty-claims/${id}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
   restaurantTables: (branchId?: string) =>
     request<{ items: RestaurantTable[] }>(
       `/restaurant/tables${branchId ? `?branchId=${branchId}` : ''}`,
       { method: 'GET' },
       true,
     ),
-  createRestaurantTable: (input: { branchId: string; name: string; code: string; seats?: number }) =>
-    request<RestaurantTable>('/restaurant/tables', { method: 'POST', body: JSON.stringify(input) }, true),
-  updateRestaurantTable: (id: string, input: { name?: string; seats?: number; status?: string; isActive?: boolean }) =>
-    request<RestaurantTable>(`/restaurant/tables/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  createRestaurantTable: (input: {
+    branchId: string;
+    name: string;
+    code: string;
+    seats?: number;
+  }) =>
+    request<RestaurantTable>(
+      '/restaurant/tables',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  updateRestaurantTable: (
+    id: string,
+    input: { name?: string; seats?: number; status?: string; isActive?: boolean },
+  ) =>
+    request<RestaurantTable>(
+      `/restaurant/tables/${id}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
   restaurantOrders: (branchId?: string, status?: string) => {
     const qs = new URLSearchParams();
     if (branchId) qs.set('branchId', branchId);
     if (status) qs.set('status', status);
-    return request<{ items: RestaurantOrder[] }>(`/restaurant/orders?${qs}`, { method: 'GET' }, true);
+    return request<{ items: RestaurantOrder[] }>(
+      `/restaurant/orders?${qs}`,
+      { method: 'GET' },
+      true,
+    );
   },
   createRestaurantOrder: (input: {
     branchId: string;
     type: 'DINE_IN' | 'TAKEAWAY';
     tableId?: string;
     customerName?: string;
-    items: { productId: string; variantId?: string; quantity: number; note?: string; station?: string }[];
-  }) => request<RestaurantOrder>('/restaurant/orders', { method: 'POST', body: JSON.stringify(input) }, true),
+    items: {
+      productId: string;
+      variantId?: string;
+      quantity: number;
+      note?: string;
+      station?: string;
+    }[];
+  }) =>
+    request<RestaurantOrder>(
+      '/restaurant/orders',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
   addRestaurantOrderItems: (
     id: string,
     items: { productId: string; variantId?: string; quantity: number; note?: string }[],
@@ -1049,7 +1158,10 @@ export const api = {
     ),
   billRestaurantOrder: (
     id: string,
-    input: { payments: { method: string; amount: number; reference?: string }[]; customerId?: string },
+    input: {
+      payments: { method: string; amount: number; reference?: string }[];
+      customerId?: string;
+    },
   ) =>
     request<{ order: RestaurantOrder; sale: SaleDetail; replayed: boolean }>(
       `/restaurant/orders/${id}/bill`,
@@ -1057,7 +1169,11 @@ export const api = {
       true,
     ),
   menuProducts: () =>
-    request<{ items: Product[]; total: number }>('/products?menuOnly=true&pageSize=100', { method: 'GET' }, true),
+    request<{ items: Product[]; total: number }>(
+      '/products?menuOnly=true&pageSize=100',
+      { method: 'GET' },
+      true,
+    ),
 
   // ------------------------------------- Phase 12 billing / subscription
   // Plans are public (landing pricing); auth=true only attaches the token
@@ -1634,10 +1750,57 @@ export interface CreateSaleInput {
   invoiceDiscountPercent?: number;
   invoiceDiscountAmount?: number;
   loyaltyPointsToRedeem?: number;
+  couponCode?: string;
   taxRatePercent?: number;
   payments: { method: string; amount: number; reference?: string }[];
   idempotencyKey: string;
   note?: string;
+}
+
+export interface Coupon {
+  id: string;
+  code: string;
+  description: string | null;
+  type: 'PERCENT' | 'FIXED';
+  value: string;
+  minSubtotal: string | null;
+  maxDiscount: string | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  usageLimit: number | null;
+  usedCount: number;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface CouponInput {
+  code: string;
+  description?: string;
+  type: 'PERCENT' | 'FIXED';
+  value: number;
+  minSubtotal?: number | null;
+  maxDiscount?: number | null;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  usageLimit?: number | null;
+  active?: boolean;
+}
+export interface CouponValidation {
+  valid: true;
+  code: string;
+  description: string | null;
+  type: 'PERCENT' | 'FIXED';
+  value: string;
+  minSubtotal: string | null;
+  maxDiscount: string | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  usageLimit: number | null;
+  usedCount: number;
+  active: boolean;
+  subtotal: string;
+  discountAmount: string;
+  discountPoisha: number;
 }
 
 export interface SaleItemDetail {
@@ -1680,6 +1843,9 @@ export interface SaleDetail {
   loyaltyPointsEarned?: number;
   loyaltyPointsRedeemed?: number;
   loyaltyDiscountAmount?: string;
+  couponId?: string | null;
+  couponCode?: string | null;
+  couponDiscountAmount?: string;
   note: string | null;
   soldAt: string;
   idempotentReplay?: boolean;
@@ -2482,7 +2648,14 @@ export interface StockBatch {
   costPrice: string | null;
   expired: boolean;
   daysToExpiry: number | null;
-  product: { id: string; name: string; genericName: string | null; strength: string | null; dosageForm: string | null; brand: { name: string } | null };
+  product: {
+    id: string;
+    name: string;
+    genericName: string | null;
+    strength: string | null;
+    dosageForm: string | null;
+    brand: { name: string } | null;
+  };
   branch: { id: string; name: string } | null;
   warehouse: { id: string; name: string } | null;
 }
@@ -2499,8 +2672,14 @@ export interface VariantMatrix {
   sizes: string[];
   colors: string[];
   variants: {
-    id: string; name: string; sku: string | null; size: string | null; color: string | null;
-    quantity: number; salePricePoisha: number | null; isActive: boolean;
+    id: string;
+    name: string;
+    sku: string | null;
+    size: string | null;
+    color: string | null;
+    quantity: number;
+    salePricePoisha: number | null;
+    isActive: boolean;
   }[];
 }
 export interface SerialUnit {

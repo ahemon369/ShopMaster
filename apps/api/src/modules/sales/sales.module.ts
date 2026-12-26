@@ -19,6 +19,8 @@ import { BranchAccessService } from '../../common/auth/branch-access.service';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { CurrentUser, RequirePermissions } from '../../common/auth/decorators';
 import { JwtAuthGuard, PermissionsGuard } from '../../common/auth/guards';
+import { CreateCouponDto, UpdateCouponDto, ValidateCouponDto } from './coupons.dto';
+import { CouponsService } from './coupons.service';
 import { CustomersService } from './customers.service';
 import { OfflinePosService } from './offline-pos.service';
 import {
@@ -198,7 +200,8 @@ export class CustomersController {
   @Get(':id/ledger')
   @RequirePermissions('customer.view')
   @ApiOperation({
-    summary: 'Customer ledger: opening + sales − returns − payments + refunds, running baki balance',
+    summary:
+      'Customer ledger: opening + sales − returns − payments + refunds, running baki balance',
   })
   ledger(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.customers.ledger(user, id);
@@ -258,9 +261,72 @@ export class CustomerGroupsController {
   }
 }
 
+@ApiTags('coupons')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller({ path: 'coupons', version: '1' })
+export class CouponsController {
+  constructor(private readonly coupons: CouponsService) {}
+
+  @Get()
+  @RequirePermissions('sale.view')
+  @ApiOperation({ summary: 'Coupon/discount codes for this business' })
+  list(@CurrentUser() user: AuthenticatedUser) {
+    return this.coupons.list(user);
+  }
+
+  @Post('validate')
+  @HttpCode(200)
+  @RequirePermissions('sale.create')
+  @ApiOperation({
+    summary:
+      'Preview a coupon discount for a subtotal (422 with reason when expired/inactive/limit/min-subtotal). Sale creation re-evaluates server-side.',
+  })
+  validate(@CurrentUser() user: AuthenticatedUser, @Body() dto: ValidateCouponDto) {
+    return this.coupons.validate(user, dto);
+  }
+
+  @Post()
+  @RequirePermissions('tenant.settings.manage')
+  @ApiOperation({ summary: 'Create coupon (code unique per business, uppercase-normalized)' })
+  create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateCouponDto) {
+    return this.coupons.create(user, dto);
+  }
+
+  @Patch(':id')
+  @RequirePermissions('tenant.settings.manage')
+  @ApiOperation({ summary: 'Update coupon terms / activate / deactivate' })
+  update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateCouponDto,
+  ) {
+    return this.coupons.update(user, id, dto);
+  }
+
+  @Delete(':id')
+  @RequirePermissions('tenant.settings.manage')
+  @ApiOperation({ summary: 'Delete coupon (past sales keep code/discount snapshot)' })
+  remove(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.coupons.remove(user, id);
+  }
+}
+
 @Module({
-  controllers: [PosController, SalesController, CustomersController, CustomerGroupsController],
-  providers: [SalesService, CustomersService, OfflinePosService, BranchAccessService],
+  controllers: [
+    PosController,
+    SalesController,
+    CustomersController,
+    CustomerGroupsController,
+    CouponsController,
+  ],
+  providers: [
+    SalesService,
+    CustomersService,
+    OfflinePosService,
+    BranchAccessService,
+    CouponsService,
+  ],
   exports: [SalesService],
 })
 export class SalesModule {}

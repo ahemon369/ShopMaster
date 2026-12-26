@@ -1,8 +1,19 @@
 'use client';
 
-import { formatBDT, loyaltyRedeem } from '@shopmaster/shared';
+import { evaluateCoupon, formatBDT, loyaltyRedeem } from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera, Minus, Plus, Search, ShoppingCart, Trash2, UserPlus, Wifi, WifiOff, X } from 'lucide-react';
+import {
+  Camera,
+  Minus,
+  Plus,
+  Search,
+  ShoppingCart,
+  Trash2,
+  UserPlus,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell } from '@/components/app-shell';
 import { CameraScannerModal } from '@/components/camera-scanner';
@@ -10,9 +21,19 @@ import { ReceiptModal, taka } from '@/components/receipt';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ProvisionalReceipt, type ProvisionalReceiptData } from '@/components/offline/provisional-receipt';
+import {
+  ProvisionalReceipt,
+  type ProvisionalReceiptData,
+} from '@/components/offline/provisional-receipt';
 import { SyncPanel } from '@/components/offline/sync-panel';
-import { ApiError, api, type Customer, type PosProduct, type SaleDetail } from '@/lib/api';
+import {
+  ApiError,
+  api,
+  type CouponValidation,
+  type Customer,
+  type PosProduct,
+  type SaleDetail,
+} from '@/lib/api';
 import {
   enqueueSale,
   getDeviceId,
@@ -26,10 +47,7 @@ import {
   type SnapshotProduct,
   type SnapshotRecord,
 } from '@/lib/offline/db';
-import {
-  loadCachedSession,
-  updateCachedSessionSelectedBranch,
-} from '@/lib/offline/cached-session';
+import { loadCachedSession, updateCachedSessionSelectedBranch } from '@/lib/offline/cached-session';
 import { notifyOutboxChanged } from '@/lib/offline/events';
 import { syncOutbox } from '@/lib/offline/sync';
 import { useLang } from '@/lib/i18n';
@@ -169,6 +187,10 @@ export default function PosPage() {
   const [priceType, setPriceType] = useState<'RETAIL' | 'WHOLESALE'>('RETAIL');
   const [invoiceDiscount, setInvoiceDiscount] = useState('');
   const [loyaltyInput, setLoyaltyInput] = useState('');
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<CouponValidation | null>(null);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [couponApplying, setCouponApplying] = useState(false);
   const [taxRate, setTaxRate] = useState<string>('');
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [customerSearch, setCustomerSearch] = useState('');
@@ -282,7 +304,13 @@ export default function PosPage() {
     if (summary && (summary.synced || summary.duplicates)) {
       // Stock/customers changed on the server — refresh catalog + lists.
       void refreshSnapshot();
-      for (const key of [['dashboard'], ['pos-products'], ['sales'], ['customers'], ['inventory']]) {
+      for (const key of [
+        ['dashboard'],
+        ['pos-products'],
+        ['sales'],
+        ['customers'],
+        ['inventory'],
+      ]) {
         queryClient.invalidateQueries({ queryKey: key });
       }
     }
@@ -423,7 +451,39 @@ export default function PosPage() {
       (s, l) => s + pct(Math.round(price(l) * l.quantity), Number(l.discountPercent) || 0),
       0,
     );
-    const invoiceDisc = Math.min(toPoisha(invoiceDiscount), subtotal - lineDiscount);
+    // Coupon first (on subtotal, capped by remainder after line
+    // discounts), then manual invoice discount + loyalty on what is
+    // left — mirrors the server order exactly.
+    const couponEval = appliedCoupon
+      ? evaluateCoupon(
+          {
+            type: appliedCoupon.type,
+            valuePercent: Number(appliedCoupon.value),
+            valuePoisha: Math.round(Number(appliedCoupon.value) * 100),
+            minSubtotalPoisha:
+              appliedCoupon.minSubtotal == null
+                ? null
+                : Math.round(Number(appliedCoupon.minSubtotal) * 100),
+            maxDiscountPoisha:
+              appliedCoupon.maxDiscount == null
+                ? null
+                : Math.round(Number(appliedCoupon.maxDiscount) * 100),
+            startsAt: appliedCoupon.startsAt,
+            endsAt: appliedCoupon.endsAt,
+            usageLimit: appliedCoupon.usageLimit,
+            usedCount: appliedCoupon.usedCount,
+            active: appliedCoupon.active,
+          },
+          subtotal,
+        )
+      : null;
+    const couponDiscount = couponEval?.ok
+      ? Math.min(couponEval.discountPoisha, subtotal - lineDiscount)
+      : 0;
+    const invoiceDisc = Math.min(
+      toPoisha(invoiceDiscount),
+      subtotal - lineDiscount - couponDiscount,
+    );
     const loyaltySettings = {
       loyaltyEnabled: business.data?.settings.loyaltyEnabled ?? true,
       loyaltyEarnPer100Taka: business.data?.settings.loyaltyEarnPer100Taka ?? 1,
@@ -433,11 +493,11 @@ export default function PosPage() {
       ? loyaltyRedeem(
           Number(loyaltyInput) || 0,
           customer.loyaltyPoints ?? 0,
-          subtotal - lineDiscount - invoiceDisc,
+          subtotal - lineDiscount - couponDiscount - invoiceDisc,
           loyaltySettings,
         )
       : { points: 0, discountPoisha: 0 };
-    const discount = lineDiscount + invoiceDisc + loyalty.discountPoisha;
+    const discount = lineDiscount + couponDiscount + invoiceDisc + loyalty.discountPoisha;
     const taxable = subtotal - discount;
     const tax = pct(taxable, Number(taxRate) || 0);
     const total = taxable + tax;
@@ -446,6 +506,8 @@ export default function PosPage() {
     return {
       subtotal,
       lineDiscount,
+      couponDiscount,
+      couponValid: couponEval ? couponEval.ok : true,
       invoiceDisc,
       loyaltyPoints: loyalty.points,
       loyaltyDiscount: loyalty.discountPoisha,
@@ -458,7 +520,17 @@ export default function PosPage() {
       due: total - paid,
       change: tendered - paid,
     };
-  }, [cart, invoiceDiscount, loyaltyInput, customer, business.data, taxRate, payments, priceType]);
+  }, [
+    cart,
+    invoiceDiscount,
+    loyaltyInput,
+    appliedCoupon,
+    customer,
+    business.data,
+    taxRate,
+    payments,
+    priceType,
+  ]);
 
   function addToCart(product: PosProduct, variantId?: string) {
     const variant = product.variants.find((v) => v.variantId === variantId);
@@ -472,7 +544,11 @@ export default function PosPage() {
     setCart((prev) => {
       const existing = prev.find((l) => l.key === key);
       if (existing) {
-        return prev.map((l) => (l.key === key ? { ...l, quantity: +(l.quantity + (l.sellByWeight ? 0.25 : 1)).toFixed(3) } : l));
+        return prev.map((l) =>
+          l.key === key
+            ? { ...l, quantity: +(l.quantity + (l.sellByWeight ? 0.25 : 1)).toFixed(3) }
+            : l,
+        );
       }
       return [
         ...prev,
@@ -562,13 +638,24 @@ export default function PosPage() {
       }
     }
     // addToCart is recreated each render; deps below cover the state it reads.
-  }, [pendingScan, items, debouncedSearch, results.isFetching, results.data, offlineMode, snapshot]);
+  }, [
+    pendingScan,
+    items,
+    debouncedSearch,
+    results.isFetching,
+    results.data,
+    offlineMode,
+    snapshot,
+  ]);
 
   function clearCart() {
     setCart([]);
     setPriceType('RETAIL');
     setInvoiceDiscount('');
     setLoyaltyInput('');
+    setCouponInput('');
+    setAppliedCoupon(null);
+    setCouponError(null);
     setPayments({ CASH: '' });
     setReferences({});
     setCustomer(null);
@@ -576,6 +663,29 @@ export default function PosPage() {
     setError(null);
     idempotencyRef.current = null;
     searchRef.current?.focus();
+  }
+
+  async function applyCoupon() {
+    const code = couponInput.trim();
+    if (!code) return;
+    setCouponError(null);
+    setCouponApplying(true);
+    try {
+      const result = await api.validateCoupon(code, totals.subtotal / 100);
+      setAppliedCoupon(result);
+      setCouponInput(result.code);
+    } catch (err) {
+      setAppliedCoupon(null);
+      setCouponError(err instanceof Error ? err.message : 'Coupon could not be verified');
+    } finally {
+      setCouponApplying(false);
+    }
+  }
+
+  function removeCoupon() {
+    setAppliedCoupon(null);
+    setCouponInput('');
+    setCouponError(null);
   }
 
   const createCustomer = useMutation({
@@ -597,13 +707,11 @@ export default function PosPage() {
   /** Exact create-sale payload; identical online, offline-queued, or synced. */
   function buildSalePayload(): OfflineSalePayload {
     if (!idempotencyRef.current) idempotencyRef.current = newUuid();
-    const paymentEntries = METHODS.filter((m) => toPoisha(payments[m.key] ?? '') > 0).map(
-      (m) => ({
-        method: m.key as string,
-        amount: toPoisha(payments[m.key] ?? '') / 100,
-        reference: references[m.key]?.trim() || undefined,
-      }),
-    );
+    const paymentEntries = METHODS.filter((m) => toPoisha(payments[m.key] ?? '') > 0).map((m) => ({
+      method: m.key as string,
+      amount: toPoisha(payments[m.key] ?? '') / 100,
+      reference: references[m.key]?.trim() || undefined,
+    }));
     if (totals.due > 0) {
       paymentEntries.push({ method: 'CREDIT', amount: totals.due / 100, reference: undefined });
     }
@@ -630,6 +738,7 @@ export default function PosPage() {
       invoiceDiscountAmount:
         toPoisha(invoiceDiscount) > 0 ? toPoisha(invoiceDiscount) / 100 : undefined,
       loyaltyPointsToRedeem: totals.loyaltyPoints > 0 ? totals.loyaltyPoints : undefined,
+      couponCode: appliedCoupon && totals.couponValid ? appliedCoupon.code : undefined,
       taxRatePercent: taxRate === '' ? undefined : Number(taxRate),
       payments: paymentEntries,
       idempotencyKey: idempotencyRef.current,
@@ -743,8 +852,7 @@ export default function PosPage() {
       // Network failure (fetch TypeError) or gateway 502/503/504: the sale
       // may or may not have landed. Queue it with the SAME idempotency key
       // — sync returns DUPLICATE if it did — instead of losing the cart.
-      const networkFailure =
-        !(err instanceof ApiError) || [502, 503, 504].includes(err.status);
+      const networkFailure = !(err instanceof ApiError) || [502, 503, 504].includes(err.status);
       if (networkFailure && lastPayloadRef.current) {
         void enqueueOffline(lastPayloadRef.current, 'Connection lost during checkout.');
         return;
@@ -844,7 +952,9 @@ export default function PosPage() {
               Stale catalog — prices/stock may have changed since it was cached.
             </span>
           ) : null}
-          {snapshotMsg ? <span className="text-xs text-muted-foreground">{snapshotMsg}</span> : null}
+          {snapshotMsg ? (
+            <span className="text-xs text-muted-foreground">{snapshotMsg}</span>
+          ) : null}
           <Button
             type="button"
             size="sm"
@@ -978,7 +1088,9 @@ export default function PosPage() {
                           {product.trackStock
                             ? ` · stock ${stockLabel({ stockQuantity: product.stockQuantity, sellByWeight: product.sellByWeight, displayUnit: product.displayUnitCode ?? undefined, baseUnit: product.baseUnitCode ?? undefined })}`
                             : ' · no stock tracking'}
-                          {product.sellByWeight ? ` · price per ${product.displayUnitCode ?? 'kg'}` : ''}
+                          {product.sellByWeight
+                            ? ` · price per ${product.displayUnitCode ?? 'kg'}`
+                            : ''}
                           {product.trackSerial ? ' · serial required' : ''}
                           {product.nearestExpiry
                             ? ` · nearest expiry ${product.nearestExpiry.slice(0, 10)}${product.nearestBatchNo ? ` (${product.nearestBatchNo})` : ''}`
@@ -1077,7 +1189,13 @@ export default function PosPage() {
                             setCart((prev) =>
                               prev.map((l) =>
                                 l.key === line.key
-                                  ? { ...l, quantity: Math.max(line.sellByWeight ? 0.001 : 1, +(l.quantity - (line.sellByWeight ? 0.25 : 1)).toFixed(3)) }
+                                  ? {
+                                      ...l,
+                                      quantity: Math.max(
+                                        line.sellByWeight ? 0.001 : 1,
+                                        +(l.quantity - (line.sellByWeight ? 0.25 : 1)).toFixed(3),
+                                      ),
+                                    }
                                   : l,
                               ),
                             )
@@ -1109,7 +1227,14 @@ export default function PosPage() {
                           onClick={() =>
                             setCart((prev) =>
                               prev.map((l) =>
-                                l.key === line.key ? { ...l, quantity: +(l.quantity + (l.sellByWeight ? 0.25 : 1)).toFixed(3) } : l,
+                                l.key === line.key
+                                  ? {
+                                      ...l,
+                                      quantity: +(l.quantity + (l.sellByWeight ? 0.25 : 1)).toFixed(
+                                        3,
+                                      ),
+                                    }
+                                  : l,
                               ),
                             )
                           }
@@ -1290,7 +1415,8 @@ export default function PosPage() {
               </div>
               <div className="space-y-1">
                 <Label htmlFor="loyalty-redeem">
-                  {t('pos.loyalty')}{customer ? ` (balance ${customer.loyaltyPoints ?? 0})` : ''}
+                  {t('pos.loyalty')}
+                  {customer ? ` (balance ${customer.loyaltyPoints ?? 0})` : ''}
                 </Label>
                 <Input
                   id="loyalty-redeem"
@@ -1318,6 +1444,55 @@ export default function PosPage() {
               </div>
             </div>
 
+            <div className="space-y-1">
+              <Label htmlFor="coupon-code">{t('pos.coupon')}</Label>
+              <div className="flex gap-2">
+                <Input
+                  id="coupon-code"
+                  value={couponInput}
+                  placeholder={t('pos.couponPh')}
+                  disabled={offlineMode || Boolean(appliedCoupon)}
+                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void applyCoupon();
+                    }
+                  }}
+                  className="uppercase"
+                />
+                {appliedCoupon ? (
+                  <Button type="button" variant="outline" onClick={removeCoupon}>
+                    {t('pos.couponRemove')}
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={
+                      offlineMode || couponApplying || !couponInput.trim() || cart.length === 0
+                    }
+                    onClick={() => void applyCoupon()}
+                  >
+                    {t('pos.couponApply')}
+                  </Button>
+                )}
+              </div>
+              {offlineMode ? (
+                <p className="text-xs text-muted-foreground">{t('pos.couponOffline')}</p>
+              ) : null}
+              {appliedCoupon && totals.couponValid ? (
+                <p className="text-xs text-muted-foreground">
+                  {t('pos.couponApplied')}: {appliedCoupon.code} = -
+                  {formatBDT(totals.couponDiscount)}
+                </p>
+              ) : null}
+              {appliedCoupon && !totals.couponValid ? (
+                <p className="text-xs text-destructive">{t('pos.couponInvalidNow')}</p>
+              ) : null}
+              {couponError ? <p className="text-xs text-destructive">{couponError}</p> : null}
+            </div>
+
             <dl className="space-y-1 text-sm">
               <div className="flex justify-between">
                 <dt>{t('pos.subtotal')}</dt>
@@ -1327,6 +1502,14 @@ export default function PosPage() {
                 <div className="flex justify-between">
                   <dt>{t('pos.discount')}</dt>
                   <dd>-{formatBDT(totals.discount)}</dd>
+                </div>
+              ) : null}
+              {appliedCoupon && totals.couponDiscount > 0 ? (
+                <div className="flex justify-between text-muted-foreground">
+                  <dt>
+                    {t('pos.coupon')} ({appliedCoupon.code})
+                  </dt>
+                  <dd>-{formatBDT(totals.couponDiscount)}</dd>
                 </div>
               ) : null}
               {totals.tax > 0 ? (
@@ -1407,7 +1590,10 @@ export default function PosPage() {
                   <div
                     className={`flex justify-between font-semibold ${customer ? '' : 'text-destructive'}`}
                   >
-                    <dt>{t('pos.due')}{customer ? ` — ${customer.name}` : ' — select a customer!'}</dt>
+                    <dt>
+                      {t('pos.due')}
+                      {customer ? ` — ${customer.name}` : ' — select a customer!'}
+                    </dt>
                     <dd>{formatBDT(totals.due)}</dd>
                   </div>
                 ) : null}

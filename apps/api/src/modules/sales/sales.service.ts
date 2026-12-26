@@ -7,9 +7,12 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import {
+  COUPON_REJECT_MESSAGES,
   DEFAULT_BUSINESS_SETTINGS,
+  evaluateCoupon,
   loyaltyEarn,
   loyaltyRedeem,
+  normalizeCouponCode,
   toBaseQuantity,
   unitFactor,
   type BusinessSettings,
@@ -31,6 +34,7 @@ import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { createNotification, dhakaDateOf } from '@shopmaster/db';
 import { NotificationService } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { couponTerms } from './coupons.service';
 import type {
   CreateReturnDto,
   CreateSaleDto,
@@ -73,6 +77,7 @@ export function serializeSale(sale: any) {
     'changeAmount',
     'returnedAmount',
     'loyaltyDiscountAmount',
+    'couponDiscountAmount',
   ] as const;
   const out = { ...sale };
   for (const key of money) out[key] = Number(sale[key] ?? 0).toFixed(2);
@@ -481,7 +486,9 @@ export class SalesService {
         displayQuantity =
           item.quantityDecimal ?? (item.quantity != null ? item.quantity / factor.factor : null);
         if (displayQuantity == null || displayQuantity <= 0) {
-          throw new BadRequestException(`quantityDecimal is required for weight product ${product.name}`);
+          throw new BadRequestException(
+            `quantityDecimal is required for weight product ${product.name}`,
+          );
         }
         quantity = toBaseQuantity(displayQuantity, displayUnit);
         if (quantity < 1) throw new BadRequestException(`Quantity too small for ${product.name}`);
@@ -520,6 +527,39 @@ export class SalesService {
     const subtotal = lines.reduce((s, l) => s + l.grossPoisha, 0);
     const lineDiscountTotal = lines.reduce((s, l) => s + l.discountPoisha, 0);
     const afterLineDiscount = subtotal - lineDiscountTotal;
+    // Coupon: computed on the subtotal from server-side coupon terms
+    // (client amount never trusted), capped by what remains after line
+    // discounts. Manual invoice discount and loyalty then apply to the
+    // remainder, so total discount can never exceed the subtotal.
+    // Owner-configured like group discount: no sale.discount permission
+    // needed to redeem a code the owner created.
+    let coupon: { id: string; code: string; discountPoisha: number } | null = null;
+    const couponCodeInput = dto.couponCode ? normalizeCouponCode(dto.couponCode) : '';
+    if (couponCodeInput) {
+      const row = await db.coupon.findFirst({ where: { code: couponCodeInput } });
+      if (!row) {
+        throw new UnprocessableEntityException({
+          message: COUPON_REJECT_MESSAGES.NOT_FOUND,
+          details: { reason: 'NOT_FOUND' },
+        });
+      }
+      const evaluated = evaluateCoupon(couponTerms(row), subtotal);
+      if (!evaluated.ok) {
+        throw new UnprocessableEntityException({
+          message:
+            evaluated.reason === 'MIN_SUBTOTAL' && row.minSubtotal != null
+              ? `Coupon needs a minimum subtotal of Tk ${Number(row.minSubtotal).toFixed(2)}`
+              : COUPON_REJECT_MESSAGES[evaluated.reason],
+          details: { reason: evaluated.reason },
+        });
+      }
+      coupon = {
+        id: row.id,
+        code: row.code,
+        discountPoisha: Math.min(evaluated.discountPoisha, afterLineDiscount),
+      };
+    }
+    const afterCoupon = afterLineDiscount - (coupon?.discountPoisha ?? 0);
     // Phase 10 CRM: customer-group discount auto-applies as the invoice
     // discount only when the cashier sent no explicit invoice discount.
     // It is owner-configured (group setup), so no sale.discount permission
@@ -532,8 +572,8 @@ export class SalesService {
         : 0;
     const invoiceDiscount =
       dto.invoiceDiscountAmount != null
-        ? Math.min(poishaOf(dto.invoiceDiscountAmount), afterLineDiscount)
-        : pctOf(afterLineDiscount, dto.invoiceDiscountPercent ?? groupDiscountPercent);
+        ? Math.min(poishaOf(dto.invoiceDiscountAmount), afterCoupon)
+        : pctOf(afterCoupon, dto.invoiceDiscountPercent ?? groupDiscountPercent);
     // Loyalty redeem: points -> discount, capped by balance + remaining
     // amount. Included in discountAmount; tracked separately on the sale.
     const redeemRequested = dto.loyaltyPointsToRedeem ?? 0;
@@ -546,10 +586,11 @@ export class SalesService {
     const loyalty = loyaltyRedeem(
       redeemRequested,
       customer?.loyaltyPoints ?? 0,
-      afterLineDiscount - invoiceDiscount,
+      afterCoupon - invoiceDiscount,
       settings,
     );
-    const discountAmount = lineDiscountTotal + invoiceDiscount + loyalty.discountPoisha;
+    const discountAmount =
+      lineDiscountTotal + (coupon?.discountPoisha ?? 0) + invoiceDiscount + loyalty.discountPoisha;
     const taxable = subtotal - discountAmount;
     const taxAmount = pctOf(taxable, taxRatePercent);
     const total = taxable + taxAmount;
@@ -677,6 +718,49 @@ export class SalesService {
           });
         }
 
+        // Coupon redemption: lock the coupon row and re-evaluate against
+        // the locked usedCount/terms so concurrent checkouts cannot
+        // exceed the usage limit; increment atomically with the sale.
+        if (coupon) {
+          const rows = await tx.$queryRaw<
+            {
+              id: string;
+              code: string;
+              type: 'PERCENT' | 'FIXED';
+              value: string;
+              minSubtotal: string | null;
+              maxDiscount: string | null;
+              startsAt: Date | null;
+              endsAt: Date | null;
+              usageLimit: number | null;
+              usedCount: number;
+              active: boolean;
+            }[]
+          >`SELECT "id","code","type","value"::text AS "value","minSubtotal"::text AS "minSubtotal","maxDiscount"::text AS "maxDiscount","startsAt","endsAt","usageLimit","usedCount","active"
+            FROM "Coupon" WHERE "id" = ${coupon.id} AND "tenantId" = ${user.tenantId} FOR UPDATE`;
+          const lockedCoupon = rows[0];
+          if (!lockedCoupon) {
+            throw new UnprocessableEntityException({
+              message: COUPON_REJECT_MESSAGES.NOT_FOUND,
+              details: { reason: 'NOT_FOUND' },
+            });
+          }
+          const rechecked = evaluateCoupon(couponTerms(lockedCoupon), subtotal);
+          if (!rechecked.ok) {
+            throw new UnprocessableEntityException({
+              message: COUPON_REJECT_MESSAGES[rechecked.reason],
+              details: { reason: rechecked.reason },
+            });
+          }
+          if (Math.min(rechecked.discountPoisha, afterLineDiscount) !== coupon.discountPoisha) {
+            throw new ConflictException('Coupon terms changed during checkout, please retry');
+          }
+          await tx.coupon.update({
+            where: { id: coupon.id },
+            data: { usedCount: lockedCoupon.usedCount + 1 },
+          });
+        }
+
         // Atomic branch stock deduction (sorted locks = no deadlock).
         const movements: {
           productId: string;
@@ -756,6 +840,9 @@ export class SalesService {
             loyaltyPointsEarned: loyaltyEarned,
             loyaltyPointsRedeemed: loyalty.points,
             loyaltyDiscountAmount: dec(loyalty.discountPoisha),
+            couponId: coupon?.id ?? null,
+            couponCode: coupon?.code ?? null,
+            couponDiscountAmount: dec(coupon?.discountPoisha ?? 0),
             taxRatePercent: taxRatePercent.toFixed(2),
             note: dto.note?.trim() || null,
             idempotencyKey,
@@ -776,14 +863,13 @@ export class SalesService {
                 displayQuantity: l.displayQuantity != null ? String(l.displayQuantity) : null,
                 displayUnit: l.displayUnit,
                 costTotalPoisha: l.costTotalPoisha,
-                batchAllocations: (
-                  lines.findIndex(
-                    (x) => x.product.id === l.product.id && x.variantId === l.variantId,
-                  ) === lineIndex
-                    ? (movements.find(
-                        (m) => m.productId === l.product.id && m.variantId === l.variantId,
-                      )?.batchAllocations ?? [])
-                    : []) as never,
+                batchAllocations: (lines.findIndex(
+                  (x) => x.product.id === l.product.id && x.variantId === l.variantId,
+                ) === lineIndex
+                  ? (movements.find(
+                      (m) => m.productId === l.product.id && m.variantId === l.variantId,
+                    )?.batchAllocations ?? [])
+                  : []) as never,
                 serialNos: l.serialNos as never,
                 unitPrice: dec(l.unitPricePoisha),
                 costPrice: dec(l.costPricePoisha),
@@ -909,13 +995,15 @@ export class SalesService {
               ...(loyalty.points > 0 || loyaltyEarned > 0
                 ? { loyaltyRedeemed: loyalty.points, loyaltyEarned }
                 : {}),
+              ...(coupon
+                ? { couponCode: coupon.code, couponDiscount: dec(coupon.discountPoisha) }
+                : {}),
               items: lines.length,
               ...(options.offlineMeta
                 ? {
                     offline: true,
                     deviceId: options.offlineMeta.deviceId ?? null,
-                    clientCreatedAt:
-                      options.offlineMeta.clientCreatedAt?.toISOString() ?? null,
+                    clientCreatedAt: options.offlineMeta.clientCreatedAt?.toISOString() ?? null,
                     supersedesKey: options.offlineMeta.supersedesKey ?? null,
                     forceOversell: options.offlineMeta.forceOversell === true,
                     forceReason: options.offlineMeta.forceReason ?? null,
@@ -924,6 +1012,23 @@ export class SalesService {
             },
           },
         });
+        if (coupon) {
+          await tx.auditLog.create({
+            data: {
+              tenantId: user.tenantId,
+              actorUserId: user.userId,
+              action: 'coupon.redeem',
+              entityType: 'Coupon',
+              entityId: coupon.id,
+              metadata: {
+                code: coupon.code,
+                invoiceNo,
+                saleId: sale.id,
+                discount: dec(coupon.discountPoisha),
+              },
+            },
+          });
+        }
         // Phase 14: forced oversell gets its own audit row in the SAME
         // transaction as the sale, with the manager's reason.
         if (options.offlineMeta?.forceOversell) {
@@ -1059,7 +1164,15 @@ export class SalesService {
       if (!locked[0]) throw new NotFoundException('Sale not found');
       const sale = await tx.sale.findFirst({
         where: { id: saleId, tenantId: user.tenantId },
-        include: { items: { include: { product: { select: { trackStock: true, name: true, trackBatchExpiry: true, trackSerial: true } } } } },
+        include: {
+          items: {
+            include: {
+              product: {
+                select: { trackStock: true, name: true, trackBatchExpiry: true, trackSerial: true },
+              },
+            },
+          },
+        },
       });
       if (!sale || sale.deletedAt) throw new NotFoundException('Sale not found');
       await this.branchAccess.assertBranchAccess(user, sale.branchId);
@@ -1306,7 +1419,11 @@ export class SalesService {
       const sale = await tx.sale.findFirst({
         where: { id: saleId, tenantId: user.tenantId },
         include: {
-          items: { include: { product: { select: { trackStock: true, trackBatchExpiry: true, trackSerial: true } } } },
+          items: {
+            include: {
+              product: { select: { trackStock: true, trackBatchExpiry: true, trackSerial: true } },
+            },
+          },
           payments: { where: { direction: 'IN' } },
         },
       });
@@ -1416,6 +1533,12 @@ export class SalesService {
           });
         }
       }
+      // Coupon usage returns to the pool (floor 0) when its sale voids.
+      if (sale.couponId) {
+        await tx.$executeRaw`
+          UPDATE "Coupon" SET "usedCount" = GREATEST(0, "usedCount" - 1), "updatedAt" = now()
+          WHERE "id" = ${sale.couponId} AND "tenantId" = ${user.tenantId}`;
+      }
       await tx.sale.update({
         where: { id: sale.id },
         data: { status: 'CANCELLED', paymentStatus: 'REFUNDED', dueAmount: '0.00' },
@@ -1431,7 +1554,11 @@ export class SalesService {
           action: 'sale.void',
           entityType: 'Sale',
           entityId: sale.id,
-          metadata: { invoiceNo: sale.invoiceNo, total: Number(sale.totalAmount).toFixed(2) },
+          metadata: {
+            invoiceNo: sale.invoiceNo,
+            total: Number(sale.totalAmount).toFixed(2),
+            ...(sale.couponCode ? { couponCode: sale.couponCode } : {}),
+          },
         },
       });
     });

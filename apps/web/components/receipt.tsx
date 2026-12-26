@@ -83,6 +83,12 @@ function ThermalReceipt({ sale, widthMm }: { sale: SaleDetail; widthMm: 58 | 80 
       {Number(sale.returnedAmount) > 0 ? (
         <Row label="Returned" value={taka(sale.returnedAmount)} />
       ) : null}
+      {sale.couponCode && Number(sale.couponDiscountAmount ?? 0) > 0 ? (
+        <Row
+          label={`Coupon (${sale.couponCode})`}
+          value={`-${taka(sale.couponDiscountAmount ?? 0)}`}
+        />
+      ) : null}
       {(sale.loyaltyPointsRedeemed ?? 0) > 0 ? (
         <Row
           label={`Loyalty redeemed (${sale.loyaltyPointsRedeemed} pts)`}
@@ -166,6 +172,12 @@ function A4Invoice({ sale }: { sale: SaleDetail }) {
         <Row label="Subtotal" value={taka(sale.subtotal)} />
         {Number(sale.discountAmount) > 0 ? (
           <Row label="Discount" value={`-${taka(sale.discountAmount)}`} />
+        ) : null}
+        {sale.couponCode && Number(sale.couponDiscountAmount ?? 0) > 0 ? (
+          <Row
+            label={`Coupon (${sale.couponCode})`}
+            value={`-${taka(sale.couponDiscountAmount ?? 0)}`}
+          />
         ) : null}
         {Number(sale.taxAmount) > 0 ? (
           <Row label={`VAT (${sale.taxRatePercent}%)`} value={taka(sale.taxAmount)} />

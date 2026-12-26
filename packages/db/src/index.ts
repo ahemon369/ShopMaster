@@ -89,6 +89,8 @@ export const TENANT_OWNED_MODELS = [
   'NotificationPreference',
   // Warranty claim tracking
   'WarrantyClaim',
+  // POS coupons
+  'Coupon',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

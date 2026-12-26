@@ -26,6 +26,8 @@ export interface OfflineSalePayload {
   invoiceDiscountPercent?: number;
   invoiceDiscountAmount?: number;
   loyaltyPointsToRedeem?: number;
+  /** Coupon verified online before queueing; server re-validates at sync. */
+  couponCode?: string;
   taxRatePercent?: number;
   payments: { method: string; amount: number; reference?: string }[];
   idempotencyKey: string;
@@ -94,13 +96,7 @@ export interface PosSnapshot {
   customers: SnapshotCustomer[];
 }
 
-export type OutboxStatus =
-  | 'PENDING'
-  | 'SYNCING'
-  | 'CONFLICT'
-  | 'FAILED'
-  | 'SYNCED'
-  | 'DISCARDED';
+export type OutboxStatus = 'PENDING' | 'SYNCING' | 'CONFLICT' | 'FAILED' | 'SYNCED' | 'DISCARDED';
 
 export interface ConflictDetail {
   productId: string;
