@@ -104,6 +104,9 @@ export const TENANT_OWNED_MODELS = [
   // Installment (kisti) plans
   'InstallmentPlan',
   'InstallmentSchedule',
+  // Delivery challans
+  'DeliveryChallan',
+  'DeliveryChallanItem',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

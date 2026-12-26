@@ -20,6 +20,13 @@ import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { CurrentUser, RequirePermissions } from '../../common/auth/decorators';
 import { JwtAuthGuard, PermissionsGuard } from '../../common/auth/guards';
 import { CreateCouponDto, UpdateCouponDto, ValidateCouponDto } from './coupons.dto';
+import {
+  CreateChallanDto,
+  ListChallansQueryDto,
+  UpdateChallanDto,
+  UpdateChallanStatusDto,
+} from './challans.dto';
+import { ChallansService } from './challans.service';
 import { CouponsService } from './coupons.service';
 import { CustomersService } from './customers.service';
 import {
@@ -482,6 +489,69 @@ export class InstallmentsController {
   }
 }
 
+@ApiTags('challans')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller({ path: 'challans', version: '1' })
+export class ChallansController {
+  constructor(private readonly challans: ChallansService) {}
+
+  @Get()
+  @RequirePermissions('sale.view')
+  @ApiOperation({ summary: 'Delivery challans (status/branch filter, search, paging)' })
+  list(@CurrentUser() user: AuthenticatedUser, @Query() query: ListChallansQueryDto) {
+    return this.challans.list(user, query);
+  }
+
+  @Post()
+  @RequirePermissions('sale.create')
+  @ApiOperation({
+    summary:
+      'Create delivery challan CH-000001: manual items or prefill from linked sale (saleId). Document only — no money/stock movement.',
+  })
+  create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateChallanDto) {
+    return this.challans.create(user, dto);
+  }
+
+  @Get(':id')
+  @RequirePermissions('sale.view')
+  @ApiOperation({ summary: 'Challan detail + business block for printing' })
+  get(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.challans.get(user, id);
+  }
+
+  @Patch(':id')
+  @RequirePermissions('sale.create')
+  @ApiOperation({ summary: 'Edit draft challan (dispatched challans are locked)' })
+  update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateChallanDto,
+  ) {
+    return this.challans.update(user, id, dto);
+  }
+
+  @Patch(':id/status')
+  @RequirePermissions('sale.create')
+  @ApiOperation({
+    summary: 'Move challan DRAFT→DISPATCHED→DELIVERED/RETURNED (or CANCELLED); stamps times',
+  })
+  setStatus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateChallanStatusDto,
+  ) {
+    return this.challans.setStatus(user, id, dto);
+  }
+
+  @Delete(':id')
+  @RequirePermissions('sale.create')
+  @ApiOperation({ summary: 'Delete draft/cancelled challan (soft)' })
+  remove(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.challans.remove(user, id);
+  }
+}
+
 @Module({
   controllers: [
     PosController,
@@ -491,6 +561,7 @@ export class InstallmentsController {
     CouponsController,
     QuotationsController,
     InstallmentsController,
+    ChallansController,
   ],
   providers: [
     SalesService,
@@ -500,6 +571,7 @@ export class InstallmentsController {
     CouponsService,
     QuotationsService,
     InstallmentsService,
+    ChallansService,
   ],
   exports: [SalesService],
 })

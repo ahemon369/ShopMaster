@@ -131,6 +131,8 @@ model Tenant {
   quotationItems            QuotationItem[]
   installmentPlans          InstallmentPlan[]
   installmentSchedules      InstallmentSchedule[]
+  deliveryChallans          DeliveryChallan[]
+  deliveryChallanItems      DeliveryChallanItem[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -224,6 +226,7 @@ model Membership {
   dayClosingsClosed DayClosing[]       @relation("DayClosingClosedBy")
   quotationsCreated Quotation[]        @relation("QuotationCreatedBy")
   installmentPlansCreated InstallmentPlan[] @relation("InstallmentPlanCreatedBy")
+  challansCreated         DeliveryChallan[] @relation("ChallanCreatedBy")
   employeeRecord    Employee?
 
   @@unique([tenantId, userId])
@@ -267,6 +270,7 @@ model Branch {
   dayClosings            DayClosing[]
   quotations             Quotation[]
   installmentPlans       InstallmentPlan[]
+  deliveryChallans       DeliveryChallan[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -476,6 +480,7 @@ model Product {
   serialUnits          SerialUnit[]
   restaurantOrderItems RestaurantOrderItem[]
   quotationItems       QuotationItem[]
+  challanItems         DeliveryChallanItem[]
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
@@ -760,6 +765,7 @@ model ProductVariant {
   serialUnits          SerialUnit[]
   restaurantOrderItems RestaurantOrderItem[]
   quotationItems       QuotationItem[]
+  challanItems         DeliveryChallanItem[]
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
@@ -859,6 +865,7 @@ model Customer {
   dueReminderLogs DueReminderLog[]
   quotations      Quotation[]
   installmentPlans InstallmentPlan[]
+  deliveryChallans DeliveryChallan[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -961,6 +968,7 @@ model Sale {
   returns                SaleReturn[]
   convertedFromQuotation Quotation?   @relation("QuotationConvertedSale")
   installmentPlans       InstallmentPlan[]
+  deliveryChallans       DeliveryChallan[]
 
   @@unique([tenantId, invoiceNo])
   @@unique([tenantId, idempotencyKey])
@@ -1202,6 +1210,85 @@ model InstallmentSchedule {
   @@unique([planId, sequence])
   @@index([tenantId, planId])
   @@index([tenantId, dueDate, status])
+}
+
+
+enum ChallanStatus {
+  DRAFT
+  DISPATCHED
+  DELIVERED
+  RETURNED
+  CANCELLED
+}
+
+/// Delivery challan / delivery note: goods-out document for a delivery
+/// (with or without a linked sale/invoice). Document only — creating or
+/// dispatching a challan moves NO money and NO stock; stock/money move
+/// through the linked Sale (POS) or inventory adjustments. CH-000001
+/// per tenant (TenantCounter).
+model DeliveryChallan {
+  id                    String        @id @default(cuid())
+  tenantId              String
+  branchId              String
+  customerId            String?
+  /// Snapshot so a challan for a walk-in / not-yet-customer still prints.
+  customerName          String?
+  customerPhone         String?
+  /// Optional linked sale/invoice this delivery belongs to.
+  saleId                String?
+  number                String
+  status                ChallanStatus @default(DRAFT)
+  deliveryAddress       String?
+  vehicle               String?
+  driverName            String?
+  driverPhone           String?
+  note                  String?
+  dispatchedAt          DateTime?
+  deliveredAt           DateTime?
+  returnedAt            DateTime?
+  /// Name of the person who received the goods (signature on print).
+  receivedBy            String?
+  createdByMembershipId String?
+  deletedAt             DateTime?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  tenant    Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch    Branch                @relation(fields: [branchId], references: [id])
+  customer  Customer?             @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  sale      Sale?                 @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  createdBy Membership?           @relation("ChallanCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+  items     DeliveryChallanItem[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, branchId, createdAt])
+  @@index([tenantId, customerId])
+  @@index([tenantId, saleId])
+  @@index([tenantId, deletedAt])
+}
+
+model DeliveryChallanItem {
+  id         String   @id @default(cuid())
+  tenantId   String
+  challanId  String
+  /// Null = custom/free-text line (unlisted item, bundle, service).
+  productId  String?
+  variantId  String?
+  name       String
+  quantity   Decimal  @db.Decimal(14, 3)
+  /// Display unit label snapshot (pcs/kg/box…), optional.
+  unitLabel  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  challan DeliveryChallan @relation(fields: [challanId], references: [id], onDelete: Cascade)
+  product Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, challanId])
+  @@index([tenantId, productId])
 }
 
 model Purchase {

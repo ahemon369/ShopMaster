@@ -591,6 +591,28 @@ export const api = {
       { method: 'POST', body: JSON.stringify(input) },
       true,
     ),
+  challans: (params: { status?: string; branchId?: string; search?: string } = {}) => {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<{ items: DeliveryChallan[]; total: number }>(
+      `/challans?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  challan: (id: string) => request<DeliveryChallan>(`/challans/${id}`, { method: 'GET' }, true),
+  createChallan: (input: ChallanInput) =>
+    request<DeliveryChallan>('/challans', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateChallan: (id: string, input: ChallanInput) =>
+    request<DeliveryChallan>(`/challans/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  setChallanStatus: (id: string, status: string, receivedBy?: string) =>
+    request<DeliveryChallan>(
+      `/challans/${id}/status`,
+      { method: 'PATCH', body: JSON.stringify({ status, receivedBy }) },
+      true,
+    ),
+  deleteChallan: (id: string) =>
+    request<{ ok: true }>(`/challans/${id}`, { method: 'DELETE' }, true),
 
   customers: (search?: string, opts?: { groupId?: string; dueOnly?: boolean }) => {
     const qs = new URLSearchParams({ pageSize: '50' });
@@ -2130,6 +2152,70 @@ export interface QuotationInput {
   note?: string;
 }
 
+
+export interface DeliveryChallanItem {
+  id: string;
+  productId: string | null;
+  variantId: string | null;
+  name: string;
+  quantity: number;
+  unitLabel: string | null;
+}
+export interface DeliveryChallan {
+  id: string;
+  branchId: string;
+  customerId: string | null;
+  customerName: string | null;
+  customerPhone: string | null;
+  saleId: string | null;
+  number: string;
+  status: string;
+  deliveryAddress: string | null;
+  vehicle: string | null;
+  driverName: string | null;
+  driverPhone: string | null;
+  note: string | null;
+  dispatchedAt: string | null;
+  deliveredAt: string | null;
+  returnedAt: string | null;
+  receivedBy: string | null;
+  totalQuantity?: number;
+  createdAt: string;
+  items: DeliveryChallanItem[];
+  branch: { id: string; name: string; code: string; address: string | null; phone: string | null };
+  customer: { id: string; name: string; phone: string | null; address: string | null } | null;
+  sale: { id: string; invoiceNo: string; totalAmount: string; dueAmount: string } | null;
+  business?: {
+    id: string;
+    name: string;
+    logoUrl: string | null;
+    phone: string | null;
+    email: string | null;
+    addressLine: string | null;
+    city: string | null;
+    district: string | null;
+  };
+}
+export interface ChallanInput {
+  branchId?: string;
+  customerId?: string;
+  customerName?: string;
+  customerPhone?: string;
+  saleId?: string;
+  status?: string;
+  deliveryAddress?: string;
+  vehicle?: string;
+  driverName?: string;
+  driverPhone?: string;
+  items?: {
+    productId?: string;
+    variantId?: string;
+    name?: string;
+    quantity: number;
+    unitLabel?: string;
+  }[];
+  note?: string;
+}
 
 export interface InstallmentScheduleRow {
   id: string;
