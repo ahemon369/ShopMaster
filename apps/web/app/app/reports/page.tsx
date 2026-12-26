@@ -34,6 +34,47 @@ const PRESETS = [
 const selectClass =
   'flex h-9 rounded-md border border-input bg-background px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
+
+// API report titles/columns/summary keys are English; map for display in BN.
+const BN_TITLES: Record<string, string> = {
+  'Sales report (daily)': 'বিক্রি রিপোর্ট (দৈনিক)',
+  'Sales report (monthly)': 'বিক্রি রিপোর্ট (মাসিক)',
+  'Sales report (yearly)': 'বিক্রি রিপোর্ট (বার্ষিক)',
+  'VAT sales register': 'ভ্যাট বিক্রি রেজিস্টার',
+  'Profit and loss': 'লাভ ও ক্ষতি',
+  'Inventory valuation (current stock)': 'মজুদের মূল্যায়ন (বর্তমান মজুদ)',
+  'Stock movement': 'মজুদ চলাচল',
+  'Purchase report': 'ক্রয় রিপোর্ট',
+  'Customer report': 'ক্রেতা রিপোর্ট',
+  'Supplier report': 'সরবরাহকারী রিপোর্ট',
+  'Employee report': 'কর্মচারী রিপোর্ট',
+};
+const BN_COLUMNS: Record<string, string> = {
+  period: 'সময়কাল', sales: 'বিক্রি (৳)', revenue: 'আয় (৳)', orders: 'অর্ডার',
+  cogs: 'পণ্যের খরচ (৳)', grossProfit: 'মোট লাভ (৳)', date: 'তারিখ', invoiceNo: 'ইনভয়েস',
+  customer: 'ক্রেতা', taxable: 'করযোগ্য (৳)', vatRatePercent: 'ভ্যাট %', vat: 'ভ্যাট (৳)',
+  total: 'সর্বমোট (৳)', returned: 'ফেরত (৳)', item: 'খাত', current: 'চলতি সময় (৳)',
+  previous: 'আগের সময় (৳)', category: 'ক্যাটাগরি', units: 'পরিমাণ', costValue: 'ক্রয়মূল্য (৳)',
+  retailValue: 'খুচরা মূল্য (৳)', margin: 'মার্জিন (৳)', type: 'ধরন', product: 'পণ্য',
+  location: 'অবস্থান', quantityDelta: 'পরিমাণের পরিবর্তন', balanceAfter: 'পরের ব্যালেন্স',
+  valueAtCost: 'ক্রয়মূল্যে মূল্য (৳)', reason: 'কারণ', supplier: 'সরবরাহকারী',
+  purchasedValue: 'ক্রয়ের মূল্য (৳)', dueAmount: 'সময়কালে বাকি (৳)', currentBalance: 'বর্তমান ব্যালেন্স (৳)',
+  currentDue: 'বর্তমান বাকি (৳)', paidInRange: 'সময়কালে আদায় (৳)', salesOrders: 'বিক্রির অর্ডার',
+  salesValue: 'বিক্রির মূল্য (৳)', employee: 'কর্মচারী', designation: 'পদবি', phone: 'ফোন',
+  present: 'উপস্থিত', absent: 'অনুপস্থিত', late: 'দেরি', halfDay: 'অর্ধদিন', leave: 'ছুটি',
+  salaryPaid: 'বেতন দেওয়া (৳)', deductions: 'কর্তন (৳)', paid: 'পরিশোধ (৳)',
+  purchased: 'ক্রয় (৳)', branch: 'শাখা', group: 'গ্রুপ', activityCount: 'কার্যক্রম লগ',
+};
+const BN_SUMMARY: Record<string, string> = {
+  totalSales: 'মোট বিক্রি', totalRevenue: 'মোট আয়', totalOrders: 'মোট অর্ডার',
+  totalCogs: 'মোট পণ্যের খরচ', totalGrossProfit: 'মোট লাভ', avgBasket: 'গড় ঝুড়ি',
+  revenue: 'আয়', cogs: 'পণ্যের খরচ', grossProfit: 'মোট লাভ', expenses: 'খরচ',
+  netProfit: 'নিট লাভ', totalReceivable: 'মোট পাওনা', totalPayable: 'মোট দেনা',
+  purchasedValue: 'ক্রয়ের মূল্য', totalSalaryPaid: 'মোট বেতন দেওয়া',
+  totalCostValue: 'মোট ক্রয়মূল্য', totalRetailValue: 'মোট খুচরা মূল্য',
+  totalTaxable: 'মোট করযোগ্য', totalVat: 'মোট ভ্যাট', totalReturned: 'মোট ফেরত',
+};
+
 const labelize = (key: string) =>
   key
     .replace(/([A-Z])/g, ' $1')
@@ -41,7 +82,7 @@ const labelize = (key: string) =>
     .trim();
 
 export default function ReportsPage() {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const ready = useProtected();
   const branchId = useSessionStore((s) => s.branchId);
   const [report, setReport] = useState<string>('sales');
@@ -241,7 +282,7 @@ export default function ReportsPage() {
             id="report-print"
             className="rounded-xl border bg-card p-4 print:border-0 print:p-0 print:shadow-none"
           >
-            <h2 className="text-lg font-semibold">{table.title}</h2>
+            <h2 className="text-lg font-semibold">{lang === 'bn' ? BN_TITLES[table.title] ?? table.title : table.title}</h2>
             <p className="text-sm text-muted-foreground">
               {table.range.from} {t('reports.rangeTo')} {table.range.to} (Asia/Dhaka)
               {branchName ? ` · ${branchName}` : ` · ${t('reports.allBranches')}`}
@@ -250,7 +291,7 @@ export default function ReportsPage() {
             <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
               {Object.entries(table.summary).map(([key, value]) => (
                 <div key={key} className="rounded-lg bg-muted/50 px-3 py-2">
-                  <dt className="text-xs text-muted-foreground">{labelize(key)}</dt>
+                  <dt className="text-xs text-muted-foreground">{lang === 'bn' ? BN_SUMMARY[key] ?? labelize(key) : labelize(key)}</dt>
                   <dd className="text-base font-semibold">{value ?? '—'}</dd>
                 </div>
               ))}
@@ -289,7 +330,7 @@ export default function ReportsPage() {
                     <tr className="border-b text-left text-muted-foreground">
                       {table.columns.map((c) => (
                         <th key={c.key} className="px-2 py-2 font-medium">
-                          {c.label}
+                          {lang === 'bn' ? BN_COLUMNS[c.key] ?? c.label : c.label}
                         </th>
                       ))}
                     </tr>

@@ -17,6 +17,9 @@ const EVENT = 'shopmaster-lang-change';
 export const DICTIONARY = {
   en: {
     'nav.dashboard': 'Dashboard',
+    'nav.platformAdmin': 'Platform admin',
+    'nav.createBusiness': 'Create business',
+    'nav.collapse': 'Collapse',
     'nav.pos': 'POS',
     'nav.sales': 'Sales',
     'nav.customers': 'Customers & baki',
@@ -1213,6 +1216,9 @@ export const DICTIONARY = {
   },
   bn: {
     'nav.dashboard': 'ড্যাশবোর্ড',
+    'nav.platformAdmin': 'প্ল্যাটফর্ম অ্যাডমিন',
+    'nav.createBusiness': 'ব্যবসা তৈরি করুন',
+    'nav.collapse': 'সংকুচিত করুন',
     'nav.pos': 'পিওএস (বিক্রি)',
     'nav.sales': 'বিক্রি',
     'nav.customers': 'ক্রেতা ও বাকি',

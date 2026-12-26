@@ -31,7 +31,7 @@ interface Line {
 const STATUSES = ['DRAFT', 'ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CANCELLED'];
 
 export default function PurchasesPage() {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const statusLabel = (status: string) =>
     status === 'DRAFT'
       ? t('purchases.statusDraft')
@@ -335,7 +335,7 @@ export default function PurchasesPage() {
                   <ul className="divide-y text-sm">
                     {report.data.aging.map((b) => (
                       <li key={b.bucket} className="flex gap-2 py-2">
-                        <span className="flex-1">{b.label}</span>
+                        <span className="flex-1">{lang === 'bn' ? ({ current: 'চলতি (০ দিন)', '1-30': '১–৩০ দিন', '31-60': '৩১–৬০ দিন', '61-90': '৬১–৯০ দিন', '90+': '৯০+ দিন' } as Record<string,string>)[b.bucket] ?? b.label : b.label}</span>
                         <span className="text-muted-foreground">{b.count} {t('purchases.poSuffix')}</span>
                         <span className={Number(b.amount) > 0 ? 'font-medium' : ''}>
                           {taka(b.amount)}

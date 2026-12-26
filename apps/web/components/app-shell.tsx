@@ -359,7 +359,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {user.isSuperAdmin && (
           <Link
             href="/admin"
-            title={collapsed ? 'Platform admin' : undefined}
+            title={collapsed ? t('nav.platformAdmin') : undefined}
             className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
               pathname.startsWith('/admin')
                 ? 'bg-primary/10 font-medium text-primary'
@@ -367,16 +367,16 @@ export function AppShell({ children }: { children: ReactNode }) {
             } ${collapsed ? 'justify-center px-0' : ''}`}
           >
             <ShieldCheck className="h-[18px] w-[18px] shrink-0" aria-hidden />
-            {!collapsed && <span className="truncate">Platform admin</span>}
+            {!collapsed && <span className="truncate">{t('nav.platformAdmin')}</span>}
           </Link>
         )}
       </nav>
 
       <div className="space-y-2 border-t p-3">
         <Button asChild variant="outline" size="sm" className="w-full">
-          <Link href="/onboarding" title="Create business">
+          <Link href="/onboarding" title={t('nav.createBusiness')}>
             <Plus className="h-4 w-4 shrink-0" aria-hidden />
-            {!collapsed && <span className="ml-1">Create business</span>}
+            {!collapsed && <span className="ml-1">{t('nav.createBusiness')}</span>}
           </Link>
         </Button>
         <button
@@ -389,7 +389,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <ChevronsRight className="h-4 w-4" aria-hidden />
           ) : (
             <>
-              <ChevronsLeft className="h-4 w-4" aria-hidden /> Collapse
+              <ChevronsLeft className="h-4 w-4" aria-hidden /> {t('nav.collapse')}
             </>
           )}
         </button>
