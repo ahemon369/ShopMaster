@@ -24,6 +24,14 @@ import { CouponsService } from './coupons.service';
 import { CustomersService } from './customers.service';
 import { OfflinePosService } from './offline-pos.service';
 import {
+  ConvertQuotationDto,
+  CreateQuotationDto,
+  ListQuotationsQueryDto,
+  UpdateQuotationDto,
+  UpdateQuotationStatusDto,
+} from './quotations.dto';
+import { QuotationsService } from './quotations.service';
+import {
   CollectDueDto,
   CreateCustomerDto,
   CreateCustomerGroupDto,
@@ -330,6 +338,81 @@ export class CouponsController {
   }
 }
 
+@ApiTags('quotations')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller({ path: 'quotations', version: '1' })
+export class QuotationsController {
+  constructor(private readonly quotations: QuotationsService) {}
+
+  @Get()
+  @RequirePermissions('sale.view')
+  @ApiOperation({ summary: 'Quotations (status filter is expiry-aware, search, paging)' })
+  list(@CurrentUser() user: AuthenticatedUser, @Query() query: ListQuotationsQueryDto) {
+    return this.quotations.list(user, query);
+  }
+
+  @Post()
+  @RequirePermissions('sale.create')
+  @ApiOperation({
+    summary:
+      'Create quotation QT-000001: server-computed totals (poisha), product or custom lines, no stock/money movement',
+  })
+  create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateQuotationDto) {
+    return this.quotations.create(user, dto);
+  }
+
+  @Get(':id')
+  @RequirePermissions('sale.view')
+  @ApiOperation({ summary: 'Quotation detail + business block for printing' })
+  get(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.quotations.get(user, id);
+  }
+
+  @Patch(':id')
+  @RequirePermissions('sale.create')
+  @ApiOperation({ summary: 'Edit quotation (not after conversion); totals recomputed' })
+  update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateQuotationDto,
+  ) {
+    return this.quotations.update(user, id, dto);
+  }
+
+  @Patch(':id/status')
+  @RequirePermissions('sale.create')
+  @ApiOperation({ summary: 'Set quotation status DRAFT/SENT/ACCEPTED/REJECTED/EXPIRED' })
+  setStatus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateQuotationStatusDto,
+  ) {
+    return this.quotations.setStatus(user, id, dto);
+  }
+
+  @Delete(':id')
+  @RequirePermissions('sale.create')
+  @ApiOperation({ summary: 'Delete quotation (soft; converted quotes are kept)' })
+  remove(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.quotations.remove(user, id);
+  }
+
+  @Post(':id/convert')
+  @RequirePermissions('sale.create')
+  @ApiOperation({
+    summary:
+      'Convert to a real sale via POS create path at quoted prices (stock deduction, payments or full due). Double conversion is rejected.',
+  })
+  convert(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: ConvertQuotationDto,
+  ) {
+    return this.quotations.convert(user, id, dto);
+  }
+}
+
 @Module({
   controllers: [
     PosController,
@@ -337,6 +420,7 @@ export class CouponsController {
     CustomersController,
     CustomerGroupsController,
     CouponsController,
+    QuotationsController,
   ],
   providers: [
     SalesService,
@@ -344,6 +428,7 @@ export class CouponsController {
     OfflinePosService,
     BranchAccessService,
     CouponsService,
+    QuotationsService,
   ],
   exports: [SalesService],
 })

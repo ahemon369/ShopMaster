@@ -154,6 +154,14 @@ export interface CreateSaleOptions {
    * lines still require real in-stock serials. */
   allowOversellOverride?: boolean;
   /** Offline provenance recorded on the Sale row + audit metadata. */
+  /** Quotation conversion: server-only quoted prices (never from client
+   * DTO) so the sale total matches the accepted quote exactly. Arrays
+   * align with dto.items order. */
+  quotationPricing?: {
+    unitPricePoisha: number[];
+    lineDiscountPoisha: number[];
+    invoiceDiscountPoisha: number;
+  };
   offlineMeta?: {
     deviceId?: string;
     clientCreatedAt?: Date;
@@ -388,7 +396,7 @@ export class SalesService {
       (dto.invoiceDiscountPercent ?? 0) > 0 ||
       (dto.invoiceDiscountAmount ?? 0) > 0 ||
       dto.items.some((i) => (i.discountPercent ?? 0) > 0);
-    if (hasDiscount && !user.permissions.includes('sale.discount')) {
+    if (hasDiscount && !options.quotationPricing && !user.permissions.includes('sale.discount')) {
       throw new ForbiddenException('You do not have permission to give discounts');
     }
     // Phase 8: wholesale pricing is a discount-class privilege.
@@ -457,7 +465,7 @@ export class SalesService {
     const taxRatePercent = dto.taxRatePercent ?? settings.taxRatePercent;
 
     // ---- Server-side pricing (integer poisha) ----
-    const lines = dto.items.map((item) => {
+    const lines = dto.items.map((item, itemIndex) => {
       const product = productById.get(item.productId)!;
       const priceType = item.priceType ?? 'RETAIL';
       let retailPoisha = product.salePricePoisha;
@@ -488,7 +496,8 @@ export class SalesService {
       }
       // Wholesale chain: variant wholesale ?? product wholesale ?? retail.
       const unitPricePoisha =
-        priceType === 'WHOLESALE' ? (wholesalePoisha ?? retailPoisha) : retailPoisha;
+        options.quotationPricing?.unitPricePoisha[itemIndex] ??
+        (priceType === 'WHOLESALE' ? (wholesalePoisha ?? retailPoisha) : retailPoisha);
       // Phase 11 weight lines: quantity stored in integer base units
       // (g/ml), price is per display unit (kg/litre); money from the
       // exact display quantity, rounded to poisha once.
@@ -523,7 +532,11 @@ export class SalesService {
         gross = unitPricePoisha * quantity;
         costTotalPoisha = costPricePoisha * quantity;
       }
-      const lineDiscount = pctOf(gross, item.discountPercent ?? 0);
+      const lineDiscount = Math.min(
+        gross,
+        options.quotationPricing?.lineDiscountPoisha[itemIndex] ??
+          pctOf(gross, item.discountPercent ?? 0),
+      );
       return {
         product,
         variantId: item.variantId ?? null,
@@ -589,9 +602,11 @@ export class SalesService {
         ? Number(customer.group.discountPercent ?? 0)
         : 0;
     const invoiceDiscount =
-      dto.invoiceDiscountAmount != null
-        ? Math.min(poishaOf(dto.invoiceDiscountAmount), afterCoupon)
-        : pctOf(afterCoupon, dto.invoiceDiscountPercent ?? groupDiscountPercent);
+      options.quotationPricing != null
+        ? Math.min(options.quotationPricing.invoiceDiscountPoisha, afterCoupon)
+        : dto.invoiceDiscountAmount != null
+          ? Math.min(poishaOf(dto.invoiceDiscountAmount), afterCoupon)
+          : pctOf(afterCoupon, dto.invoiceDiscountPercent ?? groupDiscountPercent);
     // Loyalty redeem: points -> discount, capped by balance + remaining
     // amount. Included in discountAmount; tracked separately on the sale.
     const redeemRequested = dto.loyaltyPointsToRedeem ?? 0;

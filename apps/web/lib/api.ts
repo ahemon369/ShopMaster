@@ -563,6 +563,34 @@ export const api = {
     ),
   voidSale: (id: string) =>
     request<SaleDetail>(`/sales/${id}/void`, { method: 'POST', body: '{}' }, true),
+  quotations: (params: { status?: string; branchId?: string; search?: string } = {}) => {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<{ items: Quotation[]; total: number }>(
+      `/quotations?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  quotation: (id: string) => request<Quotation>(`/quotations/${id}`, { method: 'GET' }, true),
+  createQuotation: (input: QuotationInput) =>
+    request<Quotation>('/quotations', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateQuotation: (id: string, input: QuotationInput) =>
+    request<Quotation>(`/quotations/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  setQuotationStatus: (id: string, status: string) =>
+    request<Quotation>(
+      `/quotations/${id}/status`,
+      { method: 'PATCH', body: JSON.stringify({ status }) },
+      true,
+    ),
+  deleteQuotation: (id: string) =>
+    request<{ ok: true }>(`/quotations/${id}`, { method: 'DELETE' }, true),
+  convertQuotation: (id: string, input: { payments?: { method: string; amount: number }[] } = {}) =>
+    request<{ quotation: Quotation; sale: SaleDetail }>(
+      `/quotations/${id}/convert`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
 
   customers: (search?: string, opts?: { groupId?: string; dueOnly?: boolean }) => {
     const qs = new URLSearchParams({ pageSize: '50' });
@@ -2005,6 +2033,68 @@ export interface SaleListItem {
   customer: { id: string; name: string; phone: string | null } | null;
   branch: { id: string; name: string; code: string };
   _count: { items: number };
+}
+
+export interface QuotationItem {
+  id: string;
+  productId: string | null;
+  variantId: string | null;
+  name: string;
+  quantity: number;
+  unitPrice: string;
+  discountAmount: string;
+  lineTotal: string;
+}
+export interface Quotation {
+  id: string;
+  branchId: string;
+  customerId: string | null;
+  customerName: string | null;
+  customerPhone: string | null;
+  number: string;
+  status: string;
+  validUntil: string | null;
+  subtotal: string;
+  discountAmount: string;
+  taxRatePercent: number;
+  taxAmount: string;
+  totalAmount: string;
+  note: string | null;
+  convertedSaleId: string | null;
+  createdAt: string;
+  items: QuotationItem[];
+  branch: { id: string; name: string; code: string; address: string | null; phone: string | null };
+  customer: { id: string; name: string; phone: string | null; address: string | null } | null;
+  convertedSale: { id: string; invoiceNo: string; totalAmount: string; dueAmount: string } | null;
+  business?: {
+    id: string;
+    name: string;
+    logoUrl: string | null;
+    phone: string | null;
+    email: string | null;
+    addressLine: string | null;
+    city: string | null;
+    district: string | null;
+  };
+}
+export interface QuotationInput {
+  branchId: string;
+  customerId?: string;
+  customerName?: string;
+  customerPhone?: string;
+  status?: string;
+  validUntil?: string;
+  items: {
+    productId?: string;
+    variantId?: string;
+    name?: string;
+    quantity: number;
+    unitPrice?: number;
+    discountAmount?: number;
+  }[];
+  discountAmount?: number;
+  taxRatePercent?: number;
+  note?: string;
 }
 
 export interface CustomerGroup {

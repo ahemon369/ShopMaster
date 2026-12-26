@@ -127,6 +127,8 @@ model Tenant {
   warrantyClaims       WarrantyClaim[]
   coupons              Coupon[]
   dayClosings          DayClosing[]
+  quotations           Quotation[]
+  quotationItems       QuotationItem[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -218,6 +220,7 @@ model Membership {
   salaryCreated    SalaryPayment[]    @relation("SalaryCreatedBy")
   attendanceMarked Attendance[]       @relation("AttendanceMarkedBy")
   dayClosingsClosed DayClosing[]      @relation("DayClosingClosedBy")
+  quotationsCreated Quotation[]       @relation("QuotationCreatedBy")
   employeeRecord   Employee?
 
   @@unique([tenantId, userId])
@@ -259,6 +262,7 @@ model Branch {
   restaurantReservations RestaurantReservation[]
   warrantyClaims   WarrantyClaim[]
   dayClosings      DayClosing[]
+  quotations       Quotation[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -467,6 +471,7 @@ model Product {
   stockBatches    StockBatch[]
   serialUnits     SerialUnit[]
   restaurantOrderItems RestaurantOrderItem[]
+  quotationItems  QuotationItem[]
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
@@ -750,6 +755,7 @@ model ProductVariant {
   stockBatches    StockBatch[]
   serialUnits     SerialUnit[]
   restaurantOrderItems RestaurantOrderItem[]
+  quotationItems       QuotationItem[]
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
@@ -841,6 +847,7 @@ model Customer {
   payments Payment[]
   warrantyClaims WarrantyClaim[]
   dueReminderLogs DueReminderLog[]
+  quotations     Quotation[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -941,6 +948,7 @@ model Sale {
   payments Payment[]
   invoice  Invoice?
   returns  SaleReturn[]
+  convertedFromQuotation Quotation? @relation("QuotationConvertedSale")
 
   @@unique([tenantId, invoiceNo])
   @@unique([tenantId, idempotencyKey])
@@ -1031,6 +1039,84 @@ model Coupon {
   @@unique([tenantId, code])
   @@index([tenantId, active])
 }
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CONVERTED
+}
+
+/// Price quotation / estimate. No stock or money moves until conversion,
+/// which creates a real Sale through the POS create path (quoted unit
+/// prices honoured via a server-only pricing override). number is
+/// QT-000001 per tenant from TenantCounter key=QUOTATION.
+model Quotation {
+  id                  String          @id @default(cuid())
+  tenantId            String
+  branchId            String
+  customerId          String?
+  /// Snapshot so a quote for a walk-in / not-yet-customer still prints
+  /// and can be WhatsApp-shared; filled from the customer when linked.
+  customerName        String?
+  customerPhone       String?
+  number              String
+  status              QuotationStatus @default(DRAFT)
+  validUntil          DateTime?
+  subtotal            Decimal         @default(0) @db.Decimal(14, 2)
+  discountAmount      Decimal         @default(0) @db.Decimal(14, 2)
+  taxRatePercent      Decimal         @default(0) @db.Decimal(5, 2)
+  taxAmount           Decimal         @default(0) @db.Decimal(14, 2)
+  totalAmount         Decimal         @default(0) @db.Decimal(14, 2)
+  note                String?
+  convertedSaleId     String?         @unique
+  convertedAt         DateTime?
+  createdByMembershipId String?
+  deletedAt           DateTime?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch        Branch         @relation(fields: [branchId], references: [id])
+  customer      Customer?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  convertedSale Sale?          @relation("QuotationConvertedSale", fields: [convertedSaleId], references: [id], onDelete: SetNull)
+  createdBy     Membership?    @relation("QuotationCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+  items         QuotationItem[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, branchId, createdAt])
+  @@index([tenantId, customerId])
+  @@index([tenantId, deletedAt])
+}
+
+model QuotationItem {
+  id             String   @id @default(cuid())
+  tenantId       String
+  quotationId    String
+  /// Null = custom/free-text line (service, delivery, unlisted item).
+  /// Custom lines must be mapped to a product before conversion.
+  productId      String?
+  variantId      String?
+  name           String
+  quantity       Decimal  @db.Decimal(14, 3)
+  unitPrice      Decimal  @db.Decimal(14, 2)
+  discountAmount Decimal  @default(0) @db.Decimal(14, 2)
+  lineTotal      Decimal  @db.Decimal(14, 2)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  quotation Quotation       @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  product   Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variant   ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, quotationId])
+  @@index([tenantId, productId])
+}
+
 
 model Purchase {
   id                    String         @id @default(cuid())

@@ -98,6 +98,9 @@ export const TENANT_OWNED_MODELS = [
   'DueReminderLog',
   // Day closing / cash reconciliation
   'DayClosing',
+  // Quotation / estimate
+  'Quotation',
+  'QuotationItem',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([
