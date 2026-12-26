@@ -392,14 +392,14 @@ export default function AdminPage() {
 
   if (!ready || me.isLoading) {
     return (
-      <main className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
+      <main className="flex min-h-dvh items-center justify-center text-sm text-muted-foreground">
         Loading platform admin…
       </main>
     );
   }
   if (me.isError || !me.data) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-4 px-6 text-center">
         <p className="text-sm text-destructive">Could not load your account. Please login again.</p>
         <Button asChild>
           <Link href="/login">Go to login</Link>
@@ -409,7 +409,7 @@ export default function AdminPage() {
   }
   if (!isAdmin) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-4 px-6 text-center">
         <ShieldCheck className="h-10 w-10 text-muted-foreground" aria-hidden />
         <div>
           <h1 className="text-lg font-semibold">Platform admin only</h1>
@@ -460,7 +460,7 @@ export default function AdminPage() {
   }
 
   return (
-    <div className="min-h-screen bg-muted/30">
+    <div className="min-h-dvh bg-muted/30">
       <header className="sticky top-0 z-30 border-b bg-background/85 backdrop-blur">
         <div className="mx-auto flex min-h-16 w-full max-w-7xl flex-wrap items-center gap-3 px-4 py-2 sm:px-6">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">

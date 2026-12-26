@@ -59,7 +59,7 @@ import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
 const selectClass =
-  'flex h-9 max-w-[11rem] rounded-md border border-input bg-background px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-none';
+  'flex h-10 max-w-[10rem] rounded-md border border-input bg-background px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-none';
 
 type NavItem = { href: string; label: string; labelKey: I18nKey; icon: typeof LayoutDashboard; feature?: string };
 const NAV: NavItem[] = [
@@ -296,14 +296,14 @@ export function AppShell({ children }: { children: ReactNode }) {
     })();
   if (!ready || (!cachedSession && me.isLoading) || enteringCachedMode) {
     return (
-      <main className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
+      <main className="flex min-h-dvh items-center justify-center text-sm text-muted-foreground">
         Loading your shop…
       </main>
     );
   }
   if (!effectiveMe || (meAuthFailed && me.isError && !cachedSession)) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-4 px-6 text-center">
         <p className="text-sm text-destructive">Could not load your shop. Please login again.</p>
         <Button onClick={() => router.replace('/login')}>Go to login</Button>
       </main>
@@ -359,7 +359,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               key={item.href}
               href={item.href}
               title={collapsed ? t(item.labelKey) : undefined}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${
                 active
                   ? 'bg-primary/10 font-medium text-primary'
                   : 'text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -374,7 +374,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Link
             href="/admin"
             title={collapsed ? t('nav.platformAdmin') : undefined}
-            className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+            className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${
               pathname.startsWith('/admin')
                 ? 'bg-primary/10 font-medium text-primary'
                 : 'text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -412,7 +412,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 
   return (
-    <div className="min-h-screen bg-muted/30">
+    <div className="min-h-dvh bg-muted/30">
       {/* Desktop sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 hidden border-r bg-sidebar text-sidebar-foreground transition-[width] lg:block ${
@@ -430,7 +430,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             className="absolute inset-0 bg-black/50"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="absolute inset-y-0 left-0 w-72 bg-sidebar text-sidebar-foreground shadow-xl">
+          <aside className="absolute inset-y-0 left-0 w-[min(18rem,85vw)] bg-sidebar text-sidebar-foreground shadow-xl">
             {sidebar}
           </aside>
         </div>
@@ -447,8 +447,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <Menu className="h-5 w-5" aria-hidden />
             </button>
-            <div className="leading-tight lg:hidden">
-              <p className="font-semibold">{tenant.name}</p>
+            <div className="min-w-0 max-w-[9rem] leading-tight lg:hidden">
+              <p className="truncate font-semibold">{tenant.name}</p>
               <p className="text-xs text-muted-foreground">{roleLabel}</p>
             </div>
 
@@ -704,7 +704,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
         </header>
 
-        <main className="mx-auto w-full max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+        <main className="mx-auto w-full max-w-7xl space-y-6 px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-8">
           {cachedSession && (
             <section
               role="status"

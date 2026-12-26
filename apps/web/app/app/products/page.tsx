@@ -269,7 +269,7 @@ export default function ProductsPage() {
 
   if (!ready) {
     return (
-      <main className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
+      <main className="flex min-h-dvh items-center justify-center text-sm text-muted-foreground">
         {t('products.loadingProducts')}
       </main>
     );

@@ -267,13 +267,13 @@ export function SyncPanel({
   const visible = showLog ? entries : active;
 
   return (
-    <section className="space-y-3 rounded-xl border bg-card p-4" aria-label="Offline sync queue">
+    <section className="min-w-0 space-y-3 rounded-xl border bg-card p-4" aria-label="Offline sync queue">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-base font-semibold">{t('offlineReturn.queueTitle')}</h2>
         <span className="text-xs text-muted-foreground">
           {active.length} waiting · {log.length} in log
         </span>
-        <span className="ml-auto flex gap-2">
+        <span className="ml-auto flex flex-wrap justify-end gap-2">
           <Button
             type="button"
             size="sm"

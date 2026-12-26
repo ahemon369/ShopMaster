@@ -349,7 +349,7 @@ export default function AccountingPage() {
               </Button>
             ))}
           </div>
-          <span className="ml-auto flex items-end gap-2">
+          <span className="ml-auto flex max-w-full flex-wrap items-end gap-2">
             <span className="space-y-1">
               <Label htmlFor="acc-from">{t('accounting.from')}</Label>
               <Input id="acc-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />

@@ -484,7 +484,7 @@ function BillingContent() {
                 </button>
               ))}
             </div>
-            <label className="flex items-center gap-2 text-sm">
+            <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
               <span className="text-muted-foreground">{t('billing.payWith')}</span>
               <select
                 className={selectClass}

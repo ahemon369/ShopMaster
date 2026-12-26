@@ -981,9 +981,9 @@ export default function PosPage() {
           ) : null}
         </div>
 
-        <div className="grid gap-4 xl:grid-cols-[1.2fr_1fr]">
+        <div className="grid min-w-0 gap-4 xl:grid-cols-[1.2fr_1fr]">
           {/* ------------------------------------------------ search + cart */}
-          <section className="space-y-3 rounded-xl border bg-card p-4">
+          <section className="min-w-0 space-y-3 rounded-xl border bg-card p-4">
             <div className="flex flex-wrap items-center gap-3">
               <div
                 className="flex rounded-lg border p-0.5"
@@ -1016,7 +1016,7 @@ export default function PosPage() {
               </p>
             </div>
             <div className="flex gap-2">
-              <div className="relative flex-1">
+              <div className="relative min-w-0 flex-1">
                 <Search
                   className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
                   aria-hidden
@@ -1295,7 +1295,7 @@ export default function PosPage() {
           </section>
 
           {/* --------------------------------------------- customer + payment */}
-          <section className="space-y-4 rounded-xl border bg-card p-4">
+          <section className="min-w-0 space-y-4 rounded-xl border bg-card p-4">
             <div className="space-y-2">
               <Label>{t('pos.customer')}</Label>
               {customer ? (
@@ -1602,7 +1602,7 @@ export default function PosPage() {
 
             <div className="flex gap-2">
               <Button
-                className="h-12 flex-1 text-base"
+                className="h-12 min-w-0 flex-1 whitespace-normal text-base leading-tight"
                 disabled={
                   cart.length === 0 ||
                   !branchId ||

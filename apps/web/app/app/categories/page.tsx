@@ -64,7 +64,7 @@ export default function CategoriesPage() {
 
   if (!ready) {
     return (
-      <main className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
+      <main className="flex min-h-dvh items-center justify-center text-sm text-muted-foreground">
         {t('categories.loading')}
       </main>
     );

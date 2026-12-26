@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 
 export default function HomePage() {
   return (
-    <main className="mx-auto flex min-h-screen max-w-6xl flex-col items-center px-6">
+    <main className="mx-auto flex min-h-dvh max-w-6xl flex-col items-center px-6">
       <section className="flex flex-col items-center gap-6 pt-24 text-center">
         <div className="flex items-center gap-3">
           <Store className="h-10 w-10 text-primary" aria-hidden />

@@ -55,6 +55,19 @@
   }
   body {
     @apply bg-background text-foreground;
+    /* Never let a wide child (table, POS grid) scroll the whole page
+       sideways on phones; wide content scrolls inside its own box. */
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* iOS Safari auto-zooms when a focused field's font is < 16px.
+     Force 16px on small screens only; desktop keeps the compact size. */
+  @media (max-width: 639px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
   }
 }
 

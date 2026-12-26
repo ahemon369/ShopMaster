@@ -13,7 +13,12 @@ export const metadata: Metadata = {
     'Multi-tenant SaaS for managing grocery, pharmacy, fashion, electronics and general shops in Bangladesh. POS, inventory, baki ledger and reports — works offline.',
 };
 
-export const viewport: Viewport = { themeColor: '#0b7a55' };
+export const viewport: Viewport = {
+  themeColor: '#0b7a55',
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+};
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
