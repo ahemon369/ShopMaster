@@ -1439,7 +1439,8 @@ export class AccountingService {
           _sum: { currentBalance: true },
         }),
         db.branchStock.findMany({
-          where: { quantity: { not: 0 } },
+          // Archived products excluded, consistent with inventory valuation.
+          where: { quantity: { not: 0 }, product: { isActive: true, deletedAt: null } },
           select: {
             quantity: true,
             product: { select: { costPricePoisha: true } },
@@ -1447,7 +1448,7 @@ export class AccountingService {
           },
         }),
         db.warehouseStock.findMany({
-          where: { quantity: { not: 0 } },
+          where: { quantity: { not: 0 }, product: { isActive: true, deletedAt: null } },
           select: {
             quantity: true,
             product: { select: { costPricePoisha: true } },
