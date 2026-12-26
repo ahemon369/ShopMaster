@@ -217,10 +217,10 @@ export class ProductCsvService {
     const imageUrl = imageRaw ? assertHttpUrl(imageRaw) : undefined;
 
     // Duplicate detection: SKU first, then barcode (tenant-scoped).
-    let existing: { id: string } | null = null;
-    if (sku) existing = await db.product.findFirst({ where: { sku }, select: { id: true } });
+    let existing: { id: string; isActive: boolean } | null = null;
+    if (sku) existing = await db.product.findFirst({ where: { sku }, select: { id: true, isActive: true } });
     if (!existing && barcode) {
-      existing = await db.product.findFirst({ where: { barcode }, select: { id: true } });
+      existing = await db.product.findFirst({ where: { barcode }, select: { id: true, isActive: true } });
     }
     if (existing && mode === 'skip') return 'skipped';
 
@@ -233,10 +233,14 @@ export class ProductCsvService {
 
     if (existing) {
       // Update mode: only non-empty cells overwrite; opening stock is
-      // create-only and intentionally ignored here.
+      // create-only for active products. Archived matches are reactivated
+      // (importing a product means it should be sellable again) and their
+      // stock is topped up to openingStock, since archiving hid the lines.
+      const wasArchived = !existing.isActive;
       await db.product.updateMany({
         where: { id: existing.id },
         data: {
+          ...(wasArchived ? { isActive: true, deletedAt: null } : {}),
           name,
           ...(sku ? { sku } : {}),
           ...(barcode ? { barcode } : {}),
@@ -252,6 +256,48 @@ export class ProductCsvService {
           ...(imageUrl ? { imageUrl, images: [imageUrl] } : {}),
         },
       });
+      if (wasArchived && openingStock > 0 && trackStock !== false) {
+        const branchCode = get('branchCode');
+        const branch = branchCode
+          ? await db.branch.findFirst({
+              where: { code: branchCode, deletedAt: null },
+              select: { id: true },
+            })
+          : null;
+        if (branch) {
+          const line = await db.branchStock.findFirst({
+            where: { branchId: branch.id, productId: existing.id, variantId: null },
+            select: { quantity: true },
+          });
+          const delta = openingStock - (line?.quantity ?? 0);
+          if (delta !== 0) {
+            await this.prisma.db.$transaction(async (tx) => {
+              const { after } = await applyStockDelta(tx, {
+                tenantId: user.tenantId,
+                location: { branchId: branch.id },
+                productId: existing!.id,
+                variantId: null,
+                delta,
+                allowNegative: true,
+                label: name,
+              });
+              await tx.stockMovement.create({
+                data: {
+                  tenantId: user.tenantId,
+                  branchId: branch.id,
+                  productId: existing!.id,
+                  type: 'OPENING',
+                  quantityDelta: delta,
+                  balanceAfter: after,
+                  reason: 'Opening stock (CSV import reactivation)',
+                  referenceType: 'CSV_IMPORT',
+                  createdByMembershipId: user.membershipId,
+                },
+              });
+            });
+          }
+        }
+      }
       return 'updated';
     }
 
