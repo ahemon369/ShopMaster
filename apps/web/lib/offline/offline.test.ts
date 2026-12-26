@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createOfflineDb,
   discardEntry,
+  enqueueReturn,
   enqueueSale,
   getDeviceId,
   listOutbox,
@@ -429,5 +430,36 @@ describe('sync engine', () => {
       expect(delay).toBeGreaterThan(0);
       expect(delay).toBeLessThanOrEqual(60_000);
     }
+  });
+});
+
+describe('offline returns', () => {
+  it('queues a return idempotently and syncs it in returns[] with conflict kept', async () => {
+    const database = freshDb();
+    const input = {
+      tenantId: 'tenant-1', branchId: 'branch-1', userId: 'user-1', deviceId: 'device-1',
+      idempotencyKey: 'return-key-1',
+      returnPayload: { invoiceNo: 'INV-000001', items: [{ productId: 'prod-1', quantity: 1, productName: 'Rice' }], refundMethod: 'CASH' },
+      itemSummary: 'RETURN INV-000001: Rice × 1',
+    };
+    const entry = await enqueueReturn(input, database);
+    expect(entry.kind).toBe('RETURN');
+    expect((await enqueueReturn(input, database)).idempotencyKey).toBe('return-key-1');
+    expect(await listOutbox({ tenantId: 'tenant-1' }, database)).toHaveLength(1);
+
+    let body: { sales: unknown[]; returns: { return: { items: unknown[] } }[] } | undefined;
+    const fetchFn = vi.fn(async (_url: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body));
+      return jsonResponse({ results: [{ idempotencyKey: 'return-key-1', kind: 'RETURN',
+        status: 'CONFLICT', errorCode: 'RETURN_CONFLICT', message: 'only 0 returnable' }] });
+    }) as unknown as typeof fetch;
+    const summary = await syncOutbox(syncOpts(database, fetchFn));
+    expect(body?.sales).toHaveLength(0);
+    expect(body?.returns).toHaveLength(1);
+    expect(body?.returns[0].return.items).toEqual([{ productId: 'prod-1', quantity: 1 }]);
+    expect(summary.conflicts).toBe(1);
+    const [stored] = await listOutbox({ tenantId: 'tenant-1' }, database);
+    expect(stored.status).toBe('CONFLICT');
+    expect(stored.lastError).toContain('returnable');
   });
 });

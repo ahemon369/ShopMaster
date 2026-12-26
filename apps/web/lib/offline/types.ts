@@ -96,6 +96,15 @@ export interface PosSnapshot {
   customers: SnapshotCustomer[];
 }
 
+export interface OfflineReturnPayload {
+  saleId?: string;
+  invoiceNo?: string;
+  items: { saleItemId?: string; productId?: string; variantId?: string; quantity: number; productName?: string }[];
+  refundMethod?: string;
+  reason?: string;
+  bankAccountId?: string;
+}
+
 export type OutboxStatus = 'PENDING' | 'SYNCING' | 'CONFLICT' | 'FAILED' | 'SYNCED' | 'DISCARDED';
 
 export interface ConflictDetail {
@@ -112,8 +121,12 @@ export interface OutboxEntry {
   branchId: string;
   userId: string;
   deviceId: string;
-  /** The exact create-sale payload to replay. */
+  kind?: 'SALE' | 'RETURN';
+  /** The exact create-sale payload to replay (kind SALE). */
   payload: OfflineSalePayload;
+  /** Return payload (kind RETURN); payload stays a minimal stub. */
+  returnPayload?: OfflineReturnPayload;
+  serverReturnId?: string;
   /** ISO timestamp of when the cashier completed the sale on-device. */
   clientCreatedAt: string;
   status: OutboxStatus;
@@ -157,6 +170,9 @@ export interface MetaRecord {
 export type SyncResultStatus = 'SYNCED' | 'DUPLICATE' | 'CONFLICT' | 'REJECTED';
 
 export interface SyncResult {
+  kind?: 'SALE' | 'RETURN';
+  returnId?: string | null;
+  refundAmount?: string | null;
   idempotencyKey: string;
   status: SyncResultStatus;
   saleId?: string | null;
@@ -183,4 +199,11 @@ export interface SyncRequestSale {
   forceOversell?: boolean;
   forceReason?: string;
   sale: OfflineSalePayload;
+}
+
+export interface SyncRequestReturn {
+  idempotencyKey: string;
+  clientCreatedAt: string;
+  supersedesKey?: string;
+  return: OfflineReturnPayload;
 }

@@ -1485,11 +1485,15 @@ model SaleReturn {
   /// [{saleItemId, productId, quantity, amount}] snapshot of returned lines.
   items                 Json
   createdByMembershipId String?
+  /// Offline-return sync idempotency (client UUID); null for online returns.
+  idempotencyKey        String?
+  idempotencyPayloadHash String?
   createdAt             DateTime       @default(now())
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   sale   Sale   @relation(fields: [saleId], references: [id], onDelete: Cascade)
 
+  @@unique([tenantId, idempotencyKey])
   @@index([tenantId, saleId, createdAt])
   @@index([tenantId, createdAt])
 }

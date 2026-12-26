@@ -153,6 +153,12 @@ export interface CreateSaleOptions {
 
 /** Canonical idempotency payload hash (Phase 7), shared with offline sync
  * so a replayed offline sale hashes identically to the original submit. */
+export function hashReturnPayload(ref: string, dto: CreateReturnDto): string {
+  return createHash('sha256')
+    .update(JSON.stringify({ ref, ...dto }))
+    .digest('hex');
+}
+
 export function hashSalePayload(dto: CreateSaleDto): string {
   return createHash('sha256')
     .update(JSON.stringify({ ...dto, idempotencyKey: undefined }))
@@ -1152,8 +1158,43 @@ export class SalesService {
    * outstanding due is reduced first (customer baki down), any remainder is
    * paid out as a Payment OUT in refundMethod (default CASH).
    */
-  async createReturn(user: AuthenticatedUser, saleId: string, dto: CreateReturnDto) {
+  async createReturn(
+    user: AuthenticatedUser,
+    saleId: string,
+    dto: CreateReturnDto,
+    opts: {
+      idempotencyKey?: string;
+      payloadHash?: string;
+      /** Offline manual reference: resolve sale by invoice number in tenant. */
+      invoiceNo?: string;
+    } = {},
+  ) {
     const refundMethod = dto.refundMethod ?? 'CASH';
+    if (!saleId && opts.invoiceNo) {
+      const found = await this.tenant(user).sale.findFirst({
+        where: { invoiceNo: opts.invoiceNo.trim(), deletedAt: null },
+        select: { id: true },
+      });
+      if (!found) throw new NotFoundException(`Sale not found for invoice ${opts.invoiceNo}`);
+      saleId = found.id;
+    }
+    if (opts.idempotencyKey) {
+      const existing = await this.tenant(user).saleReturn.findFirst({
+        where: { idempotencyKey: opts.idempotencyKey },
+        select: { id: true, saleId: true, idempotencyPayloadHash: true, refundAmount: true, dueReduced: true },
+      });
+      if (existing) {
+        if (existing.idempotencyPayloadHash && opts.payloadHash &&
+            existing.idempotencyPayloadHash !== opts.payloadHash) {
+          throw new ConflictException('Idempotency key already used with a different payload');
+        }
+        const sale = await this.detail(user, existing.saleId);
+        return {
+          returnId: existing.id, sale, replayed: true,
+          refundAmount: existing.refundAmount.toFixed(2), dueReduced: existing.dueReduced.toFixed(2),
+        };
+      }
+    }
     if (refundMethod === 'CREDIT') {
       throw new BadRequestException('Refund method cannot be CREDIT');
     }
@@ -1198,12 +1239,22 @@ export class SalesService {
       const taxable = poishaOf(sale.subtotal) - poishaOf(sale.discountAmount);
       const totalPoisha = poishaOf(sale.totalAmount);
       for (const entry of dto.items) {
-        if (seen.has(entry.saleItemId)) {
+        if (entry.saleItemId && seen.has(entry.saleItemId)) {
           throw new BadRequestException('Duplicate saleItemId in return items');
         }
-        seen.add(entry.saleItemId);
-        const item = itemById.get(entry.saleItemId);
-        if (!item) throw new NotFoundException(`Sale item not found: ${entry.saleItemId}`);
+        if (!entry.saleItemId && !entry.productId) {
+          throw new BadRequestException('Return item needs saleItemId or productId');
+        }
+        const item = entry.saleItemId
+          ? itemById.get(entry.saleItemId)
+          : sale.items.find(
+              (i) => i.productId === entry.productId &&
+                (entry.variantId ? i.variantId === entry.variantId : !i.variantId) &&
+                !seen.has(i.id),
+            );
+        if (!item) throw new NotFoundException(
+          `Sale item not found: ${entry.saleItemId ?? entry.productId ?? 'unknown'}`);
+        seen.add(item.id);
         const returnable = item.quantity - item.returnedQuantity;
         if (entry.quantity > returnable) {
           throw new UnprocessableEntityException(
@@ -1316,15 +1367,27 @@ export class SalesService {
         return item.returnedQuantity + returnedNow >= item.quantity;
       });
 
-      if (sale.customerId && dueReduced > 0) {
-        const rows = await tx.$queryRaw<{ currentBalance: string }[]>`
-          SELECT "currentBalance"::text AS "currentBalance" FROM "Customer"
+      // Loyalty: proportional clawback of earned / refund of redeemed,
+      // cumulative-floor so partial returns never over-adjust (full return
+      // reverses exactly, matching void). Same for online + offline sync.
+      const loyaltyDelta = (points: number) =>
+        totalPoisha > 0
+          ? Math.floor((points * (alreadyReturned + refundTotal)) / totalPoisha) -
+            Math.floor((points * alreadyReturned) / totalPoisha)
+          : 0;
+      const pointsNet =
+        loyaltyDelta(sale.loyaltyPointsRedeemed ?? 0) - loyaltyDelta(sale.loyaltyPointsEarned ?? 0);
+      if (sale.customerId && (dueReduced > 0 || pointsNet !== 0)) {
+        const rows = await tx.$queryRaw<{ currentBalance: string; loyaltyPoints: number }[]>`
+          SELECT "currentBalance"::text AS "currentBalance", "loyaltyPoints" FROM "Customer"
           WHERE "id" = ${sale.customerId} AND "tenantId" = ${user.tenantId} FOR UPDATE`;
         if (rows[0]) {
-          const balance = Math.max(0, poishaOf(rows[0].currentBalance) - dueReduced);
           await tx.customer.update({
             where: { id: sale.customerId },
-            data: { currentBalance: dec(balance) },
+            data: {
+              currentBalance: dec(Math.max(0, poishaOf(rows[0].currentBalance) - dueReduced)),
+              loyaltyPoints: Math.max(0, rows[0].loyaltyPoints + pointsNet),
+            },
           });
         }
       }
@@ -1363,6 +1426,8 @@ export class SalesService {
             amount: dec(l.amountPoisha),
           })),
           createdByMembershipId: user.membershipId,
+          idempotencyKey: opts.idempotencyKey ?? null,
+          idempotencyPayloadHash: opts.payloadHash ?? null,
         },
       });
       await tx.sale.update({
@@ -1399,10 +1464,13 @@ export class SalesService {
           },
         },
       });
-      return saleReturn.id;
+      return { id: saleReturn.id, refundCash, dueReduced };
     });
     const sale = await this.detail(user, saleId);
-    return { returnId: resultId, sale };
+    return {
+      returnId: resultId.id, sale, replayed: false,
+      refundAmount: dec(resultId.refundCash), dueReduced: dec(resultId.dueReduced),
+    };
   }
 
   /**

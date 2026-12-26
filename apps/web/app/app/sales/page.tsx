@@ -13,6 +13,8 @@ import { whatsAppLink } from '@/lib/whatsapp';
 import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
+import { enqueueReturn, getDeviceId, registerBackgroundSync } from '@/lib/offline/db';
+import { notifyOutboxChanged } from '@/lib/offline/events';
 
 const selectClass =
   'flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -22,6 +24,7 @@ export default function SalesPage() {
   const { t } = useLang();
   const queryClient = useQueryClient();
   const shellBranchId = useSessionStore((s) => s.branchId);
+  const tenantId = useSessionStore((s) => s.tenantId);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [from, setFrom] = useState('');
@@ -90,6 +93,28 @@ export default function SalesPage() {
     },
     onError: (err: Error) => setError(err.message),
   });
+
+  async function queueOfflineReturn() {
+    if (!sale || !tenantId) return;
+    const items = sale.items
+      .map((item) => ({
+        saleItemId: item.id, productId: item.productId, productName: item.productName,
+        quantity: Math.floor(Number(returnQty[item.id]) || 0),
+      }))
+      .filter((i) => i.quantity > 0);
+    if (!items.length) { setError('Enter a return quantity for at least one item'); return; }
+    const entry = await enqueueReturn({
+      tenantId, branchId: sale.branchId, userId: '',
+      deviceId: await getDeviceId(),
+      returnPayload: { saleId: sale.id, invoiceNo: sale.invoiceNo, items,
+        refundMethod, reason: returnReason.trim() || undefined },
+      itemSummary: `RETURN ${sale.invoiceNo}: ${items.map((i) => `${i.productName} × ${i.quantity}`).join(', ')}`,
+    });
+    await registerBackgroundSync();
+    notifyOutboxChanged();
+    setReturnQty({}); setReturnReason(''); setError(null);
+    setNotice(`${t('offlineReturn.pendingSync')} · ref ${entry.idempotencyKey.slice(0, 8)}`);
+  }
 
   const doVoid = useMutation({
     mutationFn: () => api.voidSale(selectedId!),
@@ -436,7 +461,14 @@ export default function SalesPage() {
                         className="min-w-40 flex-1"
                         aria-label="Return reason"
                       />
-                      <Button disabled={doReturn.isPending} onClick={() => doReturn.mutate()}>
+                      <Button
+                        disabled={doReturn.isPending}
+                        onClick={() =>
+                          typeof navigator !== 'undefined' && !navigator.onLine
+                            ? void queueOfflineReturn()
+                            : doReturn.mutate()
+                        }
+                      >
                         {doReturn.isPending ? 'Processing…' : 'Return items'}
                       </Button>
                     </div>

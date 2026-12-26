@@ -6,7 +6,7 @@ import {
   updateOutboxEntry,
   type ShopMasterOfflineDb,
 } from './db';
-import type { OutboxEntry, SyncRequestSale, SyncResult } from './types';
+import type { OutboxEntry, SyncRequestReturn, SyncRequestSale, SyncResult } from './types';
 
 export const POS_SYNC_TAG = 'shopmaster-pos-sync';
 export const SYNC_BATCH_SIZE = 50;
@@ -130,15 +130,28 @@ async function runSync(options: SyncOutboxOptions): Promise<SyncSummary> {
     }
     summary.attempted += batch.length;
 
-    const sales: SyncRequestSale[] = batch.map((entry) => ({
-      idempotencyKey: entry.idempotencyKey,
-      clientCreatedAt: entry.clientCreatedAt,
-      ...(entry.supersedesKey ? { supersedesKey: entry.supersedesKey } : {}),
-      ...(entry.forceOversell
-        ? { forceOversell: true, forceReason: entry.forceReason }
-        : {}),
-      sale: entry.payload,
-    }));
+    const sales: SyncRequestSale[] = batch
+      .filter((e) => e.kind !== 'RETURN')
+      .map((entry) => ({
+        idempotencyKey: entry.idempotencyKey,
+        clientCreatedAt: entry.clientCreatedAt,
+        ...(entry.supersedesKey ? { supersedesKey: entry.supersedesKey } : {}),
+        ...(entry.forceOversell
+          ? { forceOversell: true, forceReason: entry.forceReason }
+          : {}),
+        sale: entry.payload,
+      }));
+    const returns: SyncRequestReturn[] = batch
+      .filter((e) => e.kind === 'RETURN' && e.returnPayload)
+      .map((entry) => ({
+        idempotencyKey: entry.idempotencyKey,
+        clientCreatedAt: entry.clientCreatedAt,
+        ...(entry.supersedesKey ? { supersedesKey: entry.supersedesKey } : {}),
+        return: {
+          ...entry.returnPayload!,
+          items: entry.returnPayload!.items.map(({ productName: _n, ...i }) => i),
+        },
+      }));
 
     const post = (token: string | null) =>
       fetchFn(`${apiUrl}/sales/sync`, {
@@ -148,7 +161,7 @@ async function runSync(options: SyncOutboxOptions): Promise<SyncSummary> {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         credentials: 'include',
-        body: JSON.stringify({ deviceId, sales }),
+        body: JSON.stringify({ deviceId, sales, returns }),
       });
 
     let response: Response;
@@ -279,6 +292,7 @@ async function applyResult(
           status: 'SYNCED',
           attempts,
           serverSaleId: result.saleId ?? undefined,
+          serverReturnId: result.returnId ?? undefined,
           invoiceNo: result.invoiceNo ?? undefined,
           lastError: undefined,
           errorCode: undefined,

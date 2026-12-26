@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import type {
   MetaRecord,
+  OfflineReturnPayload,
   OfflineSalePayload,
   OutboxEntry,
   OutboxStatus,
@@ -11,6 +12,7 @@ import type {
 
 export type {
   ConflictDetail,
+  OfflineReturnPayload,
   OfflineSalePayload,
   OutboxEntry,
   OutboxStatus,
@@ -254,6 +256,36 @@ export async function enqueueSale(
     updatedAt: now,
     totalPoisha: input.totalPoisha,
     itemSummary: input.itemSummary,
+  };
+  await database.outbox.add(entry);
+  return entry;
+}
+
+export interface EnqueueReturnInput {
+  tenantId: string; branchId: string; userId: string; deviceId: string;
+  returnPayload: OfflineReturnPayload;
+  idempotencyKey?: string; clientCreatedAt?: string; supersedesKey?: string;
+  itemSummary: string;
+}
+
+/** Queue an offline return; idempotent per key, never auto-deleted. */
+export async function enqueueReturn(
+  input: EnqueueReturnInput,
+  database: ShopMasterOfflineDb = getOfflineDb(),
+): Promise<OutboxEntry> {
+  const idempotencyKey = input.idempotencyKey ?? newUuid();
+  const existing = await database.outbox.get(idempotencyKey);
+  if (existing) return existing;
+  const now = Date.now();
+  const entry: OutboxEntry = {
+    idempotencyKey, kind: 'RETURN',
+    tenantId: input.tenantId, branchId: input.branchId, userId: input.userId,
+    deviceId: input.deviceId,
+    payload: { branchId: input.branchId, items: [], payments: [], idempotencyKey },
+    returnPayload: input.returnPayload,
+    clientCreatedAt: input.clientCreatedAt ?? new Date(now).toISOString(),
+    status: 'PENDING', attempts: 0, supersedesKey: input.supersedesKey,
+    createdAt: now, updatedAt: now, itemSummary: input.itemSummary,
   };
   await database.outbox.add(entry);
   return entry;

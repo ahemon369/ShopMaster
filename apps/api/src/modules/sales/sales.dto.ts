@@ -274,9 +274,20 @@ export class ListSalesQueryDto {
 }
 
 export class ReturnItemInputDto {
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Sale line id (online return); offline returns may use productId instead' })
+  @IsOptional()
   @IsString()
-  saleItemId!: string;
+  saleItemId?: string;
+
+  @ApiPropertyOptional({ description: 'Offline return: resolve the sale line by product (+variant)' })
+  @IsOptional()
+  @IsString()
+  productId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  variantId?: string;
 
   @ApiProperty({ example: 1 })
   @IsInt()
@@ -410,6 +421,32 @@ export class SyncSaleItemDto {
   sale?: CreateSaleDto;
 }
 
+export class SyncReturnPayloadDto {
+  @ApiPropertyOptional({ description: 'Original sale id when known (cached sale)' })
+  @IsOptional() @IsString() saleId?: string;
+  @ApiPropertyOptional({ description: 'Manual invoice reference when sale id unknown offline' })
+  @IsOptional() @IsString() @MaxLength(64) invoiceNo?: string;
+  @ApiProperty({ type: [ReturnItemInputDto] })
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200)
+  @ValidateNested({ each: true }) @Type(() => ReturnItemInputDto)
+  items!: ReturnItemInputDto[];
+  @ApiPropertyOptional({ enum: PAYMENT_METHODS, default: 'CASH' })
+  @IsOptional() @IsEnum(PAYMENT_METHODS) refundMethod?: PaymentMethodInput;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) reason?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() bankAccountId?: string;
+}
+
+/** One offline-captured return; loosely typed like SyncSaleItemDto. */
+export class SyncReturnItemDto {
+  @ApiProperty({ description: 'Client UUID; idempotency key for this return (8-128 chars)' })
+  @IsOptional() idempotencyKey?: string;
+  @ApiProperty({ example: '2026-12-26T10:15:00.000Z' })
+  @IsOptional() clientCreatedAt?: string;
+  @ApiPropertyOptional() @IsOptional() supersedesKey?: string;
+  @ApiProperty({ type: SyncReturnPayloadDto })
+  @IsOptional() return?: SyncReturnPayloadDto;
+}
+
 export class SyncSalesDto {
   @ApiProperty({ description: 'Stable per-device id (recorded on each synced Sale + audit)' })
   @IsString()
@@ -422,12 +459,24 @@ export class SyncSalesDto {
     description:
       'Offline sales, processed sequentially in array order, each in its own transaction. Max 50 per batch. Response is always 200 { results: [...] } when the batch itself is well-formed; per-item outcomes carry SYNCED/DUPLICATE/CONFLICT/REJECTED.',
   })
+  @IsOptional()
   @IsArray()
-  @ArrayMinSize(1)
   @ArrayMaxSize(50)
   @ValidateNested({ each: true })
   @Type(() => SyncSaleItemDto)
-  sales!: SyncSaleItemDto[];
+  sales?: SyncSaleItemDto[];
+
+  @ApiPropertyOptional({
+    type: [SyncReturnItemDto],
+    description:
+      'Offline returns, processed after sales sequentially. Requires sale.refund permission per item. Conflicts (over-return/voided/already returned/unknown invoice) return CONFLICT for review, never dropped.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => SyncReturnItemDto)
+  returns?: SyncReturnItemDto[];
 }
 
 export class CreateCustomerDto {

@@ -1643,6 +1643,7 @@ export default function PosPage() {
         productNames={
           snapshot ? new Map(snapshot.data.products.map((prod) => [prod.id, prod.name])) : undefined
         }
+        snapshotProducts={snapshot?.data.products}
         onSynced={() => {
           void refreshSnapshot();
           queryClient.invalidateQueries({ queryKey: ['pos-products'] });

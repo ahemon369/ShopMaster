@@ -18,6 +18,10 @@ import {
 } from '@/lib/offline/db';
 import { OUTBOX_CHANGED_EVENT, notifyOutboxChanged } from '@/lib/offline/events';
 import { syncOutbox } from '@/lib/offline/sync';
+import { useLang } from '@/lib/i18n';
+import { enqueueReturn } from '@/lib/offline/db';
+import type { SnapshotProduct } from '@/lib/offline/types';
+import { OfflineReturnForm } from './offline-return-form';
 import { useSessionStore } from '@/stores/session';
 
 function ageLabel(createdAt: number): string {
@@ -52,14 +56,17 @@ export function SyncPanel({
   branchId,
   userId,
   productNames,
+  snapshotProducts,
   onSynced,
 }: {
   tenantId: string;
   branchId: string;
   userId: string;
   productNames?: Map<string, string>;
+  snapshotProducts?: SnapshotProduct[];
   onSynced?: () => void;
 }) {
+  const { t } = useLang();
   const [entries, setEntries] = useState<OutboxEntry[]>([]);
   const [showLog, setShowLog] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -158,6 +165,28 @@ export function SyncPanel({
   }
 
   async function saveEditedQuantities(entry: OutboxEntry) {
+    if (entry.kind === 'RETURN' && entry.returnPayload) {
+      const items = entry.returnPayload.items
+        .map((item, i) => ({ ...item, quantity: Math.floor(Number(editQty[i] ?? item.quantity) || 0) }))
+        .filter((i) => i.quantity > 0);
+      if (!items.length) { setMessage('At least one item must keep a quantity above zero — or discard.'); return; }
+      setBusy(entry.idempotencyKey);
+      try {
+        const replacement = await enqueueReturn({
+          tenantId, branchId, userId, deviceId: await getDeviceId(),
+          returnPayload: { ...entry.returnPayload, items },
+          supersedesKey: entry.idempotencyKey,
+          itemSummary: `${entry.itemSummary} (quantities edited)`,
+        });
+        await discardEntry(entry.idempotencyKey, 'superseded');
+        setMode({ key: '', mode: null });
+        await registerBackgroundSync(); await refresh(); notifyOutboxChanged();
+        await runSync([replacement.idempotencyKey]);
+      } catch (err) {
+        setMessage(err instanceof Error ? err.message : 'Could not save edited return');
+      } finally { setBusy(null); await refresh(); notifyOutboxChanged(); }
+      return;
+    }
     const items = entry.payload.items
       .map((item, i) => {
         const qty = Number(editQty[i] ?? item.quantityDecimal ?? item.quantity ?? 0);
@@ -240,7 +269,7 @@ export function SyncPanel({
   return (
     <section className="space-y-3 rounded-xl border bg-card p-4" aria-label="Offline sync queue">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-base font-semibold">Offline sales queue</h2>
+        <h2 className="text-base font-semibold">{t('offlineReturn.queueTitle')}</h2>
         <span className="text-xs text-muted-foreground">
           {active.length} waiting · {log.length} in log
         </span>
@@ -266,6 +295,7 @@ export function SyncPanel({
         </span>
       </div>
       {message ? <p className="text-sm text-muted-foreground" role="status">{message}</p> : null}
+      <OfflineReturnForm tenantId={tenantId} branchId={branchId} userId={userId} products={snapshotProducts} />
       {visible.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           No offline sales waiting. Sales completed without internet will queue here and sync
@@ -280,7 +310,10 @@ export function SyncPanel({
               if (m === 'edit') {
                 setEditQty(
                   Object.fromEntries(
-                    entry.payload.items.map((item, i) => [
+                    (entry.kind === 'RETURN'
+                      ? (entry.returnPayload?.items ?? []).map((item) => ({ quantity: item.quantity, quantityDecimal: undefined }))
+                      : entry.payload.items
+                    ).map((item, i) => [
                       i,
                       String(item.quantityDecimal ?? item.quantity ?? 0),
                     ]),
@@ -298,6 +331,11 @@ export function SyncPanel({
                   >
                     {entry.status}
                   </span>
+                  {entry.kind === 'RETURN' ? (
+                    <span className="rounded-full border border-violet-300 bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-900 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-200">
+                      {t('offlineReturn.returnBadge')}
+                    </span>
+                  ) : null}
                   <span className="font-medium">{entry.itemSummary}</span>
                   <span className="text-xs text-muted-foreground">
                     ref {entry.idempotencyKey.slice(0, 8)} · {ageLabel(entry.createdAt)} · attempts{' '}
@@ -354,11 +392,13 @@ export function SyncPanel({
                     {resolvable ? (
                       <>
                         <Button type="button" size="sm" variant="outline" onClick={() => openMode('edit')}>
-                          Edit quantities
+                          {entry.kind === 'RETURN' ? t('offlineReturn.editQty') : 'Edit quantities'}
                         </Button>
-                        <Button type="button" size="sm" variant="outline" onClick={() => openMode('force')}>
-                          Force sync (oversell)
-                        </Button>
+                        {entry.kind !== 'RETURN' ? (
+                          <Button type="button" size="sm" variant="outline" onClick={() => openMode('force')}>
+                            Force sync (oversell)
+                          </Button>
+                        ) : null}
                       </>
                     ) : null}
                     <Button
@@ -381,10 +421,18 @@ export function SyncPanel({
                       &ldquo;superseded&rdquo;. Recorded payments stay as entered — the server
                       recomputes the total, so any difference becomes due/change.
                     </p>
-                    {entry.payload.items.map((item, i) => (
+                    {(entry.kind === 'RETURN'
+                      ? (entry.returnPayload?.items ?? []).map((item) => ({
+                          productId: item.productId ?? item.saleItemId ?? '',
+                          name: item.productName,
+                          quantityDecimal: undefined as number | undefined,
+                          displayUnit: undefined as string | undefined,
+                        }))
+                      : entry.payload.items.map((item) => ({ ...item, name: undefined as string | undefined }))
+                    ).map((item, i) => (
                       <label key={i} className="flex items-center gap-2 text-xs">
                         <span className="min-w-40 flex-1">
-                          {productNames?.get(item.productId) ?? `Product ${item.productId.slice(0, 8)}`}
+                          {item.name ?? productNames?.get(item.productId) ?? `Product ${item.productId.slice(0, 8)}`}
                           {item.quantityDecimal !== undefined
                             ? ` (${item.displayUnit ?? 'kg'})`
                             : ''}
@@ -406,7 +454,7 @@ export function SyncPanel({
                       disabled={busy !== null}
                       onClick={() => void saveEditedQuantities(entry)}
                     >
-                      Save edited sale &amp; sync
+                      {entry.kind === 'RETURN' ? t('offlineReturn.saveEdited') : 'Save edited sale & sync'}
                     </Button>
                   </div>
                 ) : null}

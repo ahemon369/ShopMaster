@@ -1,4 +1,4 @@
-import { HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { toBaseQuantity } from '@shopmaster/shared';
 import { plainToInstance } from 'class-transformer';
 import { validate, type ValidationError } from 'class-validator';
@@ -8,8 +8,8 @@ import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { mergedBusinessSettings } from '../../common/business-settings';
 import { poishaOf } from '../../common/money';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateSaleDto, type PosSnapshotQueryDto, type SyncSalesDto } from './sales.dto';
-import { SalesService, hashSalePayload } from './sales.service';
+import { CreateReturnDto, CreateSaleDto, type PosSnapshotQueryDto, type SyncSalesDto } from './sales.dto';
+import { SalesService, hashReturnPayload, hashSalePayload } from './sales.service';
 
 /**
  * Phase 14 offline POS backend.
@@ -96,6 +96,9 @@ export interface SyncConflictDetail {
 }
 
 export interface SyncSaleResult {
+  kind?: 'SALE' | 'RETURN';
+  returnId?: string | null;
+  refundAmount?: string | null;
   idempotencyKey: string | null;
   status: 'SYNCED' | 'DUPLICATE' | 'CONFLICT' | 'REJECTED';
   saleId: string | null;
@@ -363,11 +366,18 @@ export class OfflinePosService {
   // -------------------------------------------------------------------- sync
 
   async sync(user: AuthenticatedUser, dto: SyncSalesDto) {
+    if (!(dto.sales?.length) && !(dto.returns?.length)) {
+      throw new BadRequestException('Sync batch must contain at least one sale or return');
+    }
     const results: SyncSaleResult[] = [];
     // Sequential on purpose: later entries must see stock/invoice effects
     // of earlier ones, exactly as the device captured them in order.
-    for (const item of dto.sales) {
+    // Sales first so a return captured after its sale can resolve.
+    for (const item of dto.sales ?? []) {
       results.push(await this.syncOne(user, dto.deviceId, item));
+    }
+    for (const item of dto.returns ?? []) {
+      results.push(await this.syncReturnOne(user, dto.deviceId, item));
     }
     const count = (status: SyncSaleResult['status']) =>
       results.filter((r) => r.status === status).length;
@@ -387,7 +397,7 @@ export class OfflinePosService {
   private async syncOne(
     user: AuthenticatedUser,
     deviceId: string,
-    item: SyncSalesDto['sales'][number],
+    item: NonNullable<SyncSalesDto['sales']>[number],
   ): Promise<SyncSaleResult> {
     const base: SyncSaleResult = {
       idempotencyKey: typeof item?.idempotencyKey === 'string' ? item.idempotencyKey : null,
@@ -465,7 +475,7 @@ export class OfflinePosService {
   private async syncOneInner(
     user: AuthenticatedUser,
     deviceId: string,
-    item: SyncSalesDto['sales'][number],
+    item: NonNullable<SyncSalesDto['sales']>[number],
     base: SyncSaleResult,
     reject: (errorCode: string, message: string, httpStatus: number) => SyncSaleResult,
     onClientCreatedAt: (d: Date) => void,
@@ -676,6 +686,121 @@ export class OfflinePosService {
     }
   }
 
+
+  private async syncReturnOne(
+    user: AuthenticatedUser,
+    deviceId: string,
+    item: NonNullable<SyncSalesDto['returns']>[number],
+  ): Promise<SyncSaleResult> {
+    const base: SyncSaleResult = {
+      kind: 'RETURN', returnId: null, refundAmount: null,
+      idempotencyKey: typeof item?.idempotencyKey === 'string' ? item.idempotencyKey : null,
+      status: 'REJECTED', saleId: null, invoiceNo: null,
+      errorCode: null, message: null, httpStatus: null, conflictDetails: [],
+    };
+    const reject = (errorCode: string, message: string, httpStatus: number): SyncSaleResult =>
+      ({ ...base, status: 'REJECTED', errorCode, message, httpStatus });
+    let result: SyncSaleResult;
+    try {
+      result = await this.syncReturnInner(user, item, base, reject);
+    } catch (error) {
+      this.logger.error('Offline return sync failed unexpectedly',
+        error instanceof Error ? error.stack : String(error));
+      result = reject('INTERNAL_ERROR', 'Internal error while syncing this return', 500);
+    }
+    try {
+      await this.prisma.audit({
+        tenantId: user.tenantId, actorUserId: user.userId,
+        action: result.status === 'CONFLICT' ? 'sale.return.offline_sync.conflict'
+          : result.status === 'REJECTED' ? 'sale.return.offline_sync.rejected'
+          : 'sale.return.offline_sync',
+        entityType: 'Sale', entityId: result.saleId ?? undefined,
+        metadata: { outcome: result.status, deviceId, idempotencyKey: result.idempotencyKey,
+          returnId: result.returnId, invoiceNo: result.invoiceNo,
+          errorCode: result.errorCode, message: result.message, actorRole: user.role },
+      });
+    } catch { /* best-effort audit, return already applied */ }
+    return result;
+  }
+
+  private async syncReturnInner(
+    user: AuthenticatedUser,
+    item: NonNullable<SyncSalesDto['returns']>[number],
+    base: SyncSaleResult,
+    reject: (c: string, m: string, h: number) => SyncSaleResult,
+  ): Promise<SyncSaleResult> {
+    const key = item?.idempotencyKey;
+    if (typeof key !== 'string' || key.trim().length < 8 || key.length > 128) {
+      return reject('VALIDATION_ERROR', 'idempotencyKey is required (8-128 characters)', 400);
+    }
+    const idempotencyKey = key.trim();
+    base.idempotencyKey = idempotencyKey;
+    const clientCreatedAt = new Date(item.clientCreatedAt ?? '');
+    if (!item.clientCreatedAt || Number.isNaN(clientCreatedAt.getTime())) {
+      return reject('VALIDATION_ERROR', 'clientCreatedAt must be a valid ISO timestamp', 400);
+    }
+    if (!user.permissions.includes('sale.refund')) {
+      return reject('FORBIDDEN', 'sale.refund permission is required to sync returns', 403);
+    }
+    if (!item.return || typeof item.return !== 'object') {
+      return reject('VALIDATION_ERROR', 'return payload is required', 400);
+    }
+    const { saleId: _saleId, invoiceNo: _invoiceNo, ...returnBody } = item.return;
+    const dto = plainToInstance(CreateReturnDto, returnBody);
+    const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+    if (errors.length) return reject('VALIDATION_ERROR', flattenValidationErrors(errors).join('; '), 400);
+    const ref = item.return.saleId ?? item.return.invoiceNo ?? '';
+    if (!ref) return reject('VALIDATION_ERROR', 'return.saleId or return.invoiceNo is required', 400);
+    const payloadHash = hashReturnPayload(ref, dto);
+    // Duplicate before timestamp window (late retry still resolves).
+    const existing = await this.tenant(user).saleReturn.findFirst({
+      where: { idempotencyKey },
+      select: { id: true, saleId: true, idempotencyPayloadHash: true, refundAmount: true,
+        sale: { select: { invoiceNo: true } } },
+    });
+    if (existing) {
+      if (existing.idempotencyPayloadHash && existing.idempotencyPayloadHash !== payloadHash) {
+        return reject('IDEMPOTENCY_PAYLOAD_MISMATCH',
+          'Idempotency key already used with a different payload', 409);
+      }
+      return { ...base, status: 'DUPLICATE', returnId: existing.id, saleId: existing.saleId,
+        invoiceNo: existing.sale.invoiceNo, refundAmount: existing.refundAmount.toFixed(2),
+        message: 'Already synced; original return returned' };
+    }
+    const now = Date.now();
+    if (clientCreatedAt.getTime() > now + MAX_FUTURE_SKEW_MS) {
+      return reject('TIMESTAMP_IN_FUTURE', 'clientCreatedAt is more than 5 minutes in the future', 422);
+    }
+    if (clientCreatedAt.getTime() < now - MAX_OFFLINE_AGE_MS) {
+      return reject('TIMESTAMP_TOO_OLD', 'Offline returns must sync within 30 days', 422);
+    }
+    try {
+      const res = await this.sales.createReturn(user, item.return.saleId ?? '', dto, {
+        idempotencyKey, payloadHash, invoiceNo: item.return.invoiceNo,
+      });
+      return { ...base, status: res.replayed ? 'DUPLICATE' : 'SYNCED',
+        returnId: res.returnId, saleId: res.sale.id, invoiceNo: res.sale.invoiceNo,
+        refundAmount: res.refundAmount,
+        message: res.replayed ? 'Already synced; original return returned' : null };
+    } catch (error) {
+      if (!(error instanceof HttpException)) throw error;
+      const status = error.getStatus();
+      const body = error.getResponse();
+      const message = typeof body === 'string' ? body
+        : typeof (body as Record<string, unknown>)?.message === 'string'
+          ? String((body as Record<string, unknown>).message) : error.message;
+      // Business-state conflicts go back for cashier review, never dropped:
+      // over-return, already fully returned, voided sale, unknown invoice/item.
+      if (status === 422 || status === 404) {
+        return { ...base, status: 'CONFLICT',
+          errorCode: status === 404 ? 'SALE_NOT_FOUND' : 'RETURN_CONFLICT',
+          message, httpStatus: status };
+      }
+      if (status === 409) return reject('IDEMPOTENCY_PAYLOAD_MISMATCH', message, 409);
+      return reject(status === 403 ? 'FORBIDDEN' : 'VALIDATION_ERROR', message, status);
+    }
+  }
+
   /**
    * Every short line for a stock conflict, re-read after the create
    * transaction rolled back (the thrown error only names the first short
@@ -763,3 +888,4 @@ export class OfflinePosService {
     return [];
   }
 }
+
