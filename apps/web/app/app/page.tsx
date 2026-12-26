@@ -234,6 +234,13 @@ export default function DashboardPage() {
     enabled: ready,
   });
 
+  const expiry = useQuery({
+    queryKey: ['dashboard', 'expiry', tenantId, branchId ?? 'all'],
+    queryFn: () => api.expiryAlertList({ branchId: branchId ?? undefined, bucket: '90' }),
+    enabled: ready,
+  });
+  const expiryUrgent = (expiry.data?.items ?? []).filter((i) => i.daysLeft <= 30);
+
   const m = summary.data?.metrics;
   const d = summary.data?.deltas;
   const branchName = branchId
@@ -550,6 +557,30 @@ export default function DashboardPage() {
                   }`}
                 >
                   {item.quantity} {t('dash.leftSuffix')}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Widget>
+
+<Widget
+          title={t('dash.expiry')}
+          subtitle={expiry.data ? `${expiry.data.summary.expired.batches + expiry.data.summary.within30.batches} ${t('dash.expirySubtitle')}` : undefined}
+          query={expiry}
+          empty={expiryUrgent.length === 0}
+          emptyMessage={t('dash.expiryEmpty')}
+          action={<Link href="/app/expiry" className="text-xs font-medium text-primary hover:underline">{t('dash.viewExpiry')}</Link>}
+        >
+          <ul className="divide-y">
+            {expiryUrgent.slice(0, 5).map((item) => (
+              <li key={item.id} className="flex items-center gap-3 py-2.5 text-sm">
+                <AlertTriangle className={`h-4 w-4 shrink-0 ${item.daysLeft < 0 ? 'text-destructive' : 'text-amber-500'}`} aria-hidden />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{item.productName}</span>
+                  <span className="block text-xs text-muted-foreground">{item.batchNo} · {item.expiryDate} · {item.quantity}</span>
+                </span>
+                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.daysLeft < 0 ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'}`}>
+                  {item.daysLeft < 0 ? t('expiry.expiredBadge') : `${item.daysLeft} ${t('expiry.daysSuffix')}`}
                 </span>
               </li>
             ))}

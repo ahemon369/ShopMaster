@@ -310,6 +310,13 @@ export class InventoryQueryDto {
   branchId?: string;
 }
 
+export class ExpiryQueryDto {
+  @ApiPropertyOptional({ description: 'Omit for all allowed branches + warehouses' })
+  @IsOptional() @IsString() branchId?: string;
+  @ApiPropertyOptional({ enum: ['expired', '7', '30', '90', 'all'], default: '90' })
+  @IsOptional() @IsEnum(['expired', '7', '30', '90', 'all']) bucket?: string;
+}
+
 export class WarehouseInventoryQueryDto {
   @ApiPropertyOptional({ description: 'Omit to list stock across all warehouses' })
   @IsOptional()
@@ -757,6 +764,70 @@ export class InventoryService {
     const branch = await this.resolveBranch(user, query.branchId);
     const items = (await this.stockRows(user, { branchId: branch.id })).filter((i) => i.lowStock);
     return { branch, items };
+  }
+
+/** Expiry alerts: batches with stock + expiryDate, Dhaka days-left buckets. */
+  async expiryAlerts(user: AuthenticatedUser, query: ExpiryQueryDto) {
+    const allowed = await this.branchAccess.allowedBranchIds(user);
+    let branchFilter: Record<string, unknown> = {};
+    if (query.branchId) {
+      await this.branchAccess.assertBranchAccess(user, query.branchId);
+      branchFilter = { branchId: query.branchId };
+    } else if (allowed !== null) {
+      branchFilter = { OR: [{ branchId: { in: allowed } }, { branchId: null }] };
+    }
+    const batches = await this.tenant(user).stockBatch.findMany({
+      where: {
+        quantity: { gt: 0 },
+        expiryDate: { not: null },
+        product: { isActive: true, deletedAt: null },
+        ...branchFilter,
+      },
+      orderBy: [{ expiryDate: 'asc' }, { receivedAt: 'asc' }],
+      take: 1000,
+      include: {
+        product: { select: { id: true, name: true, sku: true, barcode: true, costPricePoisha: true } },
+        variant: { select: { id: true, name: true } },
+        branch: { select: { id: true, name: true } },
+        warehouse: { select: { id: true, name: true } },
+      },
+    });
+    const todayMs = Date.parse(`${dhakaDateOf(new Date())}T00:00:00Z`);
+    const rows = batches.map((b: any) => {
+      const expiry = dhakaDateOf(b.expiryDate);
+      const daysLeft = Math.round((Date.parse(`${expiry}T00:00:00Z`) - todayMs) / 86400000);
+      const unitCostPoisha = b.costPrice != null ? Math.round(Number(b.costPrice) * 100) : b.product.costPricePoisha;
+      return {
+        id: b.id, productId: b.productId, productName: b.product.name,
+        sku: b.product.sku, barcode: b.product.barcode,
+        variantName: b.variant?.name ?? null, batchNo: b.batchNo,
+        branchId: b.branchId, branchName: b.branch?.name ?? null,
+        warehouseName: b.warehouse?.name ?? null,
+        quantity: b.quantity, expiryDate: expiry, daysLeft,
+        unitCostPoisha, valueAtCostPoisha: unitCostPoisha * b.quantity,
+        bucket: daysLeft < 0 ? 'expired' : daysLeft <= 7 ? '7' : daysLeft <= 30 ? '30' : daysLeft <= 90 ? '90' : 'later',
+      };
+    });
+    const agg = (pred: (r: any) => boolean) => {
+      const rs = rows.filter(pred);
+      return { batches: rs.length, units: rs.reduce((a, r) => a + r.quantity, 0), valueAtCostPoisha: rs.reduce((a, r) => a + r.valueAtCostPoisha, 0) };
+    };
+    const summary = {
+      expired: agg((r) => r.daysLeft < 0),
+      within7: agg((r) => r.daysLeft >= 0 && r.daysLeft <= 7),
+      within30: agg((r) => r.daysLeft >= 0 && r.daysLeft <= 30),
+      within90: agg((r) => r.daysLeft >= 0 && r.daysLeft <= 90),
+      tracked: agg(() => true),
+    };
+    const bucket = query.bucket ?? '90';
+    // 90-day view includes expired first (most urgent); 7/30 upcoming only.
+    const items = rows.filter((r) =>
+      bucket === 'all' ? true
+      : bucket === 'expired' ? r.daysLeft < 0
+      : bucket === '90' ? r.daysLeft <= 90
+      : r.daysLeft >= 0 && r.daysLeft <= Number(bucket),
+    );
+    return { bucket, today: dhakaDateOf(new Date()), summary, count: items.length, items };
   }
 
   async warehouseStock(user: AuthenticatedUser, query: WarehouseInventoryQueryDto) {
@@ -1675,6 +1746,13 @@ export class InventoryController {
   @ApiOperation({ summary: 'Products/variants at/below reorder level for a branch' })
   lowStock(@CurrentUser() user: AuthenticatedUser, @Query() query: InventoryQueryDto) {
     return this.inventory.lowStock(user, query);
+  }
+
+@Get('expiry')
+  @RequirePermissions('inventory.view')
+  @ApiOperation({ summary: 'Expiry alerts: batches by expired/7/30/90-day bucket with value at cost' })
+  expiryAlerts(@CurrentUser() user: AuthenticatedUser, @Query() query: ExpiryQueryDto) {
+    return this.inventory.expiryAlerts(user, query);
   }
 
   @Get('warehouse')

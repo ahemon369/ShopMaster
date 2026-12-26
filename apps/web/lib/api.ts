@@ -348,6 +348,13 @@ export const api = {
       { method: 'GET' },
       true,
     ),
+  expiryAlertList: (params: { branchId?: string; bucket?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.branchId) qs.set('branchId', params.branchId);
+    if (params.bucket) qs.set('bucket', params.bucket);
+    const suffix = qs.toString() ? `?${qs}` : '';
+    return request<ExpiryAlertsResponse>(`/inventory/expiry${suffix}`, { method: 'GET' }, true);
+  },
   adjustStock: (input: {
     branchId: string;
     productId: string;
@@ -3105,4 +3112,16 @@ export interface PlatformAuditLogsResponse {
   total: number;
   page?: number;
   pageSize?: number;
+}
+
+export interface ExpiryBucketSummary { batches: number; units: number; valueAtCostPoisha: number }
+export interface ExpiryAlertItem {
+  id: string; productId: string; productName: string; sku: string | null; barcode: string | null;
+  variantName: string | null; batchNo: string; branchId: string | null; branchName: string | null;
+  warehouseName: string | null; quantity: number; expiryDate: string; daysLeft: number;
+  unitCostPoisha: number; valueAtCostPoisha: number; bucket: string;
+}
+export interface ExpiryAlertsResponse {
+  bucket: string; today: string; count: number; items: ExpiryAlertItem[];
+  summary: { expired: ExpiryBucketSummary; within7: ExpiryBucketSummary; within30: ExpiryBucketSummary; within90: ExpiryBucketSummary; tracked: ExpiryBucketSummary };
 }
