@@ -1,6 +1,6 @@
 'use client';
 
-import { evaluateCoupon, formatBDT, formatPoints, loyaltyRedeem } from '@shopmaster/shared';
+import { evaluateCoupon, formatBDT, formatPoints, loyaltyRedeem, parseScaleBarcode } from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Camera,
@@ -182,6 +182,8 @@ export default function PosPage() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [showScanner, setShowScanner] = useState(false);
   const [pendingScan, setPendingScan] = useState<string | null>(null);
+  const [pendingScaleGrams, setPendingScaleGrams] = useState<number | null>(null);
+  const [weightPrompt, setWeightPrompt] = useState<{ product: PosProduct; variantId?: string; grams: string } | null>(null);
   const [highlight, setHighlight] = useState(0);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [priceType, setPriceType] = useState<'RETAIL' | 'WHOLESALE'>('RETAIL');
@@ -538,7 +540,11 @@ export default function PosPage() {
     priceType,
   ]);
 
-  function addToCart(product: PosProduct, variantId?: string) {
+  function addToCart(product: PosProduct, variantId?: string, quantityOverride?: number) {
+    if (product.sellByWeight && quantityOverride === undefined) {
+      setWeightPrompt({ product, variantId, grams: '500' });
+      return;
+    }
     const variant = product.variants.find((v) => v.variantId === variantId);
     const key = `${product.productId}:${variantId ?? ''}`;
     const retailPoisha = variant
@@ -552,7 +558,7 @@ export default function PosPage() {
       if (existing) {
         return prev.map((l) =>
           l.key === key
-            ? { ...l, quantity: +(l.quantity + (l.sellByWeight ? 0.25 : 1)).toFixed(3) }
+            ? { ...l, quantity: +(l.quantity + (quantityOverride ?? (l.sellByWeight ? 0.25 : 1))).toFixed(3) }
             : l,
         );
       }
@@ -571,7 +577,7 @@ export default function PosPage() {
             (variant as { stockQuantity?: number | null } | undefined)?.stockQuantity ??
             product.stockQuantity,
           trackStock: product.trackStock,
-          quantity: 1,
+          quantity: quantityOverride ?? 1,
           discountPercent: '',
           sellByWeight: product.sellByWeight,
           displayUnit: product.displayUnitCode ?? undefined,
@@ -598,6 +604,11 @@ export default function PosPage() {
     } else if (e.key === 'Enter') {
       e.preventDefault();
       // Barcode scanners send the code + Enter: exact match wins.
+      const scale = parseScaleBarcode(search.trim());
+      if (scale) {
+        handleScan(search.trim());
+        return;
+      }
       const exact = items.find((i) => i.exactMatch);
       const chosen = exact ?? items[highlight] ?? items[0];
       if (chosen) addToCart(chosen);
@@ -610,6 +621,14 @@ export default function PosPage() {
   function handleScan(code: string) {
     setShowScanner(false);
     setError(null);
+    const scale = parseScaleBarcode(code);
+    if (scale) {
+      setSearch(scale.itemCode);
+      setDebouncedSearch(scale.itemCode);
+      setPendingScaleGrams(scale.weightGrams);
+      setPendingScan(scale.itemCode);
+      return;
+    }
     setSearch(code);
     setDebouncedSearch(code);
     setPendingScan(code);
@@ -626,7 +645,8 @@ export default function PosPage() {
         (v) => v.barcode === pendingScan || v.sku === pendingScan,
       );
       setPendingScan(null);
-      addToCart(exact, variant?.variantId);
+      addToCart(exact, variant?.variantId, pendingScaleGrams ? pendingScaleGrams / 1000 : undefined);
+      setPendingScaleGrams(null);
       return;
     }
     const settled =
@@ -636,7 +656,8 @@ export default function PosPage() {
     if (settled) {
       setPendingScan(null);
       if (items.length === 1 && items[0]) {
-        addToCart(items[0]);
+        addToCart(items[0], undefined, pendingScaleGrams ? pendingScaleGrams / 1000 : undefined);
+        setPendingScaleGrams(null);
       } else {
         setError(
           `No product found for barcode ${pendingScan}. Check the code, or add the product with this barcode/SKU first.`,
@@ -1662,6 +1683,36 @@ export default function PosPage() {
           queryClient.invalidateQueries({ queryKey: ['customers'] });
         }}
       />
+      {weightPrompt ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label={t('pos.weightTitle')}>
+          <div className="w-full max-w-sm rounded-xl bg-background p-4 shadow-xl">
+            <h2 className="text-base font-semibold">{weightPrompt.product.name}</h2>
+            <p className="text-sm text-muted-foreground">
+              {formatBDT(priceType === 'WHOLESALE' ? (weightPrompt.product.wholesalePricePoisha ?? weightPrompt.product.salePricePoisha) : weightPrompt.product.salePricePoisha)} / {weightPrompt.product.displayUnitCode ?? 'kg'}
+            </p>
+            <div className="mt-3 grid grid-cols-4 gap-2">
+              {[250, 500, 750, 1000].map((g) => (
+                <Button key={g} type="button" variant={weightPrompt.grams === String(g) ? 'default' : 'outline'} className="h-11 px-1" onClick={() => setWeightPrompt({ ...weightPrompt, grams: String(g) })}>
+                  {g === 1000 ? '1 kg' : `${g}g`}
+                </Button>
+              ))}
+            </div>
+            <div className="mt-3 space-y-1.5">
+              <Label htmlFor="weightGrams">{t('pos.weightGrams')}</Label>
+              <Input id="weightGrams" type="number" inputMode="numeric" min="1" step="1" value={weightPrompt.grams} onChange={(e) => setWeightPrompt({ ...weightPrompt, grams: e.target.value })} className="h-11 text-base" />
+            </div>
+            <p className="mt-2 text-sm font-medium">
+              {t('pos.weightTotal')}: {formatBDT(Math.round(((priceType === 'WHOLESALE' ? (weightPrompt.product.wholesalePricePoisha ?? weightPrompt.product.salePricePoisha) : weightPrompt.product.salePricePoisha) * (Number(weightPrompt.grams) || 0)) / 1000))}
+            </p>
+            <div className="mt-4 flex gap-2">
+              <Button type="button" variant="outline" className="h-11 flex-1" onClick={() => setWeightPrompt(null)}>{t('common.cancel')}</Button>
+              <Button type="button" className="h-11 flex-1" disabled={!(Number(weightPrompt.grams) > 0)} onClick={() => { addToCart(weightPrompt.product, weightPrompt.variantId, Number(weightPrompt.grams) / 1000); setWeightPrompt(null); }}>
+                {t('pos.weightAdd')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {showScanner ? (
         <CameraScannerModal onScan={handleScan} onClose={() => setShowScanner(false)} />
       ) : null}
