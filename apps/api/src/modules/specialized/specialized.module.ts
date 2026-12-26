@@ -27,6 +27,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsDateString,
   IsEnum,
   IsInt,
   IsNumber,
@@ -187,6 +188,69 @@ export class BillOrderDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) idempotencyKey?: string;
 }
 
+
+export const WARRANTY_CLAIM_STATUSES = [
+  'RECEIVED',
+  'IN_SERVICE',
+  'READY',
+  'DELIVERED',
+  'REJECTED',
+] as const;
+export type WarrantyClaimStatusValue = (typeof WARRANTY_CLAIM_STATUSES)[number];
+
+/** Forward-only lifecycle; REJECTED only from RECEIVED/IN_SERVICE,
+ * DELIVERED and REJECTED are terminal. */
+export const WARRANTY_CLAIM_TRANSITIONS: Record<WarrantyClaimStatusValue, WarrantyClaimStatusValue[]> =
+  {
+    RECEIVED: ['IN_SERVICE', 'REJECTED'],
+    IN_SERVICE: ['READY', 'REJECTED'],
+    READY: ['DELIVERED'],
+    DELIVERED: [],
+    REJECTED: [],
+  };
+
+export class CreateWarrantyClaimDto {
+  @ApiPropertyOptional({ description: 'Serial/IMEI; matched to a SerialUnit in this tenant when found' })
+  @IsOptional() @IsString() @MaxLength(128) serialNo?: string;
+  @ApiPropertyOptional({ description: 'Snapshot; defaults from matched serial product' })
+  @IsOptional() @IsString() @MaxLength(200) productName?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() customerId?: string;
+  @ApiPropertyOptional({ description: 'Snapshot; defaults from customer / sale customer' })
+  @IsOptional() @IsString() @MaxLength(160) customerName?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(30) customerPhone?: string;
+  @ApiProperty({ example: 'Display flickering, touch not working on left side' })
+  @IsString() @MaxLength(1000) issue!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() branchId?: string;
+  @ApiPropertyOptional({ description: 'Expected ready date (ISO)' })
+  @IsOptional() @IsDateString() expectedAt?: string;
+  @ApiPropertyOptional({ description: 'Service charge in BDT (0 when free under warranty)' })
+  @IsOptional() @IsNumber() @Min(0) @Max(10000000) serviceCost?: number;
+}
+
+export class UpdateWarrantyClaimStatusDto {
+  @ApiProperty({ enum: WARRANTY_CLAIM_STATUSES })
+  @IsEnum(WARRANTY_CLAIM_STATUSES)
+  status!: WarrantyClaimStatusValue;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1000) resolutionNotes?: string;
+}
+
+export class UpdateWarrantyClaimDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1000) resolutionNotes?: string;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) @Max(10000000) serviceCost?: number;
+  @ApiPropertyOptional({ description: 'Expected ready date (ISO); null clears' })
+  @IsOptional() @IsDateString() expectedAt?: string;
+}
+
+export class ListWarrantyClaimsQueryDto {
+  @ApiPropertyOptional({ enum: WARRANTY_CLAIM_STATUSES })
+  @IsOptional() @IsEnum(WARRANTY_CLAIM_STATUSES) status?: WarrantyClaimStatusValue;
+  @ApiPropertyOptional({ description: 'Claim no / serial / customer name / phone search' })
+  @IsOptional() @IsString() @MaxLength(128) search?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() branchId?: string;
+  @ApiPropertyOptional({ default: 1 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @ApiPropertyOptional({ default: 50 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) pageSize?: number;
+}
+
 const dec2 = (v: unknown) => (v == null ? null : Number(v).toFixed(2));
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const serializeBatch = (b: any) => ({
@@ -211,6 +275,14 @@ const serializeOrder = (o: any) => ({
         .toFixed(2)
     : undefined,
   items: o.items?.map((i: Record<string, unknown>) => ({ ...i, unitPrice: dec2(i.unitPrice) })),
+});
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const serializeClaim = (c: any) => ({
+  ...c,
+  serviceCost: dec2(c.serviceCost),
+  // Live-computed alongside the stored snapshot flag.
+  inWarrantyNow: !!c.warrantyExpiresAt && new Date(c.warrantyExpiresAt).getTime() > Date.now(),
 });
 
 @Injectable()
@@ -476,6 +548,271 @@ export class SpecializedService {
       metadata: { serialNo: existing.serialNo, status: dto.status ?? existing.status },
     });
     return db.serialUnit.findFirst({ where: { id } });
+  }
+
+
+  // -------------------------------------------------------- warranty claims
+  async createWarrantyClaim(user: AuthenticatedUser, dto: CreateWarrantyClaimDto) {
+    const db = this.tenant(user);
+    if (dto.branchId) {
+      await this.branchAccess.assertBranchAccess(user, dto.branchId);
+      const branch = await db.branch.findFirst({
+        where: { id: dto.branchId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!branch) throw new NotFoundException('Branch not found');
+    }
+    // Serial match is tenant-scoped: another tenant's serial never links.
+    const serialNo = dto.serialNo?.trim() || null;
+    const unit = serialNo
+      ? await db.serialUnit.findFirst({
+          where: { serialNo },
+          include: { product: { select: { id: true, name: true } } },
+        })
+      : null;
+    let customer: { id: string; name: string; phone: string | null } | null = null;
+    if (dto.customerId) {
+      customer = await db.customer.findFirst({
+        where: { id: dto.customerId, deletedAt: null },
+        select: { id: true, name: true, phone: true },
+      });
+      if (!customer) throw new NotFoundException('Customer not found');
+    } else if (unit?.saleId) {
+      const sale = await db.sale.findFirst({
+        where: { id: unit.saleId },
+        select: { customer: { select: { id: true, name: true, phone: true } } },
+      });
+      customer = sale?.customer ?? null;
+    }
+    const productName = dto.productName?.trim() || unit?.product.name;
+    if (!productName) {
+      throw new BadRequestException(
+        'productName is required when the serial does not match a known unit',
+      );
+    }
+    const customerName = dto.customerName?.trim() || customer?.name;
+    if (!customerName) throw new BadRequestException('customerName is required');
+    const warrantyExpiresAt = unit?.warrantyExpiresAt ?? null;
+    const inWarranty = !!warrantyExpiresAt && warrantyExpiresAt.getTime() > Date.now();
+
+    const claim = await this.prisma.db.$transaction(async (tx) => {
+      // Claim number counter: same lock pattern as invoice numbering.
+      await tx.$executeRaw`
+        INSERT INTO "TenantCounter" ("id","tenantId","key","value","createdAt","updatedAt")
+        VALUES (gen_random_uuid()::text, ${user.tenantId}, 'WARRANTY_CLAIM', 0, now(), now())
+        ON CONFLICT ("tenantId","key") DO NOTHING`;
+      const counterRows = await tx.$queryRaw<{ id: string; value: number }[]>`
+        SELECT "id","value" FROM "TenantCounter"
+        WHERE "tenantId" = ${user.tenantId} AND "key" = 'WARRANTY_CLAIM' FOR UPDATE`;
+      const counter = counterRows[0]!;
+      let next = counter.value;
+      let claimNo = '';
+      for (;;) {
+        next += 1;
+        claimNo = `WC-${String(next).padStart(6, '0')}`;
+        const clash = await tx.warrantyClaim.findFirst({
+          where: { tenantId: user.tenantId, claimNo },
+          select: { id: true },
+        });
+        if (!clash) break;
+      }
+      await tx.tenantCounter.update({ where: { id: counter.id }, data: { value: next } });
+      const created = await tx.warrantyClaim.create({
+        data: {
+          tenantId: user.tenantId,
+          branchId: dto.branchId ?? unit?.branchId ?? null,
+          serialUnitId: unit?.id ?? null,
+          customerId: customer?.id ?? null,
+          claimNo,
+          productName,
+          serialNo,
+          customerName,
+          customerPhone: dto.customerPhone?.trim() || customer?.phone || null,
+          issue: dto.issue.trim(),
+          inWarranty,
+          warrantyExpiresAt,
+          expectedAt: dto.expectedAt ? new Date(dto.expectedAt) : null,
+          serviceCost: (dto.serviceCost ?? 0).toFixed(2),
+          createdByMembershipId: user.membershipId,
+        },
+        include: {
+          branch: { select: { id: true, name: true } },
+          customer: { select: { id: true, name: true, phone: true } },
+          serialUnit: { select: { id: true, serialNo: true, status: true } },
+        },
+      });
+      if (unit && unit.status === 'SOLD') {
+        await tx.serialUnit.update({
+          where: { id: unit.id },
+          data: { status: 'CLAIMED' },
+        });
+      }
+      await tx.auditLog.create({
+        data: {
+          tenantId: user.tenantId,
+          actorUserId: user.userId,
+          action: 'warranty.claim.create',
+          entityType: 'WarrantyClaim',
+          entityId: created.id,
+          metadata: { claimNo, serialNo, inWarranty },
+        },
+      });
+      return created;
+    });
+    return serializeClaim(claim);
+  }
+
+  async listWarrantyClaims(user: AuthenticatedUser, query: ListWarrantyClaimsQueryDto) {
+    if (query.branchId) await this.branchAccess.assertBranchAccess(user, query.branchId);
+    const allowed = await this.branchAccess.allowedBranchIds(user);
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 50;
+    const search = query.search?.trim();
+    const where = {
+      ...(query.status ? { status: query.status } : {}),
+      AND: [
+        ...(query.branchId
+          ? [{ branchId: query.branchId }]
+          : allowed !== null
+            ? [{ OR: [{ branchId: { in: allowed } }, { branchId: null }] }]
+            : []),
+        ...(search
+          ? [
+              {
+                OR: [
+                  { claimNo: { contains: search, mode: 'insensitive' as const } },
+                  { serialNo: { contains: search, mode: 'insensitive' as const } },
+                  { customerName: { contains: search, mode: 'insensitive' as const } },
+                  { customerPhone: { contains: search } },
+                  { productName: { contains: search, mode: 'insensitive' as const } },
+                ],
+              },
+            ]
+          : []),
+      ],
+    };
+    const db = this.tenant(user);
+    const [total, rows, byStatus] = await Promise.all([
+      db.warrantyClaim.count({ where }),
+      db.warrantyClaim.findMany({
+        where,
+        include: {
+          branch: { select: { id: true, name: true } },
+          customer: { select: { id: true, name: true, phone: true } },
+        },
+        orderBy: { receivedAt: 'desc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      db.warrantyClaim.groupBy({ by: ['status'], _count: { _all: true } }),
+    ]);
+    return {
+      items: rows.map(serializeClaim),
+      total,
+      page,
+      pageSize,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      counts: Object.fromEntries(byStatus.map((r) => [r.status, r._count._all])),
+    };
+  }
+
+  private async getClaimRow(user: AuthenticatedUser, id: string) {
+    const claim = await this.tenant(user).warrantyClaim.findFirst({
+      where: { id },
+      include: {
+        branch: { select: { id: true, name: true } },
+        customer: { select: { id: true, name: true, phone: true } },
+        serialUnit: {
+          select: {
+            id: true,
+            serialNo: true,
+            status: true,
+            warrantyMonths: true,
+            warrantyExpiresAt: true,
+            soldAt: true,
+            product: { select: { id: true, name: true } },
+          },
+        },
+      },
+    });
+    if (!claim) throw new NotFoundException('Warranty claim not found');
+    if (claim.branchId) await this.branchAccess.assertBranchAccess(user, claim.branchId);
+    return claim;
+  }
+
+  async getWarrantyClaim(user: AuthenticatedUser, id: string) {
+    return serializeClaim(await this.getClaimRow(user, id));
+  }
+
+  async updateWarrantyClaimStatus(
+    user: AuthenticatedUser,
+    id: string,
+    dto: UpdateWarrantyClaimStatusDto,
+  ) {
+    const claim = await this.getClaimRow(user, id);
+    const allowedNext = WARRANTY_CLAIM_TRANSITIONS[claim.status as WarrantyClaimStatusValue];
+    if (!allowedNext.includes(dto.status)) {
+      throw new UnprocessableEntityException(
+        `Claim cannot go from ${claim.status} to ${dto.status}`,
+      );
+    }
+    const terminal = dto.status === 'DELIVERED' || dto.status === 'REJECTED';
+    await this.prisma.db.$transaction(async (tx) => {
+      await tx.warrantyClaim.update({
+        where: { id },
+        data: {
+          status: dto.status,
+          ...(terminal ? { resolvedAt: new Date() } : {}),
+          ...(dto.resolutionNotes !== undefined
+            ? { resolutionNotes: dto.resolutionNotes.trim() || null }
+            : {}),
+        },
+      });
+      // Unit handed back / claim rejected: serial returns to SOLD state.
+      if (terminal && claim.serialUnitId) {
+        await tx.serialUnit.updateMany({
+          where: { id: claim.serialUnitId, tenantId: user.tenantId, status: 'CLAIMED' },
+          data: { status: 'SOLD' },
+        });
+      }
+      await tx.auditLog.create({
+        data: {
+          tenantId: user.tenantId,
+          actorUserId: user.userId,
+          action: 'warranty.claim.status',
+          entityType: 'WarrantyClaim',
+          entityId: id,
+          metadata: { claimNo: claim.claimNo, from: claim.status, to: dto.status },
+        },
+      });
+    });
+    return this.getWarrantyClaim(user, id);
+  }
+
+  async updateWarrantyClaim(user: AuthenticatedUser, id: string, dto: UpdateWarrantyClaimDto) {
+    const claim = await this.getClaimRow(user, id);
+    if (claim.status === 'DELIVERED' || claim.status === 'REJECTED') {
+      throw new UnprocessableEntityException(`Claim is ${claim.status} and can no longer be edited`);
+    }
+    await this.tenant(user).warrantyClaim.updateMany({
+      where: { id },
+      data: {
+        ...(dto.resolutionNotes !== undefined
+          ? { resolutionNotes: dto.resolutionNotes.trim() || null }
+          : {}),
+        ...(dto.serviceCost !== undefined ? { serviceCost: dto.serviceCost.toFixed(2) } : {}),
+        ...(dto.expectedAt !== undefined ? { expectedAt: new Date(dto.expectedAt) } : {}),
+      },
+    });
+    await this.prisma.audit({
+      tenantId: user.tenantId,
+      actorUserId: user.userId,
+      action: 'warranty.claim.update',
+      entityType: 'WarrantyClaim',
+      entityId: id,
+      metadata: { claimNo: claim.claimNo },
+    });
+    return this.getWarrantyClaim(user, id);
   }
 
   // ------------------------------------------------------------- restaurant
@@ -963,6 +1300,58 @@ export class ElectronicsController {
   }
 }
 
+
+@ApiTags('warranty-claims')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard, FeatureGuard)
+@RequireFeature('electronics.serialWarranty')
+@Controller({ path: 'warranty-claims', version: '1' })
+export class WarrantyClaimsController {
+  constructor(private readonly specialized: SpecializedService) {}
+
+  @Post()
+  @RequirePermissions('inventory.adjust')
+  @ApiOperation({ summary: 'Receive a warranty/service claim (serial auto-links when matched)' })
+  create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateWarrantyClaimDto) {
+    return this.specialized.createWarrantyClaim(user, dto);
+  }
+
+  @Get()
+  @RequirePermissions('inventory.view')
+  @ApiOperation({ summary: 'List warranty claims (status/search filters, paginated)' })
+  list(@CurrentUser() user: AuthenticatedUser, @Query() query: ListWarrantyClaimsQueryDto) {
+    return this.specialized.listWarrantyClaims(user, query);
+  }
+
+  @Get(':id')
+  @RequirePermissions('inventory.view')
+  get(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.specialized.getWarrantyClaim(user, id);
+  }
+
+  @Patch(':id/status')
+  @RequirePermissions('inventory.adjust')
+  @ApiOperation({ summary: 'Advance claim status (forward-only lifecycle)' })
+  status(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateWarrantyClaimStatusDto,
+  ) {
+    return this.specialized.updateWarrantyClaimStatus(user, id, dto);
+  }
+
+  @Patch(':id')
+  @RequirePermissions('inventory.adjust')
+  @ApiOperation({ summary: 'Update resolution notes / service cost / expected date' })
+  update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateWarrantyClaimDto,
+  ) {
+    return this.specialized.updateWarrantyClaim(user, id, dto);
+  }
+}
+
 @ApiTags('restaurant')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard, FeatureGuard)
@@ -1077,6 +1466,7 @@ export class RestaurantController {
     PharmacyController,
     ClothingController,
     ElectronicsController,
+    WarrantyClaimsController,
     RestaurantController,
   ],
   providers: [SpecializedService, BranchAccessService, FeatureGuard],

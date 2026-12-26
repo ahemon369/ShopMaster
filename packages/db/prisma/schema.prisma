@@ -121,6 +121,7 @@ model Tenant {
   restaurantTables   RestaurantTable[]
   restaurantOrders   RestaurantOrder[]
   restaurantOrderItems RestaurantOrderItem[]
+  warrantyClaims       WarrantyClaim[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -249,6 +250,7 @@ model Branch {
   stockBatches   StockBatch[]
   restaurantTables RestaurantTable[]
   restaurantOrders RestaurantOrder[]
+  warrantyClaims   WarrantyClaim[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -829,6 +831,7 @@ model Customer {
   group    CustomerGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
   sales    Sale[]
   payments Payment[]
+  warrantyClaims WarrantyClaim[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -1778,6 +1781,57 @@ model SerialUnit {
   @@index([tenantId, productId, status])
   @@index([tenantId, branchId, status])
   @@index([tenantId, saleId])
+
+  warrantyClaims WarrantyClaim[]
+}
+
+enum WarrantyClaimStatus {
+  RECEIVED
+  IN_SERVICE
+  READY
+  DELIVERED
+  REJECTED
+}
+
+/// Warranty / service claim for a sold (or walk-in) unit. Snapshots keep
+/// history readable even if the serial/customer/product rows change;
+/// serialUnitId/customerId link when matched inside the tenant.
+/// claimNo (WC-000001) is minted from TenantCounter key=WARRANTY_CLAIM
+/// inside the create transaction, same pattern as invoice numbering.
+model WarrantyClaim {
+  id                    String              @id @default(cuid())
+  tenantId              String
+  branchId              String?
+  serialUnitId          String?
+  customerId            String?
+  claimNo               String
+  productName           String
+  serialNo              String?
+  customerName          String
+  customerPhone         String?
+  issue                 String
+  status                WarrantyClaimStatus @default(RECEIVED)
+  inWarranty            Boolean             @default(false)
+  warrantyExpiresAt     DateTime?
+  receivedAt            DateTime            @default(now())
+  expectedAt            DateTime?
+  resolvedAt            DateTime?
+  resolutionNotes       String?
+  serviceCost           Decimal             @default(0) @db.Decimal(14, 2)
+  createdByMembershipId String?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch     Branch?     @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  serialUnit SerialUnit? @relation(fields: [serialUnitId], references: [id], onDelete: SetNull)
+  customer   Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, claimNo])
+  @@index([tenantId, status, receivedAt])
+  @@index([tenantId, serialNo])
+  @@index([tenantId, customerId])
+  @@index([tenantId, branchId, status])
 }
 
 enum RestaurantTableStatus {

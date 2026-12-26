@@ -87,6 +87,8 @@ export const TENANT_OWNED_MODELS = [
   'BillingPayment',
   // Phase 13
   'NotificationPreference',
+  // Warranty claim tracking
+  'WarrantyClaim',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

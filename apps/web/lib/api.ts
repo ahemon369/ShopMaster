@@ -963,6 +963,33 @@ export const api = {
   },
   updateSerial: (id: string, input: { status?: string; note?: string }) =>
     request<SerialUnit>(`/electronics/serials/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  warrantyClaims: (params?: { status?: string; search?: string; page?: number; pageSize?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.search) qs.set('search', params.search);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    return request<WarrantyClaimList>(`/warranty-claims?${qs}`, { method: 'GET' }, true);
+  },
+  createWarrantyClaim: (input: {
+    serialNo?: string;
+    productName?: string;
+    customerId?: string;
+    customerName?: string;
+    customerPhone?: string;
+    issue: string;
+    branchId?: string;
+    expectedAt?: string;
+    serviceCost?: number;
+  }) =>
+    request<WarrantyClaim>('/warranty-claims', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateWarrantyClaimStatus: (id: string, input: { status: string; resolutionNotes?: string }) =>
+    request<WarrantyClaim>(`/warranty-claims/${id}/status`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  updateWarrantyClaim: (
+    id: string,
+    input: { resolutionNotes?: string; serviceCost?: number; expectedAt?: string },
+  ) =>
+    request<WarrantyClaim>(`/warranty-claims/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
   restaurantTables: (branchId?: string) =>
     request<{ items: RestaurantTable[] }>(
       `/restaurant/tables${branchId ? `?branchId=${branchId}` : ''}`,
@@ -2482,6 +2509,38 @@ export interface SerialUnit {
   sale: { id: string; invoiceNo: string; soldAt: string } | null;
   warrantyRemainingDays: number | null;
   underWarranty: boolean;
+}
+
+export interface WarrantyClaim {
+  id: string;
+  branchId: string | null;
+  serialUnitId: string | null;
+  customerId: string | null;
+  claimNo: string;
+  productName: string;
+  serialNo: string | null;
+  customerName: string;
+  customerPhone: string | null;
+  issue: string;
+  status: string;
+  inWarranty: boolean;
+  inWarrantyNow: boolean;
+  warrantyExpiresAt: string | null;
+  receivedAt: string;
+  expectedAt: string | null;
+  resolvedAt: string | null;
+  resolutionNotes: string | null;
+  serviceCost: string;
+  branch: { id: string; name: string } | null;
+  customer: { id: string; name: string; phone: string | null } | null;
+}
+export interface WarrantyClaimList {
+  items: WarrantyClaim[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  counts: Record<string, number>;
 }
 export interface RestaurantTable {
   id: string;
