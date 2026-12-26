@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { createRedisConnection, loadEnv } from '@shopmaster/config';
+import { createRedisConnection, loadEnv, logRedisErrorThrottled } from '@shopmaster/config';
 import { Queue, Worker } from 'bullmq';
 import { processBillingJob } from './processors/billing.processor';
 import { processNotificationsJob } from './processors/notifications.processor';
@@ -27,20 +27,30 @@ async function bootstrap(): Promise<void> {
   }
 
   const connection = createRedisConnection(env.REDIS_URL, 'worker');
-  const worker = new Worker('system', processSystemJob, { connection });
+  // Upstash free tier = 500k requests/month. BullMQ defaults (drainDelay
+  // 5s, stalled check 30s, x3 queues) burned ~160k commands/day and
+  // exhausted the quota in 2 days (2026-12-26 incident). Long drain delay
+  // does not add job latency: the blocking pop wakes when a job arrives.
+  const workerOptions = {
+    connection,
+    drainDelay: 120,
+    stalledInterval: 300_000,
+    lockDuration: 120_000,
+  };
+  const worker = new Worker('system', processSystemJob, workerOptions);
   // Phase 12: daily subscription expiry sweep (02:00 Asia/Dhaka).
-  const billingWorker = new Worker('billing', processBillingJob, { connection });
+  const billingWorker = new Worker('billing', processBillingJob, workerOptions);
   const billingQueue = new Queue('billing', { connection });
   await billingQueue.add('subscription-expiry', {}, {
     repeat: { pattern: '0 2 * * *', tz: 'Asia/Dhaka' },
     jobId: 'subscription-expiry-daily',
   }).catch((err) => logger.warn(`billing repeat job not scheduled: ${err.message}`));
-  billingWorker.on('error', (err) => logger.error(`billing worker error: ${err.message}`));
+  billingWorker.on('error', (err) => logRedisErrorThrottled('billing-worker', err.message));
 
   // Phase 13: notification digests — daily 08:00 Asia/Dhaka for all types,
   // hourly subscription-expiry check. Stable repeat job ids = idempotent
   // registration across restarts; dedupe keys make reruns harmless.
-  const notificationsWorker = new Worker('notifications', processNotificationsJob, { connection });
+  const notificationsWorker = new Worker('notifications', processNotificationsJob, workerOptions);
   const notificationsQueue = new Queue('notifications', { connection });
   await notificationsQueue
     .add('daily-digest', {}, {
@@ -58,7 +68,7 @@ async function bootstrap(): Promise<void> {
     logger.error(`notifications job ${job?.name} (${job?.id}) failed: ${err.message}`);
   });
   notificationsWorker.on('error', (err) =>
-    logger.error(`notifications worker error: ${err.message}`),
+    logRedisErrorThrottled('notifications-worker', err.message),
   );
   logger.log('notification jobs registered (daily 08:00 Asia/Dhaka digest, hourly subscription check)');
 
@@ -68,7 +78,7 @@ async function bootstrap(): Promise<void> {
   worker.on('error', (err) => {
     // Connection-level errors: log and let ioredis reconnect with backoff
     // instead of crashing the worker process.
-    logger.error(`worker connection error: ${err.message}`);
+    logRedisErrorThrottled('system-worker', err.message);
   });
 
   const shutdown = async (): Promise<void> => {
