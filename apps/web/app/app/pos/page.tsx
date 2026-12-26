@@ -1,6 +1,6 @@
 'use client';
 
-import { evaluateCoupon, formatBDT, loyaltyRedeem } from '@shopmaster/shared';
+import { evaluateCoupon, formatBDT, formatPoints, loyaltyRedeem } from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Camera,
@@ -1416,19 +1416,19 @@ export default function PosPage() {
               <div className="space-y-1">
                 <Label htmlFor="loyalty-redeem">
                   {t('pos.loyalty')}
-                  {customer ? ` (balance ${customer.loyaltyPoints ?? 0})` : ''}
+                  {customer ? ` (balance ${formatPoints(customer.loyaltyPoints ?? 0)})` : ''}
                 </Label>
                 <Input
                   id="loyalty-redeem"
                   value={loyaltyInput}
-                  inputMode="numeric"
+                  inputMode="decimal"
                   placeholder={customer ? 'Points to redeem' : 'Select customer first'}
                   disabled={!customer}
-                  onChange={(e) => setLoyaltyInput(e.target.value.replace(/[^\d]/g, ''))}
+                  onChange={(e) => setLoyaltyInput(e.target.value.replace(/[^\d.]/g, ''))}
                 />
                 {totals.loyaltyDiscount > 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    {totals.loyaltyPoints} points = -{formatBDT(totals.loyaltyDiscount)}
+                    {formatPoints(totals.loyaltyPoints)} points = -{formatBDT(totals.loyaltyDiscount)}
                   </p>
                 ) : null}
               </div>

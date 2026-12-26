@@ -1,6 +1,6 @@
 'use client';
 
-import { BUSINESS_CATEGORIES } from '@shopmaster/shared';
+import { BUSINESS_CATEGORIES, DEFAULT_LOYALTY_CATEGORY_RATES, LOYALTY_CATEGORY_KEYS } from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { z } from 'zod';
@@ -39,7 +39,7 @@ const schema = z.object({
   cashOpeningBalance: z.coerce.number().min(0).max(999999999),
   allowExpiredSale: z.boolean(),
   loyaltyEnabled: z.boolean(),
-  loyaltyEarnPer100Taka: z.coerce.number().int().min(0).max(1000),
+  loyaltyCategoryRates: z.record(z.string(), z.coerce.number().min(0).max(1000)),
   loyaltyPointValuePoisha: z.coerce.number().int().min(1).max(100000),
   dailySummaryEmail: z.boolean(),
   features: z.record(z.string(), z.boolean()),
@@ -76,7 +76,7 @@ function toForm(profile: BusinessProfile): FormState {
     cashOpeningBalance: profile.settings.cashOpeningBalance ?? 0,
     allowExpiredSale: profile.settings.allowExpiredSale ?? false,
     loyaltyEnabled: profile.settings.loyaltyEnabled ?? true,
-    loyaltyEarnPer100Taka: profile.settings.loyaltyEarnPer100Taka ?? 1,
+    loyaltyCategoryRates: { ...DEFAULT_LOYALTY_CATEGORY_RATES, ...(profile.settings.loyaltyCategoryRates ?? {}) },
     loyaltyPointValuePoisha: profile.settings.loyaltyPointValuePoisha ?? 100,
     dailySummaryEmail: profile.settings.dailySummaryEmail ?? true,
     features: { ...(profile.features ?? {}) },
@@ -148,7 +148,7 @@ export default function SettingsPage() {
           cashOpeningBalance: input.cashOpeningBalance,
           allowExpiredSale: input.allowExpiredSale,
           loyaltyEnabled: input.loyaltyEnabled,
-          loyaltyEarnPer100Taka: input.loyaltyEarnPer100Taka,
+          loyaltyCategoryRates: input.loyaltyCategoryRates,
           loyaltyPointValuePoisha: input.loyaltyPointValuePoisha,
           dailySummaryEmail: input.dailySummaryEmail,
           features: overrides,
@@ -337,19 +337,30 @@ export default function SettingsPage() {
                 <p className="mt-1 pl-6 text-sm text-muted-foreground">
                   {t('settings.loyaltyDesc')}
                 </p>
-                <div className="mt-3 grid gap-3 pl-6 sm:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label htmlFor="loyaltyEarnPer100Taka">{t('settings.pointsPer100')}</Label>
-                    <Input
-                      id="loyaltyEarnPer100Taka"
-                      type="number"
-                      min={0}
-                      max={1000}
-                      value={form.loyaltyEarnPer100Taka}
-                      disabled={!form.loyaltyEnabled}
-                      onChange={(e) => update('loyaltyEarnPer100Taka', Number(e.target.value))}
-                    />
-                  </div>
+                <p className="mt-3 pl-6 text-sm font-medium">{t('settings.loyaltyRatesTitle')}</p>
+                <div className="mt-2 grid gap-3 pl-6 sm:grid-cols-2">
+                  {LOYALTY_CATEGORY_KEYS.map((key) => (
+                    <div className="space-y-2" key={key}>
+                      <Label htmlFor={`loyalty-rate-${key}`}>
+                        {t(`settings.loyaltyRate${key[0]!.toUpperCase()}${key.slice(1)}` as never)}
+                      </Label>
+                      <Input
+                        id={`loyalty-rate-${key}`}
+                        type="number"
+                        min={0}
+                        max={1000}
+                        step="0.5"
+                        value={form.loyaltyCategoryRates[key] ?? 0}
+                        disabled={!form.loyaltyEnabled}
+                        onChange={(e) =>
+                          update('loyaltyCategoryRates', {
+                            ...form.loyaltyCategoryRates,
+                            [key]: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </div>
+                  ))}
                   <div className="space-y-2">
                     <Label htmlFor="loyaltyPointValuePoisha">{t('settings.pointValue')}</Label>
                     <Input

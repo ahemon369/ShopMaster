@@ -825,7 +825,7 @@ model Customer {
   /// Baki (credit) receivable: positive = customer owes the shop.
   currentBalance Decimal   @default(0) @db.Decimal(14, 2)
   /// Loyalty points balance (earn on paid sales, redeem as discount).
-  loyaltyPoints  Int       @default(0)
+  loyaltyPoints  Decimal   @default(0) @db.Decimal(12, 2)
   isActive       Boolean   @default(true)
   deletedAt      DateTime?
   createdAt      DateTime  @default(now())
@@ -901,8 +901,8 @@ model Sale {
   returnedAmount         Decimal       @default(0) @db.Decimal(14, 2)
   /// Loyalty: points earned (on paid amount) / redeemed on this sale.
   /// loyaltyDiscountAmount is included inside discountAmount.
-  loyaltyPointsEarned    Int           @default(0)
-  loyaltyPointsRedeemed  Int           @default(0)
+  loyaltyPointsEarned    Decimal       @default(0) @db.Decimal(12, 2)
+  loyaltyPointsRedeemed  Decimal       @default(0) @db.Decimal(12, 2)
   loyaltyDiscountAmount  Decimal       @default(0) @db.Decimal(14, 2)
   /// Coupon applied at checkout: FK + code snapshot (survives coupon
   /// delete/rename). couponDiscountAmount is included in discountAmount.

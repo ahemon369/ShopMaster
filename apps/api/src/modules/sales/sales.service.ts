@@ -10,7 +10,8 @@ import {
   COUPON_REJECT_MESSAGES,
   DEFAULT_BUSINESS_SETTINGS,
   evaluateCoupon,
-  loyaltyEarn,
+  loyaltyEarnCategory,
+  roundPoints,
   loyaltyRedeem,
   normalizeCouponCode,
   toBaseQuantity,
@@ -61,7 +62,14 @@ export { dec, poishaOf };
 
 export function mergedSettings(raw: unknown): BusinessSettings {
   const stored = (raw && typeof raw === 'object' ? raw : {}) as Partial<BusinessSettings>;
-  return { ...DEFAULT_BUSINESS_SETTINGS, ...stored };
+  return {
+    ...DEFAULT_BUSINESS_SETTINGS,
+    ...stored,
+    loyaltyCategoryRates: {
+      ...DEFAULT_BUSINESS_SETTINGS.loyaltyCategoryRates,
+      ...(stored.loyaltyCategoryRates ?? {}),
+    },
+  };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -82,6 +90,8 @@ export function serializeSale(sale: any) {
   const out = { ...sale };
   for (const key of money) out[key] = Number(sale[key] ?? 0).toFixed(2);
   out.taxRatePercent = Number(sale.taxRatePercent ?? 0);
+  out.loyaltyPointsEarned = Number(sale.loyaltyPointsEarned ?? 0);
+  out.loyaltyPointsRedeemed = Number(sale.loyaltyPointsRedeemed ?? 0);
   if (Array.isArray(sale.items)) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     out.items = sale.items.map((item: any) => ({
@@ -410,7 +420,7 @@ export class SalesService {
     const productIds = [...new Set(dto.items.map((i) => i.productId))];
     const products = await db.product.findMany({
       where: { id: { in: productIds } },
-      include: { variants: true },
+      include: { variants: true, category: { select: { name: true } } },
     });
     const productById = new Map(products.map((p) => [p.id, p]));
     for (const id of productIds) {
@@ -424,7 +434,7 @@ export class SalesService {
     let customer: {
       id: string;
       name: string;
-      loyaltyPoints: number;
+      loyaltyPoints: unknown;
       group: { name: string; discountPercent: unknown; isActive: boolean } | null;
     } | null = null;
     if (dto.customerId) {
@@ -591,7 +601,7 @@ export class SalesService {
     }
     const loyalty = loyaltyRedeem(
       redeemRequested,
-      customer?.loyaltyPoints ?? 0,
+      Number(customer?.loyaltyPoints ?? 0),
       afterCoupon - invoiceDiscount,
       settings,
     );
@@ -634,7 +644,23 @@ export class SalesService {
       );
     }
     const paymentStatus = due === 0 ? 'PAID' : paid > 0 ? 'PARTIALLY_PAID' : 'UNPAID';
-    const loyaltyEarned = customer ? loyaltyEarn(paid, settings) : 0;
+    // Category-wise earn on net line amounts, scaled by invoice discounts
+    // and paid proportion (unpaid portion earns nothing).
+    const loyaltyScale =
+      afterLineDiscount > 0 && total > 0
+        ? Math.max(0, (afterLineDiscount - (coupon?.discountPoisha ?? 0) - invoiceDiscount - loyalty.discountPoisha) / afterLineDiscount) *
+          (paid / total)
+        : 0;
+    const loyaltyEarned = customer
+      ? loyaltyEarnCategory(
+          lines.map((l) => ({
+            categoryName: l.product.category?.name ?? null,
+            amountPoisha: l.lineTotalPoisha,
+          })),
+          loyaltyScale,
+          settings,
+        )
+      : 0;
 
     // Aggregate tracked stock need per (product, variant) identity
     // (branch-specific). A variant line deducts ONLY the variant row; a
@@ -698,8 +724,8 @@ export class SalesService {
         // overdraw.
         if (customer && (due > 0 || loyalty.points > 0 || loyaltyEarned > 0)) {
           const rows = await tx.$queryRaw<
-            { currentBalance: string; creditLimit: string; loyaltyPoints: number }[]
-          >`SELECT "currentBalance"::text AS "currentBalance", "creditLimit"::text AS "creditLimit", "loyaltyPoints"
+            { currentBalance: string; creditLimit: string; loyaltyPoints: string }[]
+          >`SELECT "currentBalance"::text AS "currentBalance", "creditLimit"::text AS "creditLimit", "loyaltyPoints"::text AS "loyaltyPoints"
             FROM "Customer" WHERE "id" = ${customer.id} AND "tenantId" = ${user.tenantId} FOR UPDATE`;
           const row = rows[0];
           if (!row) throw new NotFoundException('Customer not found');
@@ -710,16 +736,16 @@ export class SalesService {
               `Credit limit exceeded: balance ${dec(balance)} + due ${dec(due)} > limit ${dec(limit)}`,
             );
           }
-          if (loyalty.points > row.loyaltyPoints) {
+          if (loyalty.points > Number(row.loyaltyPoints)) {
             throw new UnprocessableEntityException(
-              `Not enough loyalty points: balance ${row.loyaltyPoints}, redeem ${loyalty.points}`,
+              `Not enough loyalty points: balance ${Number(row.loyaltyPoints)}, redeem ${loyalty.points}`,
             );
           }
           await tx.customer.update({
             where: { id: customer.id },
             data: {
               currentBalance: dec(balance + due),
-              loyaltyPoints: row.loyaltyPoints - loyalty.points + loyaltyEarned,
+              loyaltyPoints: roundPoints(Number(row.loyaltyPoints) - loyalty.points + loyaltyEarned),
             },
           });
         }
@@ -1372,21 +1398,23 @@ export class SalesService {
       // reverses exactly, matching void). Same for online + offline sync.
       const loyaltyDelta = (points: number) =>
         totalPoisha > 0
-          ? Math.floor((points * (alreadyReturned + refundTotal)) / totalPoisha) -
-            Math.floor((points * alreadyReturned) / totalPoisha)
+          ? roundPoints((points * (alreadyReturned + refundTotal)) / totalPoisha) -
+            roundPoints((points * alreadyReturned) / totalPoisha)
           : 0;
-      const pointsNet =
-        loyaltyDelta(sale.loyaltyPointsRedeemed ?? 0) - loyaltyDelta(sale.loyaltyPointsEarned ?? 0);
+      const pointsNet = roundPoints(
+        loyaltyDelta(Number(sale.loyaltyPointsRedeemed ?? 0)) -
+          loyaltyDelta(Number(sale.loyaltyPointsEarned ?? 0)),
+      );
       if (sale.customerId && (dueReduced > 0 || pointsNet !== 0)) {
-        const rows = await tx.$queryRaw<{ currentBalance: string; loyaltyPoints: number }[]>`
-          SELECT "currentBalance"::text AS "currentBalance", "loyaltyPoints" FROM "Customer"
+        const rows = await tx.$queryRaw<{ currentBalance: string; loyaltyPoints: string }[]>`
+          SELECT "currentBalance"::text AS "currentBalance", "loyaltyPoints"::text AS "loyaltyPoints" FROM "Customer"
           WHERE "id" = ${sale.customerId} AND "tenantId" = ${user.tenantId} FOR UPDATE`;
         if (rows[0]) {
           await tx.customer.update({
             where: { id: sale.customerId },
             data: {
               currentBalance: dec(Math.max(0, poishaOf(rows[0].currentBalance) - dueReduced)),
-              loyaltyPoints: Math.max(0, rows[0].loyaltyPoints + pointsNet),
+              loyaltyPoints: Math.max(0, roundPoints(Number(rows[0].loyaltyPoints) + pointsNet)),
             },
           });
         }
@@ -1585,10 +1613,10 @@ export class SalesService {
         });
       }
       const due = poishaOf(sale.dueAmount);
-      const pointsBack = (sale.loyaltyPointsRedeemed ?? 0) - (sale.loyaltyPointsEarned ?? 0);
+      const pointsBack = roundPoints(Number(sale.loyaltyPointsRedeemed ?? 0) - Number(sale.loyaltyPointsEarned ?? 0));
       if (sale.customerId && (due > 0 || pointsBack !== 0)) {
-        const rows = await tx.$queryRaw<{ currentBalance: string; loyaltyPoints: number }[]>`
-          SELECT "currentBalance"::text AS "currentBalance", "loyaltyPoints" FROM "Customer"
+        const rows = await tx.$queryRaw<{ currentBalance: string; loyaltyPoints: string }[]>`
+          SELECT "currentBalance"::text AS "currentBalance", "loyaltyPoints"::text AS "loyaltyPoints" FROM "Customer"
           WHERE "id" = ${sale.customerId} AND "tenantId" = ${user.tenantId} FOR UPDATE`;
         if (rows[0]) {
           await tx.customer.update({
@@ -1596,7 +1624,7 @@ export class SalesService {
             data: {
               currentBalance: dec(Math.max(0, poishaOf(rows[0].currentBalance) - due)),
               // Refund redeemed, claw back earned (clamp at 0 if already spent).
-              loyaltyPoints: Math.max(0, rows[0].loyaltyPoints + pointsBack),
+              loyaltyPoints: Math.max(0, roundPoints(Number(rows[0].loyaltyPoints) + pointsBack)),
             },
           });
         }

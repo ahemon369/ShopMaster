@@ -1,6 +1,6 @@
 'use client';
 
-import { formatBDT } from '@shopmaster/shared';
+import { formatBDT, formatPoints } from '@shopmaster/shared';
 import { Printer, X } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -91,12 +91,12 @@ function ThermalReceipt({ sale, widthMm }: { sale: SaleDetail; widthMm: 58 | 80 
       ) : null}
       {(sale.loyaltyPointsRedeemed ?? 0) > 0 ? (
         <Row
-          label={`Loyalty redeemed (${sale.loyaltyPointsRedeemed} pts)`}
+          label={`Loyalty redeemed (${formatPoints(sale.loyaltyPointsRedeemed ?? 0)} pts)`}
           value={`-${taka(sale.loyaltyDiscountAmount ?? 0)}`}
         />
       ) : null}
       {(sale.loyaltyPointsEarned ?? 0) > 0 ? (
-        <Row label="Loyalty points earned" value={`${sale.loyaltyPointsEarned} pts`} />
+        <Row label="Loyalty points earned" value={`${formatPoints(sale.loyaltyPointsEarned ?? 0)} pts`} />
       ) : null}
       <p>{line}</p>
       <p className="text-center">{b.settings.receiptFooter || 'Thank you!'}</p>

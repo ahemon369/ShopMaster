@@ -1,5 +1,6 @@
 'use client';
 
+import { formatPoints } from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Users, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
@@ -359,7 +360,7 @@ export default function CustomersPage() {
                   <span className={Number(c.currentBalance) > 0 ? 'font-bold text-destructive' : 'text-muted-foreground'}>
                     Due {taka(c.currentBalance)}
                   </span>
-                  <span className="text-muted-foreground">★ {c.loyaltyPoints ?? 0} pts</span>
+                  <span className="text-muted-foreground">★ {formatPoints(c.loyaltyPoints ?? 0)} pts</span>
                   {Number(c.currentBalance) > 0 &&
                   whatsAppLink(
                     c.phone,

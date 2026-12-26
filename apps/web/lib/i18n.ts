@@ -764,6 +764,15 @@ export const DICTIONARY = {
     'settings.loyaltyDesc':
       'Customers earn points on paid sales and redeem them as discount at POS.',
     'settings.pointsPer100': 'Points per 100 taka paid',
+    'settings.loyaltyRatesTitle': 'Points per ৳1,000 by category',
+    'settings.loyaltyRateGrocery': 'Grocery',
+    'settings.loyaltyRateMobilePhones': 'Mobile Phones',
+    'settings.loyaltyRateElectronics': 'Electronics',
+    'settings.loyaltyRatePharmacy': 'Pharmacy',
+    'settings.loyaltyRateFashionClothing': 'Fashion & Clothing',
+    'settings.loyaltyRateCosmetics': 'Cosmetics',
+    'settings.loyaltyRateFurniture': 'Furniture',
+    'settings.loyaltyRateGeneral': 'General Products',
     'settings.pointValue': '1 point value (poisha, 100 = 1 taka)',
     'settings.allowNegativeStock': 'Allow negative stock',
     'settings.allowNegativeStockDesc':
@@ -2175,6 +2184,15 @@ export const DICTIONARY = {
     'settings.loyaltyDesc':
       'ক্রেতারা পরিশোধিত বিক্রিতে পয়েন্ট পাবেন এবং POS-এ ছাড় হিসেবে ব্যবহার করতে পারবেন।',
     'settings.pointsPer100': 'প্রতি ১০০ টাকা পরিশোধে পয়েন্ট',
+    'settings.loyaltyRatesTitle': 'ক্যাটাগরি অনুযায়ী প্রতি ৳১,০০০-এ পয়েন্ট',
+    'settings.loyaltyRateGrocery': 'মুদি (Grocery)',
+    'settings.loyaltyRateMobilePhones': 'মোবাইল ফোন',
+    'settings.loyaltyRateElectronics': 'ইলেকট্রনিক্স',
+    'settings.loyaltyRatePharmacy': 'ফার্মেসি',
+    'settings.loyaltyRateFashionClothing': 'ফ্যাশন ও পোশাক',
+    'settings.loyaltyRateCosmetics': 'কসমেটিক্স',
+    'settings.loyaltyRateFurniture': 'আসবাবপত্র',
+    'settings.loyaltyRateGeneral': 'সাধারণ পণ্য',
     'settings.pointValue': '১ পয়েন্টের মূল্য (পয়সা, ১০০ = ১ টাকা)',
     'settings.allowNegativeStock': 'ঋণাত্মক মজুদ অনুমোদন করুন',
     'settings.allowNegativeStockDesc':

@@ -29,7 +29,14 @@ function assertLogoUrl(logoUrl: string | undefined): void {
 
 function mergedSettings(raw: unknown): BusinessSettings {
   const stored = (raw && typeof raw === 'object' ? raw : {}) as Partial<BusinessSettings>;
-  return { ...DEFAULT_BUSINESS_SETTINGS, ...stored };
+  return {
+    ...DEFAULT_BUSINESS_SETTINGS,
+    ...stored,
+    loyaltyCategoryRates: {
+      ...DEFAULT_BUSINESS_SETTINGS.loyaltyCategoryRates,
+      ...(stored.loyaltyCategoryRates ?? {}),
+    },
+  };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -201,6 +208,10 @@ export class BusinessesService {
           features: {
             ...mergedSettings(existing.settings).features,
             ...(dto.settings.features ?? {}),
+          },
+          loyaltyCategoryRates: {
+            ...mergedSettings(existing.settings).loyaltyCategoryRates,
+            ...(dto.settings.loyaltyCategoryRates ?? {}),
           },
         }
       : undefined;

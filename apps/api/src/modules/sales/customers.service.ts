@@ -35,6 +35,7 @@ function serializeCustomer(c: any) {
     creditLimit: dec(poishaOf(c.creditLimit)),
     openingBalance: dec(poishaOf(c.openingBalance)),
     currentBalance: dec(poishaOf(c.currentBalance)),
+    loyaltyPoints: Number(c.loyaltyPoints ?? 0),
     birthday: c.birthday ? c.birthday.toISOString().slice(0, 10) : null,
     group: c.group
       ? {

@@ -1,4 +1,8 @@
 /** Shared enums/constants used by both web and api. Keep runtime-dependency free. */
+import {
+  DEFAULT_LOYALTY_CATEGORY_RATES,
+  type LoyaltyCategoryKey,
+} from './loyalty';
 
 export const SHOP_TYPES = [
   'GENERAL',
@@ -350,10 +354,12 @@ export const DEFAULT_BUSINESS_SETTINGS = {
   // pharmacy batches cannot be sold unless explicitly allowed.
   features: {},
   allowExpiredSale: false,
-  // Loyalty points: earn per full 100 taka paid; 1 point = 100 poisha (1 taka).
+  // Loyalty points: category-wise points per ৳1,000 net paid purchase;
+  // 1 redeemed point = 100 poisha (1 taka). loyaltyEarnPer100Taka deprecated.
   loyaltyEnabled: true,
   loyaltyEarnPer100Taka: 1,
   loyaltyPointValuePoisha: 100,
+  loyaltyCategoryRates: { ...DEFAULT_LOYALTY_CATEGORY_RATES },
   // Owner daily summary email (yesterday's sales/profit/due, 08:00 Dhaka).
   dailySummaryEmail: true,
 } as const;
@@ -372,6 +378,7 @@ export interface BusinessSettings {
   loyaltyEnabled: boolean;
   loyaltyEarnPer100Taka: number;
   loyaltyPointValuePoisha: number;
+  loyaltyCategoryRates: Record<LoyaltyCategoryKey, number>;
   dailySummaryEmail: boolean;
 }
 

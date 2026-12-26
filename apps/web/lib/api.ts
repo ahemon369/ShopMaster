@@ -1664,6 +1664,7 @@ export interface BusinessSettings {
   loyaltyEnabled?: boolean;
   loyaltyEarnPer100Taka?: number;
   loyaltyPointValuePoisha?: number;
+  loyaltyCategoryRates?: Record<string, number>;
   /** Owner daily summary email 08:00 Asia/Dhaka (default true). */
   dailySummaryEmail?: boolean;
 }

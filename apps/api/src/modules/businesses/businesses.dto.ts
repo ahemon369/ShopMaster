@@ -29,6 +29,18 @@ export class BusinessFeaturesDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() 'electronics.serialWarranty'?: boolean;
 }
 
+/** Category-wise loyalty earn rates: points per ৳1,000 purchase. */
+export class LoyaltyCategoryRatesDto {
+  @ApiPropertyOptional({ example: 10 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) grocery?: number;
+  @ApiPropertyOptional({ example: 2.5 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) mobilePhones?: number;
+  @ApiPropertyOptional({ example: 5 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) electronics?: number;
+  @ApiPropertyOptional({ example: 5 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) pharmacy?: number;
+  @ApiPropertyOptional({ example: 20 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) fashionClothing?: number;
+  @ApiPropertyOptional({ example: 20 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) cosmetics?: number;
+  @ApiPropertyOptional({ example: 10 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) furniture?: number;
+  @ApiPropertyOptional({ example: 10 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) general?: number;
+}
+
 export class BusinessSettingsDto {
   @ApiPropertyOptional({ example: 'BDT', description: 'Only BDT is supported for now' })
   @IsOptional()
@@ -117,6 +129,12 @@ export class BusinessSettingsDto {
   @Min(1)
   @Max(100000)
   loyaltyPointValuePoisha?: number;
+
+  @ApiPropertyOptional({ description: 'Category-wise loyalty points per 1000 taka' })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => LoyaltyCategoryRatesDto)
+  loyaltyCategoryRates?: LoyaltyCategoryRatesDto;
 
   @ApiPropertyOptional({
     example: true,
