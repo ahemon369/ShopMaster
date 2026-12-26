@@ -543,13 +543,13 @@ export default function AdminPage() {
                   <Kpi
                     label="Businesses"
                     value={ov.businesses.total}
-                    sub={`${ov.businesses.active} active · ${ov.businesses.trial} trial · ${ov.businesses.suspended} suspended`}
+                    sub={`${ov.businesses.active} not suspended · ${ov.businesses.trial} on trial · ${ov.businesses.suspended} suspended`}
                     icon={<Building2 className="h-4 w-4" aria-hidden />}
                   />
                   <Kpi
                     label="Active subscriptions"
                     value={ov.subscriptions.active}
-                    sub={`${ov.subscriptions.trial} trial · ${ov.subscriptions.pastDue} past due · ${ov.subscriptions.expired} expired · ${ov.subscriptions.cancelled} cancelled`}
+                    sub={`${ov.subscriptions.trial} on trial · ${ov.subscriptions.pastDue} past due · ${ov.subscriptions.expired} expired · ${ov.subscriptions.cancelled} cancelled`}
                     icon={<Users className="h-4 w-4" aria-hidden />}
                   />
                   <Kpi

@@ -264,6 +264,20 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
   };
 
+  // A persisted branch selection can go stale (branch deleted, or left
+  // over from another business on a fresh page load where tenantId was
+  // not yet known). The <select> then displays its first option ("All
+  // branches") while the store still sends the dead id, and the API
+  // 404s "Branch not found". Validate against the caller's branches
+  // and fall back to all-branches.
+  useEffect(() => {
+    if (!branchId || !effectiveMe) return;
+    if (!effectiveMe.branches.some((b) => b.id === branchId)) {
+      setBranch(null);
+      updateCachedSessionSelectedBranch(null, effectiveMe.tenant.id);
+    }
+  }, [branchId, effectiveMe, setBranch]);
+
   useEffect(() => {
     setMobileOpen(false);
     setPanel(null);

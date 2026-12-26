@@ -414,7 +414,7 @@ export const api = {
     ),
   dashboardLowStock: (branchId?: string | null, limit = 10) =>
     request<DashboardLowStock>(
-      `/dashboard/low-stock?limit=${limit}${branchId ? `&branchId=${branchId}` : ''}`,
+      `/dashboard/low-stock?limit=${limit}${branchId && branchId !== 'all' ? `&branchId=${branchId}` : ''}`,
       { method: 'GET' },
       true,
     ),
@@ -1349,7 +1349,8 @@ function dashboardQs(params: DashboardParams): string {
     qs.set('from', params.from);
     qs.set('to', params.to);
   }
-  if (params.branchId) qs.set('branchId', params.branchId);
+  // 'all' is the all-branches selector, never a branch id to send.
+  if (params.branchId && params.branchId !== 'all') qs.set('branchId', params.branchId);
   return qs.toString();
 }
 

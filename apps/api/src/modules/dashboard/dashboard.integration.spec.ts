@@ -323,6 +323,27 @@ describeLocal('Phase 6 dashboard analytics (integration)', () => {
     });
   });
 
+  it("summary branchId=all: aggregates across branches, same as omitting branchId", async () => {
+    const res = await http()
+      .get('/api/v1/dashboard/summary?preset=today&branchId=all')
+      .set(auth(tokenA))
+      .expect(200);
+    expect(res.body.range.branchId).toBeNull();
+    expect(res.body.metrics).toMatchObject({
+      totalSales: '1500.00',
+      totalRevenue: '1450.00',
+      collectedAmount: '1450.00',
+      totalExpenses: '450.00',
+      totalOrders: 2,
+    });
+    const low = await http()
+      .get('/api/v1/dashboard/low-stock?branchId=all')
+      .set(auth(tokenA))
+      .expect(200);
+    expect(low.body.branchId).toBeNull();
+    expect(low.body.count).toBeGreaterThanOrEqual(1);
+  });
+
   it('custom range spans yesterday+today; invalid ranges are 400', async () => {
     const res = await http()
       .get(`/api/v1/dashboard/summary?preset=custom&from=${yesterday}&to=${today}`)

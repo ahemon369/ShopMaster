@@ -59,7 +59,10 @@ export class DashboardQueryDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   to?: string;
 
-  @ApiPropertyOptional({ description: 'Limit to one branch (must be allowed for the caller)' })
+  @ApiPropertyOptional({
+    description:
+      "Limit to one branch (must be allowed for the caller); omit or 'all' for all allowed branches",
+  })
   @IsOptional()
   @IsString()
   branchId?: string;
@@ -187,9 +190,14 @@ export class DashboardService {
     return this.prisma.tenant(user.tenantId);
   }
 
-  /** Branch scope: explicit branch (validated) else caller's allowed set. */
+  /**
+   * Branch scope: explicit branch (validated) else caller's allowed set.
+   * 'all' (and empty) is the explicit all-branches selector — aggregates
+   * across every branch the caller may access, tenant-scoped. It must
+   * never be treated as a branch id (that 404'd the dashboard).
+   */
   private async scope(user: AuthenticatedUser, branchId?: string): Promise<BranchScope> {
-    if (branchId) {
+    if (branchId && branchId !== 'all') {
       await this.branchAccess.assertBranchAccess(user, branchId);
       const branch = await this.tenant(user).branch.findFirst({
         where: { id: branchId, deletedAt: null },

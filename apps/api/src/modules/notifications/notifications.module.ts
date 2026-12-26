@@ -183,7 +183,8 @@ export class NotificationService {
     const [items, total, unreadCount] = await Promise.all([
       db.notification.findMany({
         where,
-        orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+        // Strictly chronological, newest first (id breaks same-instant ties).
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
         select: {
