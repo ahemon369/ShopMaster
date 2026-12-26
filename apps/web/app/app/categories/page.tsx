@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 
 const categorySchema = z.object({
@@ -19,6 +20,7 @@ const selectClass =
   'flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 export default function CategoriesPage() {
+  const { t } = useLang();
   const ready = useProtected();
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
@@ -37,13 +39,13 @@ export default function CategoriesPage() {
       setError(null);
       invalidate();
     },
-    onError: (err) => setError(err instanceof Error ? err.message : 'Could not create category'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('categories.couldNotCreate')),
   });
 
   const archiveCategory = useMutation({
     mutationFn: api.archiveCategory,
     onSuccess: invalidate,
-    onError: (err) => setError(err instanceof Error ? err.message : 'Archive failed'),
+    onError: (err) => setError(err instanceof Error ? err.message : t('categories.archiveFailed')),
   });
 
   function onCreate(event: FormEvent<HTMLFormElement>) {
@@ -54,7 +56,7 @@ export default function CategoriesPage() {
       parentId: form.get('parentId') || undefined,
     });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? 'Check the form');
+      setError(parsed.error.issues[0]?.message ?? t('categories.checkForm'));
       return;
     }
     createCategory.mutate(parsed.data, { onSuccess: () => event.currentTarget.reset() });
@@ -63,7 +65,7 @@ export default function CategoriesPage() {
   if (!ready) {
     return (
       <main className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
-        Loading categories…
+        {t('categories.loading')}
       </main>
     );
   }
@@ -73,8 +75,8 @@ export default function CategoriesPage() {
   return (
     <AppShell>
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Categories</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Organise products into categories for browsing and reports.</p>
+        <h1 className="text-2xl font-semibold tracking-tight">{t('nav.categories')}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{t('categories.subtitle')}</p>
       </div>
         {error && (
           <p className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
@@ -83,16 +85,16 @@ export default function CategoriesPage() {
         )}
 
         <section className="rounded-lg border bg-card p-5">
-          <h2 className="font-semibold">Add category</h2>
+          <h2 className="font-semibold">{t('categories.add')}</h2>
           <form onSubmit={onCreate} className="mt-4 grid gap-4 sm:grid-cols-3">
             <div className="space-y-1.5">
-              <Label htmlFor="name">Name *</Label>
-              <Input id="name" name="name" placeholder="Rice & Grains" required />
+              <Label htmlFor="name">{t('common.name')} *</Label>
+              <Input id="name" name="name" placeholder={t('categories.namePh')} required />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="parentId">Parent category</Label>
+              <Label htmlFor="parentId">{t('categories.parent')}</Label>
               <select id="parentId" name="parentId" className={selectClass} defaultValue="">
-                <option value="">None (top level)</option>
+                <option value="">{t('categories.noneTopLevel')}</option>
                 {(categories.data ?? []).map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -102,18 +104,18 @@ export default function CategoriesPage() {
             </div>
             <div className="flex items-end">
               <Button type="submit" disabled={createCategory.isPending}>
-                {createCategory.isPending ? 'Adding…' : 'Add category'}
+                {createCategory.isPending ? t('categories.adding') : t('categories.add')}
               </Button>
             </div>
           </form>
         </section>
 
         <section className="rounded-lg border bg-card p-5">
-          <h2 className="font-semibold">Your categories</h2>
-          {categories.isLoading && <p className="mt-3 text-sm text-muted-foreground">Loading…</p>}
+          <h2 className="font-semibold">{t('categories.yours')}</h2>
+          {categories.isLoading && <p className="mt-3 text-sm text-muted-foreground">{t('categories.loadingList')}</p>}
           {categories.data && categories.data.length === 0 && (
             <p className="mt-3 text-sm text-muted-foreground">
-              No categories yet. Add one above — for example Rice &amp; Grains, Drinks, Snacks.
+              {t('categories.empty')}
             </p>
           )}
           <ul className="mt-3 divide-y">
@@ -123,12 +125,12 @@ export default function CategoriesPage() {
                   <p className="font-medium">{c.name}</p>
                   {c.parentId && (
                     <p className="text-xs text-muted-foreground">
-                      Under {byId.get(c.parentId) ?? '—'}
+                      {t('categories.under')} {byId.get(c.parentId) ?? '—'}
                     </p>
                   )}
                 </div>
                 <Button variant="ghost" size="sm" onClick={() => archiveCategory.mutate(c.id)}>
-                  Archive
+                  {t('categories.archive')}
                 </Button>
               </li>
             ))}

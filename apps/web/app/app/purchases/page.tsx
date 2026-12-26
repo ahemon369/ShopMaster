@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, type Product } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
@@ -30,6 +31,19 @@ interface Line {
 const STATUSES = ['DRAFT', 'ORDERED', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CANCELLED'];
 
 export default function PurchasesPage() {
+  const { t } = useLang();
+  const statusLabel = (status: string) =>
+    status === 'DRAFT'
+      ? t('purchases.statusDraft')
+      : status === 'ORDERED'
+        ? t('purchases.statusOrdered')
+        : status === 'PARTIALLY_RECEIVED'
+          ? t('purchases.statusPartiallyReceived')
+          : status === 'RECEIVED'
+            ? t('purchases.statusReceived')
+            : status === 'CANCELLED'
+              ? t('purchases.statusCancelled')
+              : status.replaceAll('_', ' ');
   const ready = useProtected();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -155,7 +169,7 @@ export default function PurchasesPage() {
         const created = await api.createSupplier({ name: newSupplierName.trim() });
         effectiveSupplierId = created.id;
       }
-      if (!effectiveSupplierId) throw new Error('Select a supplier or type a new supplier name.');
+      if (!effectiveSupplierId) throw new Error(t('purchases.selectSupplierError'));
       const dest =
         destination ||
         (shellBranchId
@@ -163,7 +177,7 @@ export default function PurchasesPage() {
           : branches.data?.[0]
             ? `branch:${branches.data[0].id}`
             : '');
-      if (!dest) throw new Error('Select a destination branch or warehouse.');
+      if (!dest) throw new Error(t('purchases.selectDestinationError'));
       const [kind, id] = dest.split(':');
       return api.createPurchase({
         supplierId: effectiveSupplierId,
@@ -188,7 +202,7 @@ export default function PurchasesPage() {
     onSuccess: (purchase) => {
       setError(null);
       setNotice(
-        `Purchase ${purchase.purchaseNo} created (${purchase.status.replaceAll('_', ' ')}).`,
+        `${t('purchases.purchaseWord')} ${purchase.purchaseNo} ${t('purchases.createdWord')} (${statusLabel(purchase.status)}).`,
       );
       setLines([]);
       setShowCreate(false);
@@ -201,12 +215,12 @@ export default function PurchasesPage() {
   const summary = report.data?.summary;
   const cards = summary
     ? [
-        { label: 'Purchased (received)', value: taka(summary.purchasedValue) },
-        { label: 'Paid to suppliers', value: taka(summary.paidAmount) },
-        { label: 'Returns', value: taka(summary.returnsValue) },
-        { label: 'Total payable due', value: taka(summary.totalPayable) },
-        { label: 'Advance with suppliers', value: taka(summary.totalAdvance) },
-        { label: 'Orders in range', value: String(summary.orders) },
+        { label: t('purchases.cardPurchased'), value: taka(summary.purchasedValue) },
+        { label: t('purchases.cardPaidSuppliers'), value: taka(summary.paidAmount) },
+        { label: t('purchases.cardReturns'), value: taka(summary.returnsValue) },
+        { label: t('purchases.cardTotalPayableDue'), value: taka(summary.totalPayable) },
+        { label: t('purchases.cardAdvanceSuppliers'), value: taka(summary.totalAdvance) },
+        { label: t('purchases.cardOrdersInRange'), value: String(summary.orders) },
       ]
     : [];
 
@@ -215,10 +229,10 @@ export default function PurchasesPage() {
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="flex items-center gap-2 text-xl font-semibold">
-            <ClipboardList className="h-5 w-5" aria-hidden /> Purchases
+            <ClipboardList className="h-5 w-5" aria-hidden /> {t('nav.purchases')}
           </h1>
           <Button className="ml-auto" onClick={() => setShowCreate((v) => !v)}>
-            <Plus className="mr-1 h-4 w-4" aria-hidden /> New purchase
+            <Plus className="mr-1 h-4 w-4" aria-hidden /> {t('purchases.newPurchase')}
           </Button>
         </div>
         {error ? (
@@ -239,7 +253,7 @@ export default function PurchasesPage() {
         <section className="space-y-3">
           <div className="flex flex-wrap items-end gap-2">
             <div className="space-y-1">
-              <Label htmlFor="report-from">From</Label>
+              <Label htmlFor="report-from">{t('purchases.from')}</Label>
               <Input
                 id="report-from"
                 type="date"
@@ -248,7 +262,7 @@ export default function PurchasesPage() {
               />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="report-to">To</Label>
+              <Label htmlFor="report-to">{t('purchases.to')}</Label>
               <Input
                 id="report-to"
                 type="date"
@@ -257,17 +271,16 @@ export default function PurchasesPage() {
               />
             </div>
             <p className="pb-2 text-xs text-muted-foreground">
-              Report range (Dhaka dates, default last 30 days). Purchases are not expenses — profit
-              charges COGS at sale time.
+              {t('purchases.reportRangeNote')}
             </p>
           </div>
           {report.isLoading || !report.data ? (
-            <p className="text-sm text-muted-foreground">Loading purchase report…</p>
+            <p className="text-sm text-muted-foreground">{t('purchases.loadingReport')}</p>
           ) : report.isError ? (
             <p className="text-sm text-destructive">
-              Could not load report.{' '}
+              {t('purchases.couldNotLoadReport')}{' '}
               <button type="button" className="underline" onClick={() => report.refetch()}>
-                Retry
+                {t('purchases.retry')}
               </button>
             </p>
           ) : (
@@ -282,9 +295,9 @@ export default function PurchasesPage() {
               </div>
               <div className="grid gap-3 lg:grid-cols-3">
                 <div className="rounded-xl border bg-card p-4">
-                  <h2 className="mb-2 text-sm font-medium">Top suppliers</h2>
+                  <h2 className="mb-2 text-sm font-medium">{t('purchases.topSuppliers')}</h2>
                   {report.data.bySupplier.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No purchases in this range yet.</p>
+                    <p className="text-sm text-muted-foreground">{t('purchases.noPurchasesInRange')}</p>
                   ) : (
                     <ul className="divide-y text-sm">
                       {report.data.bySupplier.map((s) => (
@@ -292,7 +305,7 @@ export default function PurchasesPage() {
                           <span className="flex-1">{s.supplierName}</span>
                           <span>{taka(s.purchasedValue)}</span>
                           {Number(s.dueAmount) > 0 ? (
-                            <span className="text-destructive">due {taka(s.dueAmount)}</span>
+                            <span className="text-destructive">{t('purchases.dueLower')} {taka(s.dueAmount)}</span>
                           ) : null}
                         </li>
                       ))}
@@ -300,9 +313,9 @@ export default function PurchasesPage() {
                   )}
                 </div>
                 <div className="rounded-xl border bg-card p-4">
-                  <h2 className="mb-2 text-sm font-medium">Top purchased products</h2>
+                  <h2 className="mb-2 text-sm font-medium">{t('purchases.topPurchasedProducts')}</h2>
                   {report.data.byProduct.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">Nothing received in this range.</p>
+                    <p className="text-sm text-muted-foreground">{t('purchases.nothingReceived')}</p>
                   ) : (
                     <ul className="divide-y text-sm">
                       {report.data.byProduct.map((p) => (
@@ -318,12 +331,12 @@ export default function PurchasesPage() {
                   )}
                 </div>
                 <div className="rounded-xl border bg-card p-4">
-                  <h2 className="mb-2 text-sm font-medium">Payable aging</h2>
+                  <h2 className="mb-2 text-sm font-medium">{t('purchases.payableAging')}</h2>
                   <ul className="divide-y text-sm">
                     {report.data.aging.map((b) => (
                       <li key={b.bucket} className="flex gap-2 py-2">
                         <span className="flex-1">{b.label}</span>
-                        <span className="text-muted-foreground">{b.count} PO</span>
+                        <span className="text-muted-foreground">{b.count} {t('purchases.poSuffix')}</span>
                         <span className={Number(b.amount) > 0 ? 'font-medium' : ''}>
                           {taka(b.amount)}
                         </span>
@@ -342,59 +355,59 @@ export default function PurchasesPage() {
             className="space-y-3 rounded-xl border bg-card p-4"
             onSubmit={(e: FormEvent) => e.preventDefault()}
           >
-            <h2 className="text-sm font-medium">Create purchase → receive goods → pay supplier</h2>
+            <h2 className="text-sm font-medium">{t('purchases.createHeading')}</h2>
             <div className="flex flex-wrap items-end gap-2">
               <div className="min-w-52 flex-1 space-y-1">
-                <Label htmlFor="po-supplier">Supplier</Label>
+                <Label htmlFor="po-supplier">{t('purchases.supplier')}</Label>
                 <select
                   id="po-supplier"
                   value={supplierId}
                   onChange={(e) => setSupplierId(e.target.value)}
                   className={`${selectClass} w-full`}
                 >
-                  <option value="">Select supplier…</option>
+                  <option value="">{t('purchases.selectSupplier')}</option>
                   {(suppliers.data?.items ?? [])
                     .filter((s) => s.isActive)
                     .map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name}
-                        {Number(s.dueAmount) > 0 ? ` (due ${taka(s.dueAmount)})` : ''}
+                        {Number(s.dueAmount) > 0 ? ` (${t('purchases.dueLower')} ${taka(s.dueAmount)})` : ''}
                       </option>
                     ))}
                 </select>
               </div>
               <div className="min-w-44 flex-1 space-y-1">
-                <Label htmlFor="po-new-supplier">…or new supplier</Label>
+                <Label htmlFor="po-new-supplier">{t('purchases.orNewSupplier')}</Label>
                 <Input
                   id="po-new-supplier"
                   value={newSupplierName}
-                  placeholder="Quick-create name"
+                  placeholder={t('purchases.quickCreateName')}
                   onChange={(e) => setNewSupplierName(e.target.value)}
                 />
               </div>
               <div className="min-w-52 flex-1 space-y-1">
-                <Label htmlFor="po-destination">Receive into</Label>
+                <Label htmlFor="po-destination">{t('purchases.receiveInto')}</Label>
                 <select
                   id="po-destination"
                   value={destination}
                   onChange={(e) => setDestination(e.target.value)}
                   className={`${selectClass} w-full`}
                 >
-                  <option value="">Default branch</option>
+                  <option value="">{t('purchases.defaultBranch')}</option>
                   {(branches.data ?? []).map((b) => (
                     <option key={b.id} value={`branch:${b.id}`}>
-                      Branch: {b.name}
+                      {t('purchases.branchPrefix')} {b.name}
                     </option>
                   ))}
                   {(warehouses.data ?? []).map((w) => (
                     <option key={w.id} value={`warehouse:${w.id}`}>
-                      Warehouse: {w.name}
+                      {t('purchases.warehousePrefix')} {w.name}
                     </option>
                   ))}
                 </select>
               </div>
               <div className="space-y-1">
-                <Label htmlFor="po-invoice-no">Supplier invoice no</Label>
+                <Label htmlFor="po-invoice-no">{t('purchases.supplierInvoiceNo')}</Label>
                 <Input
                   id="po-invoice-no"
                   value={supplierInvoiceNo}
@@ -402,7 +415,7 @@ export default function PurchasesPage() {
                 />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="po-expected">Expected date</Label>
+                <Label htmlFor="po-expected">{t('purchases.expectedDate')}</Label>
                 <Input
                   id="po-expected"
                   type="date"
@@ -413,28 +426,28 @@ export default function PurchasesPage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="po-product-search">Add products</Label>
+              <Label htmlFor="po-product-search">{t('purchases.addProducts')}</Label>
               <Input
                 id="po-product-search"
                 value={productSearch}
-                placeholder="Search product name / SKU / barcode…"
+                placeholder={t('purchases.productSearchPh')}
                 onChange={(e) => setProductSearch(e.target.value)}
               />
               {productSearch ? (
                 <ul className="max-h-56 divide-y overflow-y-auto rounded-lg border text-sm">
                   {(products.data?.items ?? []).length === 0 ? (
-                    <li className="px-3 py-2 text-muted-foreground">No products match.</li>
+                    <li className="px-3 py-2 text-muted-foreground">{t('purchases.noProductsMatch')}</li>
                   ) : (
                     (products.data?.items ?? []).slice(0, 20).map((p) => (
                       <li key={p.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
                         <span className="min-w-48 flex-1">
                           {p.name}
                           <span className="block text-xs text-muted-foreground">
-                            {p.sku ?? ''} · cost {taka(p.costPricePoisha / 100)}
+                            {p.sku ?? ''} · {t('purchases.costLower')} {taka(p.costPricePoisha / 100)}
                           </span>
                         </span>
                         <Button size="sm" variant="outline" onClick={() => addLine(p)}>
-                          Add
+                          {t('purchases.add')}
                         </Button>
                       </li>
                     ))
@@ -448,11 +461,11 @@ export default function PurchasesPage() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b text-left text-xs text-muted-foreground">
-                      <th className="py-2 pr-2">Product</th>
-                      <th className="py-2 pr-2">Qty</th>
-                      <th className="py-2 pr-2">Unit cost (৳)</th>
-                      <th className="py-2 pr-2">Discount %</th>
-                      <th className="py-2 pr-2 text-right">Line total</th>
+                      <th className="py-2 pr-2">{t('common.product')}</th>
+                      <th className="py-2 pr-2">{t('purchases.qty')}</th>
+                      <th className="py-2 pr-2">{t('purchases.unitCostTaka')}</th>
+                      <th className="py-2 pr-2">{t('purchases.discountPercent')}</th>
+                      <th className="py-2 pr-2 text-right">{t('purchases.lineTotal')}</th>
                       <th className="py-2" />
                     </tr>
                   </thead>
@@ -475,7 +488,7 @@ export default function PurchasesPage() {
                               value={line.quantity}
                               inputMode="numeric"
                               className="h-9 w-20"
-                              aria-label="Quantity"
+                              aria-label={t('purchases.quantityAria')}
                               onChange={(e) => set({ quantity: e.target.value })}
                             />
                           </td>
@@ -484,7 +497,7 @@ export default function PurchasesPage() {
                               value={line.unitCost}
                               inputMode="decimal"
                               className="h-9 w-28"
-                              aria-label="Unit cost"
+                              aria-label={t('purchases.unitCostAria')}
                               onChange={(e) => set({ unitCost: e.target.value })}
                             />
                           </td>
@@ -493,7 +506,7 @@ export default function PurchasesPage() {
                               value={line.discountPercent}
                               inputMode="decimal"
                               className="h-9 w-20"
-                              aria-label="Line discount percent"
+                              aria-label={t('purchases.lineDiscountPercentAria')}
                               onChange={(e) => set({ discountPercent: e.target.value })}
                             />
                           </td>
@@ -502,7 +515,7 @@ export default function PurchasesPage() {
                             <Button
                               size="sm"
                               variant="ghost"
-                              aria-label="Remove line"
+                              aria-label={t('purchases.removeLineAria')}
                               onClick={() => setLines((prev) => prev.filter((_, i) => i !== index))}
                             >
                               <Trash2 className="h-4 w-4" aria-hidden />
@@ -516,13 +529,13 @@ export default function PurchasesPage() {
               </div>
             ) : (
               <p className="text-sm text-muted-foreground">
-                Search and add at least one product. Unit cost defaults to the product cost price.
+                {t('purchases.addAtLeastOne')}
               </p>
             )}
 
             <div className="flex flex-wrap items-end gap-3">
               <div className="space-y-1">
-                <Label htmlFor="po-discount">Invoice discount %</Label>
+                <Label htmlFor="po-discount">{t('purchases.invoiceDiscountPercent')}</Label>
                 <Input
                   id="po-discount"
                   value={discountPercent}
@@ -532,12 +545,12 @@ export default function PurchasesPage() {
                 />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="po-tax">VAT %</Label>
+                <Label htmlFor="po-tax">{t('purchases.vatPercent')}</Label>
                 <Input
                   id="po-tax"
                   value={taxRatePercent}
                   inputMode="decimal"
-                  placeholder="Settings default"
+                  placeholder={t('purchases.settingsDefault')}
                   className="w-32"
                   onChange={(e) => setTaxRatePercent(e.target.value)}
                 />
@@ -548,14 +561,14 @@ export default function PurchasesPage() {
                   checked={updateCostPrice}
                   onChange={(e) => setUpdateCostPrice(e.target.checked)}
                 />
-                Update product cost price on receive
+                {t('purchases.updateCostPrice')}
               </label>
               <div className="ml-auto text-right text-sm">
                 <p className="text-muted-foreground">
-                  Subtotal {taka(totals.subtotal)} · Discount −{taka(totals.discount)} · VAT{' '}
+                  {t('purchases.subtotal')} {taka(totals.subtotal)} · {t('purchases.discount')} −{taka(totals.discount)} · {t('purchases.vat')}{' '}
                   {taka(totals.tax)}
                 </p>
-                <p className="text-base font-semibold">Total {taka(totals.total)}</p>
+                <p className="text-base font-semibold">{t('purchases.total')} {taka(totals.total)}</p>
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -564,20 +577,20 @@ export default function PurchasesPage() {
                 disabled={create.isPending || lines.length === 0}
                 onClick={() => create.mutate('DRAFT')}
               >
-                Save draft
+                {t('purchases.saveDraft')}
               </Button>
               <Button
                 variant="outline"
                 disabled={create.isPending || lines.length === 0}
                 onClick={() => create.mutate('ORDERED')}
               >
-                Create order
+                {t('purchases.createOrder')}
               </Button>
               <Button
                 disabled={create.isPending || lines.length === 0}
                 onClick={() => create.mutate('RECEIVE')}
               >
-                Create + receive goods now
+                {t('purchases.createReceiveNow')}
               </Button>
             </div>
           </form>
@@ -588,20 +601,20 @@ export default function PurchasesPage() {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search PO no / supplier invoice / supplier…"
+            placeholder={t('purchases.searchPh')}
             className="max-w-sm"
-            aria-label="Search purchases"
+            aria-label={t('purchases.searchAria')}
           />
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value)}
             className={selectClass}
-            aria-label="Status filter"
+            aria-label={t('purchases.statusFilterAria')}
           >
-            <option value="">All statuses</option>
+            <option value="">{t('sales.allStatuses')}</option>
             {STATUSES.map((s) => (
               <option key={s} value={s}>
-                {s.replaceAll('_', ' ')}
+                {statusLabel(s)}
               </option>
             ))}
           </select>
@@ -609,9 +622,9 @@ export default function PurchasesPage() {
             value={supplierFilter}
             onChange={(e) => setSupplierFilter(e.target.value)}
             className={selectClass}
-            aria-label="Supplier filter"
+            aria-label={t('purchases.supplierFilterAria')}
           >
-            <option value="">All suppliers</option>
+            <option value="">{t('purchases.allSuppliers')}</option>
             {(suppliers.data?.items ?? []).map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -622,23 +635,23 @@ export default function PurchasesPage() {
 
         <section className="rounded-xl border bg-card p-4">
           {purchases.isLoading ? (
-            <p className="text-sm text-muted-foreground">Loading purchases…</p>
+            <p className="text-sm text-muted-foreground">{t('purchases.loadingPurchases')}</p>
           ) : purchases.isError ? (
             <p className="text-sm text-destructive">
-              Could not load purchases.{' '}
+              {t('purchases.couldNotLoadPurchases')}{' '}
               <button type="button" className="underline" onClick={() => purchases.refetch()}>
-                Retry
+                {t('purchases.retry')}
               </button>
             </p>
           ) : !purchases.data || purchases.data.items.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
-              No purchases yet. Create one above — order, receive goods, then pay the supplier.
+              {t('purchases.noPurchasesYet')}
             </p>
           ) : (
             <>
               <p className="mb-2 text-xs text-muted-foreground">
-                {purchases.data.total} purchase(s) · ordered {taka(purchases.data.sums.totalAmount)}{' '}
-                · received {taka(purchases.data.sums.recognisedValue)} · due{' '}
+                {purchases.data.total} {t('purchases.purchaseCountSuffix')} · {t('purchases.orderedLower')} {taka(purchases.data.sums.totalAmount)}{' '}
+                · {t('purchases.receivedLower')} {taka(purchases.data.sums.recognisedValue)} · {t('purchases.dueLower')}{' '}
                 {taka(purchases.data.sums.dueAmount)}
               </p>
               <ul className="divide-y">
@@ -652,23 +665,23 @@ export default function PurchasesPage() {
                         {p.purchaseNo}
                       </Link>
                       <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs">
-                        {p.status.replaceAll('_', ' ')}
+                        {statusLabel(p.status)}
                       </span>
                       <span className="block text-xs text-muted-foreground">
-                        {p.supplier?.name ?? 'No supplier'} ·{' '}
+                        {p.supplier?.name ?? t('purchases.noSupplier')} ·{' '}
                         {p.branch?.name ?? p.warehouse?.name ?? ''} ·{' '}
                         {new Date(p.purchasedAt).toLocaleDateString()} · {p._count?.items ?? 0}{' '}
-                        item(s)
+                        {t('purchases.itemCountSuffix')}
                       </span>
                     </span>
                     <span className="text-right">
                       <span className="block font-medium">{taka(p.totalAmount)}</span>
                       <span className="block text-xs text-muted-foreground">
-                        received {taka(p.recognisedValue)} · paid {taka(p.paidAmount)}
+                        {t('purchases.receivedLower')} {taka(p.recognisedValue)} · {t('purchases.paidLower')} {taka(p.paidAmount)}
                         {Number(p.dueAmount) > 0 ? (
                           <span className="font-medium text-destructive">
                             {' '}
-                            · due {taka(p.dueAmount)}
+                            · {t('purchases.dueLower')} {taka(p.dueAmount)}
                           </span>
                         ) : null}
                       </span>

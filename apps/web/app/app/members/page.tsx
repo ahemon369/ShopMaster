@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, type Member, type RoleInfo } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 
 const selectClass =
@@ -25,6 +26,7 @@ const inviteSchema = z.object({
  * API enforces user.manage, last-Owner and Owner-grant protections.
  */
 export default function MembersPage() {
+  const { t } = useLang();
   const ready = useProtected();
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
@@ -35,9 +37,11 @@ export default function MembersPage() {
     branchIds: [] as string[],
   });
   const [drafts, setDrafts] = useState<Record<string, { roleId: string; branchIds: string[] }>>({});
-  const [roleForm, setRoleForm] = useState<{ id: string | null; name: string; permissions: string[] }>(
-    { id: null, name: '', permissions: [] },
-  );
+  const [roleForm, setRoleForm] = useState<{
+    id: string | null;
+    name: string;
+    permissions: string[];
+  }>({ id: null, name: '', permissions: [] });
   const [confirmDeleteRoleId, setConfirmDeleteRoleId] = useState<string | null>(null);
 
   const members = useQuery({ queryKey: ['members'], queryFn: api.members, enabled: ready });
@@ -62,8 +66,8 @@ export default function MembersPage() {
       setError(null);
       setNotice(
         data.devInvitationToken
-          ? `Invitation created. Dev accept link token: ${data.devInvitationToken} (open /accept-invitation?token=…)`
-          : `Invitation sent to ${data.email}.`,
+          ? `${t('members.invitationCreatedDev')} ${data.devInvitationToken} (open /accept-invitation?token=…)`
+          : `${t('members.invitationSentTo')} ${data.email}.`,
       );
       setInviteForm({ email: '', roleId: '', branchIds: [] });
       await invalidate();
@@ -92,7 +96,11 @@ export default function MembersPage() {
         : api.createRole({ name: roleForm.name, permissions: roleForm.permissions }),
     onSuccess: async (role) => {
       setError(null);
-      setNotice(roleForm.id ? `Role "${role.label}" updated.` : `Role "${role.label}" created.`);
+      setNotice(
+        roleForm.id
+          ? `${t('members.roleWord')} "${role.label}" ${t('members.updatedSuffix')}`
+          : `${t('members.roleWord')} "${role.label}" ${t('members.createdSuffix')}`,
+      );
       setRoleForm({ id: null, name: '', permissions: [] });
       await invalidate();
     },
@@ -103,7 +111,7 @@ export default function MembersPage() {
     mutationFn: (id: string) => api.deleteRole(id),
     onSuccess: async () => {
       setError(null);
-      setNotice('Role deleted.');
+      setNotice(t('members.roleDeleted'));
       setConfirmDeleteRoleId(null);
       await invalidate();
     },
@@ -118,8 +126,8 @@ export default function MembersPage() {
     });
     setNotice(
       duplicate
-        ? `Duplicating "${role.label}" — rename and adjust permissions, then create.`
-        : `Editing "${role.label}".`,
+        ? `${t('members.duplicating')} "${role.label}" ${t('members.duplicatingHint')}`
+        : `${t('members.editing')} "${role.label}".`,
     );
   }
 
@@ -168,17 +176,15 @@ export default function MembersPage() {
           {branch.name}
         </label>
       ))}
-      <span className="text-xs text-muted-foreground">(none selected = all branches)</span>
+      <span className="text-xs text-muted-foreground">{t('members.noneSelectedAllBranches')}</span>
     </div>
   );
 
   return (
     <AppShell>
       <section className="rounded-lg border bg-card p-5">
-        <h1 className="text-lg font-semibold">Members</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          People with access to this business, their role and branch assignment.
-        </p>
+        <h1 className="text-lg font-semibold">{t('nav.members')}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{t('members.subtitle')}</p>
         {error && (
           <p
             role="alert"
@@ -208,7 +214,7 @@ export default function MembersPage() {
                       {member.user.fullName}
                       {!member.isActive && (
                         <span className="ml-2 rounded-full bg-destructive/10 px-2.5 py-1 text-xs font-medium text-destructive">
-                          Disabled
+                          {t('members.disabled')}
                         </span>
                       )}
                     </p>
@@ -216,12 +222,12 @@ export default function MembersPage() {
                       {member.user.email} · {member.roleLabel}
                       {member.branches.length
                         ? ` · ${member.branches.map((b) => b.name).join(', ')}`
-                        : ' · all branches'}
+                        : ` · ${t('members.allBranches')}`}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="sr-only" htmlFor={`role-${member.membershipId}`}>
-                      Role for {member.user.fullName}
+                      {t('members.roleFor')} {member.user.fullName}
                     </label>
                     <select
                       id={`role-${member.membershipId}`}
@@ -251,7 +257,7 @@ export default function MembersPage() {
                         })
                       }
                     >
-                      Save
+                      {t('members.save')}
                     </Button>
                     <Button
                       size="sm"
@@ -264,7 +270,7 @@ export default function MembersPage() {
                         })
                       }
                     >
-                      {member.isActive ? 'Disable' : 'Enable'}
+                      {member.isActive ? t('members.disable') : t('members.enable')}
                     </Button>
                   </div>
                 </div>
@@ -277,23 +283,20 @@ export default function MembersPage() {
               </li>
             );
           })}
-          {members.isLoading && <li className="py-4 text-sm text-muted-foreground">Loading…</li>}
+          {members.isLoading && (
+            <li className="py-4 text-sm text-muted-foreground">{t('members.loading')}</li>
+          )}
           {members.isError && (
             <li className="py-4 text-sm text-destructive">
-              {(members.error as Error).message} (members management needs the user.manage
-              permission)
+              {(members.error as Error).message} ({t('members.permissionHint')})
             </li>
           )}
         </ul>
       </section>
 
-
       <section className="rounded-lg border bg-card p-5">
-        <h2 className="font-semibold">Roles &amp; permissions</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          System roles are read-only — duplicate one to customize. Custom roles can be assigned
-          when inviting or editing a member. You cannot grant a permission you do not hold.
-        </p>
+        <h2 className="font-semibold">{t('members.rolesPermissions')}</h2>
+        <p className="mt-1 text-sm text-muted-foreground">{t('members.rolesDesc')}</p>
         <ul className="mt-4 divide-y">
           {(roles.data ?? []).map((role) => (
             <li key={role.id} className="flex flex-wrap items-center gap-2 py-3">
@@ -301,20 +304,31 @@ export default function MembersPage() {
                 <span className="block font-medium">
                   {role.label}{' '}
                   <span className="ml-1 rounded bg-muted px-1.5 py-0.5 text-xs font-normal">
-                    {role.isSystem ? 'System' : 'Custom'}
+                    {role.isSystem ? t('members.system') : t('members.custom')}
                   </span>
                 </span>
                 <span className="block text-xs text-muted-foreground">
-                  {role.permissions.length} permissions · {role.memberCount} member(s)
+                  {role.permissions.length} {t('members.permissionsWord')} · {role.memberCount}{' '}
+                  {t('members.memberCountSuffix')}
                 </span>
               </span>
-              <Button type="button" size="sm" variant="outline" onClick={() => editRole(role, true)}>
-                Duplicate
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => editRole(role, true)}
+              >
+                {t('members.duplicate')}
               </Button>
               {!role.isSystem ? (
                 <>
-                  <Button type="button" size="sm" variant="outline" onClick={() => editRole(role, false)}>
-                    Edit
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => editRole(role, false)}
+                  >
+                    {t('members.edit')}
                   </Button>
                   {confirmDeleteRoleId === role.id ? (
                     <>
@@ -325,7 +339,7 @@ export default function MembersPage() {
                         disabled={deleteRole.isPending}
                         onClick={() => deleteRole.mutate(role.id)}
                       >
-                        Yes, delete
+                        {t('members.yesDelete')}
                       </Button>
                       <Button
                         type="button"
@@ -333,7 +347,7 @@ export default function MembersPage() {
                         variant="ghost"
                         onClick={() => setConfirmDeleteRoleId(null)}
                       >
-                        Cancel
+                        {t('members.cancel')}
                       </Button>
                     </>
                   ) : (
@@ -343,7 +357,7 @@ export default function MembersPage() {
                       variant="outline"
                       onClick={() => setConfirmDeleteRoleId(role.id)}
                     >
-                      Delete
+                      {t('members.delete')}
                     </Button>
                   )}
                 </>
@@ -357,22 +371,24 @@ export default function MembersPage() {
           onSubmit={(e) => {
             e.preventDefault();
             if (roleForm.name.trim().length < 2) {
-              setError('Role name must be at least 2 characters');
+              setError(t('members.roleNameTooShort'));
               return;
             }
             if (roleForm.permissions.length === 0) {
-              setError('Select at least one permission');
+              setError(t('members.selectPermission'));
               return;
             }
             saveRole.mutate();
           }}
         >
-          <h3 className="font-medium">{roleForm.id ? 'Edit custom role' : 'Create custom role'}</h3>
+          <h3 className="font-medium">
+            {roleForm.id ? t('members.editCustomRole') : t('members.createCustomRole')}
+          </h3>
           <div className="space-y-2">
-            <Label htmlFor="role-name">Role name</Label>
+            <Label htmlFor="role-name">{t('members.roleName')}</Label>
             <Input
               id="role-name"
-              placeholder="e.g. Senior Cashier"
+              placeholder={t('members.roleNamePh')}
               value={roleForm.name}
               onChange={(e) => setRoleForm((f) => ({ ...f, name: e.target.value }))}
             />
@@ -405,10 +421,10 @@ export default function MembersPage() {
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" disabled={saveRole.isPending}>
               {saveRole.isPending
-                ? 'Saving…'
+                ? t('members.saving')
                 : roleForm.id
-                  ? 'Save role'
-                  : `Create role (${roleForm.permissions.length} permissions)`}
+                  ? t('members.saveRole')
+                  : `${t('members.createRole')} (${roleForm.permissions.length} ${t('members.permissionsWord')})`}
             </Button>
             {roleForm.id || roleForm.name ? (
               <Button
@@ -416,7 +432,7 @@ export default function MembersPage() {
                 variant="ghost"
                 onClick={() => setRoleForm({ id: null, name: '', permissions: [] })}
               >
-                Clear
+                {t('members.clear')}
               </Button>
             ) : null}
           </div>
@@ -424,11 +440,11 @@ export default function MembersPage() {
       </section>
 
       <section className="rounded-lg border bg-card p-5">
-        <h2 className="font-semibold">Invite an employee</h2>
+        <h2 className="font-semibold">{t('members.inviteEmployee')}</h2>
         <form onSubmit={onInvite} className="mt-4 space-y-4" noValidate>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="invite-email">Email</Label>
+              <Label htmlFor="invite-email">{t('members.email')}</Label>
               <Input
                 id="invite-email"
                 type="email"
@@ -438,14 +454,14 @@ export default function MembersPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="invite-role">Role</Label>
+              <Label htmlFor="invite-role">{t('members.role')}</Label>
               <select
                 id="invite-role"
                 className={`${selectClass} h-10 w-full`}
                 value={inviteForm.roleId}
                 onChange={(e) => setInviteForm((f) => ({ ...f, roleId: e.target.value }))}
               >
-                <option value="">Choose a role…</option>
+                <option value="">{t('members.chooseRole')}</option>
                 {(roles.data ?? []).map((role) => (
                   <option key={role.id} value={role.id}>
                     {role.label}
@@ -455,19 +471,19 @@ export default function MembersPage() {
             </div>
           </div>
           <div className="space-y-2">
-            <Label>Branches</Label>
+            <Label>{t('nav.branches')}</Label>
             {branchCheckboxes(inviteForm.branchIds, (next) =>
               setInviteForm((f) => ({ ...f, branchIds: next })),
             )}
           </div>
           <Button type="submit" disabled={invite.isPending}>
-            {invite.isPending ? 'Inviting…' : 'Send invitation'}
+            {invite.isPending ? t('members.inviting') : t('members.sendInvitation')}
           </Button>
         </form>
 
         {(invitations.data ?? []).length > 0 && (
           <>
-            <h3 className="mt-8 font-medium">Pending invitations</h3>
+            <h3 className="mt-8 font-medium">{t('members.pendingInvitations')}</h3>
             <ul className="mt-3 divide-y">
               {(invitations.data ?? []).map((invitation) => (
                 <li
@@ -477,7 +493,7 @@ export default function MembersPage() {
                   <div>
                     <p className="font-medium">{invitation.email}</p>
                     <p className="text-sm text-muted-foreground">
-                      {invitation.roleLabel} · expires{' '}
+                      {invitation.roleLabel} · {t('members.expires')}{' '}
                       {new Date(invitation.expiresAt).toLocaleDateString()}
                     </p>
                   </div>
@@ -487,7 +503,7 @@ export default function MembersPage() {
                     onClick={() => revoke.mutate(invitation.id)}
                     disabled={revoke.isPending}
                   >
-                    Revoke
+                    {t('members.revoke')}
                   </Button>
                 </li>
               ))}

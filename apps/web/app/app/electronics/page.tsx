@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 
 const selectClass =
   'flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -19,6 +20,7 @@ const STATUSES = ['', 'IN_STOCK', 'SOLD', 'RETURNED', 'DAMAGED', 'CLAIMED'];
  * POS requires the serial at sale and stamps warranty expiry.
  */
 export default function ElectronicsPage() {
+  const { t } = useLang();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
@@ -30,22 +32,33 @@ export default function ElectronicsPage() {
     mutationFn: (input: { id: string; status: string }) => api.updateSerial(input.id, input),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['serials'] }),
   });
+  // Display-only labels; the raw enum values sent to the API stay unchanged.
+  const statusLabel = (s: string): string =>
+    s === 'IN_STOCK'
+      ? t('electronics.statusInStock')
+      : s === 'SOLD'
+        ? t('electronics.statusSold')
+        : s === 'RETURNED'
+          ? t('electronics.statusReturned')
+          : s === 'DAMAGED'
+            ? t('electronics.statusDamaged')
+            : s === 'CLAIMED'
+              ? t('electronics.statusClaimed')
+              : s;
 
   return (
     <AppShell>
       <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
         <header>
           <h1 className="flex items-center gap-2 text-xl font-semibold">
-            <ScanBarcode className="h-5 w-5" aria-hidden /> Serials &amp; warranty
+            <ScanBarcode className="h-5 w-5" aria-hidden /> {t('nav.electronics')}
           </h1>
-          <p className="text-sm text-muted-foreground">
-            Search a serial / IMEI to see its product, sale invoice and remaining warranty.
-          </p>
+          <p className="text-sm text-muted-foreground">{t('electronics.subtitle')}</p>
         </header>
 
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-56 flex-1">
-            <Label htmlFor="serial-search">Serial / IMEI</Label>
+            <Label htmlFor="serial-search">{t('electronics.serialImei')}</Label>
             <Input
               id="serial-search"
               value={search}
@@ -54,7 +67,7 @@ export default function ElectronicsPage() {
             />
           </div>
           <div>
-            <Label htmlFor="serial-status">Status</Label>
+            <Label htmlFor="serial-status">{t('common.status')}</Label>
             <select
               id="serial-status"
               className={selectClass}
@@ -63,7 +76,7 @@ export default function ElectronicsPage() {
             >
               {STATUSES.map((s) => (
                 <option key={s} value={s}>
-                  {s || 'All statuses'}
+                  {s ? statusLabel(s) : t('sales.allStatuses')}
                 </option>
               ))}
             </select>
@@ -77,12 +90,12 @@ export default function ElectronicsPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b text-left text-xs text-muted-foreground">
-                <th className="p-3">Serial / IMEI</th>
-                <th className="p-3">Product</th>
-                <th className="p-3">Status</th>
-                <th className="p-3">Sale</th>
-                <th className="p-3">Warranty</th>
-                <th className="p-3 text-right">Action</th>
+                <th className="p-3">{t('electronics.serialImei')}</th>
+                <th className="p-3">{t('common.product')}</th>
+                <th className="p-3">{t('common.status')}</th>
+                <th className="p-3">{t('electronics.sale')}</th>
+                <th className="p-3">{t('electronics.warranty')}</th>
+                <th className="p-3 text-right">{t('electronics.action')}</th>
               </tr>
             </thead>
             <tbody>
@@ -92,36 +105,37 @@ export default function ElectronicsPage() {
                   <td className="p-3">
                     <p className="font-medium">{unit.product.name}</p>
                     <p className="text-xs text-muted-foreground">
-                      {unit.branch?.name ?? '—'} · {unit.warrantyMonths} months warranty
+                      {unit.branch?.name ?? '—'} · {unit.warrantyMonths}{' '}
+                      {t('electronics.monthsWarranty')}
                     </p>
                   </td>
                   <td className="p-3">
                     <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium">
-                      {unit.status}
+                      {statusLabel(unit.status)}
                     </span>
                   </td>
                   <td className="p-3 text-muted-foreground">
                     {unit.sale
                       ? `${unit.sale.invoiceNo} · ${unit.sale.soldAt.slice(0, 10)}`
-                      : 'Not sold'}
+                      : t('electronics.notSold')}
                   </td>
                   <td className="p-3">
                     {unit.status === 'SOLD' ? (
                       unit.underWarranty ? (
                         <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
                           <ShieldCheck className="h-4 w-4" aria-hidden />
-                          {unit.warrantyRemainingDays}d left
+                          {unit.warrantyRemainingDays} {t('electronics.daysLeft')}
                           {unit.warrantyExpiresAt
-                            ? ` (till ${unit.warrantyExpiresAt.slice(0, 10)})`
+                            ? ` (${t('electronics.till')} ${unit.warrantyExpiresAt.slice(0, 10)})`
                             : ''}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-destructive">
-                          <ShieldOff className="h-4 w-4" aria-hidden /> Expired
+                          <ShieldOff className="h-4 w-4" aria-hidden /> {t('electronics.expired')}
                         </span>
                       )
                     ) : (
-                      <span className="text-muted-foreground">Starts at sale</span>
+                      <span className="text-muted-foreground">{t('electronics.startsAtSale')}</span>
                     )}
                   </td>
                   <td className="p-3 text-right">
@@ -132,7 +146,7 @@ export default function ElectronicsPage() {
                         disabled={update.isPending}
                         onClick={() => update.mutate({ id: unit.id, status: 'CLAIMED' })}
                       >
-                        Mark claimed
+                        {t('electronics.markClaimed')}
                       </Button>
                     )}
                     {unit.status === 'IN_STOCK' && (
@@ -142,7 +156,7 @@ export default function ElectronicsPage() {
                         disabled={update.isPending}
                         onClick={() => update.mutate({ id: unit.id, status: 'DAMAGED' })}
                       >
-                        Mark damaged
+                        {t('electronics.markDamaged')}
                       </Button>
                     )}
                   </td>
@@ -151,15 +165,14 @@ export default function ElectronicsPage() {
               {!serials.isLoading && (serials.data?.items.length ?? 0) === 0 && (
                 <tr>
                   <td colSpan={6} className="p-6 text-center text-muted-foreground">
-                    No serial units found. Add opening serials on a serial-tracked product, or
-                    receive stock with serial numbers.
+                    {t('electronics.empty')}
                   </td>
                 </tr>
               )}
               {serials.isLoading && (
                 <tr>
                   <td colSpan={6} className="p-6 text-center text-muted-foreground">
-                    Loading serials…
+                    {t('electronics.loading')}
                   </td>
                 </tr>
               )}

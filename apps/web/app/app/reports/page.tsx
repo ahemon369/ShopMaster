@@ -7,27 +7,28 @@ import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api, type ReportParams } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
 const REPORTS = [
-  { value: 'sales', label: 'Sales (daily / monthly / yearly)' },
-  { value: 'profit-loss', label: 'Profit and loss' },
-  { value: 'vat', label: 'VAT sales register (Mushak-style)' },
-  { value: 'inventory-valuation', label: 'Inventory valuation' },
-  { value: 'stock-movement', label: 'Stock movement' },
-  { value: 'purchases', label: 'Purchase report' },
-  { value: 'customers', label: 'Customer report' },
-  { value: 'suppliers', label: 'Supplier report' },
-  { value: 'employees', label: 'Employee report' },
+  { value: 'sales', labelKey: 'reports.salesReport' },
+  { value: 'profit-loss', labelKey: 'reports.profitLoss' },
+  { value: 'vat', labelKey: 'reports.vatRegister' },
+  { value: 'inventory-valuation', labelKey: 'reports.inventoryValuation' },
+  { value: 'stock-movement', labelKey: 'reports.stockMovement' },
+  { value: 'purchases', labelKey: 'reports.purchaseReport' },
+  { value: 'customers', labelKey: 'reports.customerReport' },
+  { value: 'suppliers', labelKey: 'reports.supplierReport' },
+  { value: 'employees', labelKey: 'reports.employeeReport' },
 ] as const;
 
 const PRESETS = [
-  { value: 'today', label: 'Today' },
-  { value: 'yesterday', label: 'Yesterday' },
-  { value: 'last7', label: 'Last 7 days' },
-  { value: 'last30', label: 'Last 30 days' },
-  { value: 'custom', label: 'Custom range' },
+  { value: 'today', labelKey: 'reports.today' },
+  { value: 'yesterday', labelKey: 'reports.yesterday' },
+  { value: 'last7', labelKey: 'reports.last7' },
+  { value: 'last30', labelKey: 'reports.last30' },
+  { value: 'custom', labelKey: 'reports.customRange' },
 ] as const;
 
 const selectClass =
@@ -40,6 +41,7 @@ const labelize = (key: string) =>
     .trim();
 
 export default function ReportsPage() {
+  const { t } = useLang();
   const ready = useProtected();
   const branchId = useSessionStore((s) => s.branchId);
   const [report, setReport] = useState<string>('sales');
@@ -55,7 +57,9 @@ export default function ReportsPage() {
 
   const params: ReportParams = useMemo(
     () => ({
-      ...(preset === 'custom' ? { preset, from: from || undefined, to: to || undefined } : { preset }),
+      ...(preset === 'custom'
+        ? { preset, from: from || undefined, to: to || undefined }
+        : { preset }),
       branchId: branchId ?? undefined,
       ...(report === 'sales' ? { granularity } : {}),
       ...(report === 'stock-movement' && movementType ? { type: movementType } : {}),
@@ -73,7 +77,8 @@ export default function ReportsPage() {
 
   const download = useMutation({
     mutationFn: (format: 'csv' | 'pdf') => api.downloadReport(report, params, format),
-    onError: (err) => setDownloadError(err instanceof Error ? err.message : 'Download failed'),
+    onError: (err) =>
+      setDownloadError(err instanceof Error ? err.message : t('reports.downloadFailed')),
     onSuccess: () => setDownloadError(null),
   });
 
@@ -88,10 +93,11 @@ export default function ReportsPage() {
       <div className="space-y-4 print:space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
           <div>
-            <h1 className="text-xl font-semibold">Reports</h1>
+            <h1 className="text-xl font-semibold">{t('nav.reports')}</h1>
             <p className="text-sm text-muted-foreground">
-              Real database-backed reports{branchName ? ` · ${branchName}` : ' · all branches'}.
-              Use the branch selector above to filter.
+              {t('reports.subtitle')}
+              {branchName ? ` · ${branchName}` : ` · ${t('reports.allBranches')}`}.{' '}
+              {t('reports.subtitleHint')}
             </p>
           </div>
           <div className="flex gap-2">
@@ -110,14 +116,14 @@ export default function ReportsPage() {
               <FileText className="mr-1.5 h-4 w-4" /> PDF
             </Button>
             <Button variant="outline" onClick={() => window.print()} disabled={!table}>
-              <Printer className="mr-1.5 h-4 w-4" /> Print
+              <Printer className="mr-1.5 h-4 w-4" /> {t('reports.print')}
             </Button>
           </div>
         </div>
 
         <div className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4 print:hidden">
           <label className="space-y-1 text-sm">
-            <span className="font-medium">Report</span>
+            <span className="font-medium">{t('reports.report')}</span>
             <select
               className={selectClass}
               value={report}
@@ -125,13 +131,13 @@ export default function ReportsPage() {
             >
               {REPORTS.map((r) => (
                 <option key={r.value} value={r.value}>
-                  {r.label}
+                  {t(r.labelKey)}
                 </option>
               ))}
             </select>
           </label>
           <label className="space-y-1 text-sm">
-            <span className="font-medium">Period</span>
+            <span className="font-medium">{t('reports.period')}</span>
             <select
               className={selectClass}
               value={preset}
@@ -139,7 +145,7 @@ export default function ReportsPage() {
             >
               {PRESETS.map((p) => (
                 <option key={p.value} value={p.value}>
-                  {p.label}
+                  {t(p.labelKey)}
                 </option>
               ))}
             </select>
@@ -147,38 +153,38 @@ export default function ReportsPage() {
           {preset === 'custom' && (
             <>
               <label className="space-y-1 text-sm">
-                <span className="font-medium">From</span>
+                <span className="font-medium">{t('reports.from')}</span>
                 <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
               </label>
               <label className="space-y-1 text-sm">
-                <span className="font-medium">To</span>
+                <span className="font-medium">{t('reports.to')}</span>
                 <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
               </label>
             </>
           )}
           {report === 'sales' && (
             <label className="space-y-1 text-sm">
-              <span className="font-medium">Grouping</span>
+              <span className="font-medium">{t('reports.grouping')}</span>
               <select
                 className={selectClass}
                 value={granularity}
                 onChange={(e) => setGranularity(e.target.value)}
               >
-                <option value="daily">Daily</option>
-                <option value="monthly">Monthly</option>
-                <option value="yearly">Yearly</option>
+                <option value="daily">{t('reports.daily')}</option>
+                <option value="monthly">{t('reports.monthly')}</option>
+                <option value="yearly">{t('reports.yearly')}</option>
               </select>
             </label>
           )}
           {report === 'stock-movement' && (
             <label className="space-y-1 text-sm">
-              <span className="font-medium">Movement type</span>
+              <span className="font-medium">{t('reports.movementType')}</span>
               <select
                 className={selectClass}
                 value={movementType}
                 onChange={(e) => setMovementType(e.target.value)}
               >
-                <option value="">All types</option>
+                <option value="">{t('reports.allTypes')}</option>
                 {[
                   'OPENING',
                   'PURCHASE',
@@ -192,23 +198,28 @@ export default function ReportsPage() {
                   'ADJUSTMENT_OUT',
                   'TRANSFER_IN',
                   'TRANSFER_OUT',
-                ].map((t) => (
-                  <option key={t} value={t}>
-                    {t}
+                ].map((movement) => (
+                  <option key={movement} value={movement}>
+                    {t(
+                      `reports.movement${movement
+                        .split('_')
+                        .map((w) => w.charAt(0) + w.slice(1).toLowerCase())
+                        .join('')}` as never,
+                    )}
                   </option>
                 ))}
               </select>
             </label>
           )}
           {customIncomplete && (
-            <p className="text-sm text-muted-foreground">Pick both dates for a custom range.</p>
+            <p className="text-sm text-muted-foreground">{t('reports.pickBothDates')}</p>
           )}
         </div>
 
         {downloadError && <p className="text-sm text-destructive print:hidden">{downloadError}</p>}
 
         {data.isLoading && (
-          <div className="space-y-2" aria-label="Loading report">
+          <div className="space-y-2" aria-label={t('reports.loadingReport')}>
             {[0, 1, 2, 3].map((i) => (
               <div key={i} className="h-10 animate-pulse rounded-lg bg-muted" />
             ))}
@@ -217,20 +228,23 @@ export default function ReportsPage() {
         {data.isError && (
           <div className="rounded-xl border bg-card p-6 text-center">
             <p className="text-destructive">
-              {data.error instanceof Error ? data.error.message : 'Could not load this report.'}
+              {data.error instanceof Error ? data.error.message : t('reports.couldNotLoad')}
             </p>
             <Button className="mt-3" variant="outline" onClick={() => data.refetch()}>
-              Retry
+              {t('reports.retry')}
             </Button>
           </div>
         )}
 
         {table && (
-          <section id="report-print" className="rounded-xl border bg-card p-4 print:border-0 print:p-0 print:shadow-none">
+          <section
+            id="report-print"
+            className="rounded-xl border bg-card p-4 print:border-0 print:p-0 print:shadow-none"
+          >
             <h2 className="text-lg font-semibold">{table.title}</h2>
             <p className="text-sm text-muted-foreground">
-              {table.range.from} to {table.range.to} (Asia/Dhaka)
-              {branchName ? ` · ${branchName}` : ' · all branches'}
+              {table.range.from} {t('reports.rangeTo')} {table.range.to} (Asia/Dhaka)
+              {branchName ? ` · ${branchName}` : ` · ${t('reports.allBranches')}`}
             </p>
 
             <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
@@ -243,7 +257,7 @@ export default function ReportsPage() {
             </dl>
 
             {report === 'sales' && maxBar > 0 && (
-              <div className="mt-4 space-y-1 print:hidden" aria-label="Revenue by period chart">
+              <div className="mt-4 space-y-1 print:hidden" aria-label={t('reports.revenueChart')}>
                 {table.rows
                   .filter((r) => r.period !== 'TOTAL')
                   .slice(-31)
@@ -253,7 +267,9 @@ export default function ReportsPage() {
                       <div className="h-3 flex-1 rounded bg-muted">
                         <div
                           className="h-3 rounded bg-primary"
-                          style={{ width: `${Math.max(1, (Number(r.revenue ?? 0) / maxBar) * 100)}%` }}
+                          style={{
+                            width: `${Math.max(1, (Number(r.revenue ?? 0) / maxBar) * 100)}%`,
+                          }}
                         />
                       </div>
                       <span className="w-24 shrink-0 text-right font-medium">{r.revenue}</span>
@@ -264,7 +280,7 @@ export default function ReportsPage() {
 
             {table.rows.length === 0 ? (
               <p className="py-10 text-center text-sm text-muted-foreground">
-                No data in this period yet — this report fills in as real transactions happen.
+                {t('reports.noData')}
               </p>
             ) : (
               <div className="mt-4 overflow-x-auto">
@@ -298,9 +314,7 @@ export default function ReportsPage() {
                 </table>
               </div>
             )}
-            {table.notes && (
-              <p className="mt-3 text-xs text-muted-foreground">{table.notes}</p>
-            )}
+            {table.notes && <p className="mt-3 text-xs text-muted-foreground">{table.notes}</p>}
           </section>
         )}
       </div>

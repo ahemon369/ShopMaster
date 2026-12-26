@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, type Branch } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 
 const branchSchema = z.object({
@@ -22,6 +23,7 @@ const branchSchema = z.object({
 
 /** Branch management (Phase 5): create, edit, deactivate (soft). */
 export default function BranchesPage() {
+  const { t } = useLang();
   const ready = useProtected();
   const queryClient = useQueryClient();
   const [form, setForm] = useState({ name: '', code: '', address: '', phone: '' });
@@ -76,7 +78,7 @@ export default function BranchesPage() {
     event.preventDefault();
     const parsed = branchSchema.safeParse(form);
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? 'Check the form');
+      setError(parsed.error.issues[0]?.message ?? t('branches.checkForm'));
       return;
     }
     create.mutate();
@@ -85,11 +87,8 @@ export default function BranchesPage() {
   return (
     <AppShell>
       <section className="rounded-lg border bg-card p-5">
-        <h1 className="text-lg font-semibold">Branches</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Switch the active branch from the header. Deactivating a branch hides it from lists and
-          POS but keeps its stock and sales history. The main branch cannot be deactivated.
-        </p>
+        <h1 className="text-lg font-semibold">{t('nav.branches')}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{t('branches.subtitle')}</p>
 
         {error && (
           <p
@@ -106,7 +105,7 @@ export default function BranchesPage() {
               {editing?.id === branch.id ? (
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div className="space-y-1">
-                    <Label htmlFor={`name-${branch.id}`}>Name</Label>
+                    <Label htmlFor={`name-${branch.id}`}>{t('common.name')}</Label>
                     <Input
                       id={`name-${branch.id}`}
                       value={editing.name}
@@ -114,7 +113,7 @@ export default function BranchesPage() {
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label htmlFor={`address-${branch.id}`}>Address</Label>
+                    <Label htmlFor={`address-${branch.id}`}>{t('common.address')}</Label>
                     <Input
                       id={`address-${branch.id}`}
                       value={editing.address ?? ''}
@@ -122,7 +121,7 @@ export default function BranchesPage() {
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label htmlFor={`phone-${branch.id}`}>Phone</Label>
+                    <Label htmlFor={`phone-${branch.id}`}>{t('common.phone')}</Label>
                     <Input
                       id={`phone-${branch.id}`}
                       value={editing.phone ?? ''}
@@ -135,10 +134,10 @@ export default function BranchesPage() {
                       onClick={() => update.mutate(editing)}
                       disabled={update.isPending}
                     >
-                      Save
+                      {t('branches.save')}
                     </Button>
                     <Button size="sm" variant="outline" onClick={() => setEditing(null)}>
-                      Cancel
+                      {t('branches.cancel')}
                     </Button>
                   </div>
                 </div>
@@ -149,19 +148,19 @@ export default function BranchesPage() {
                       {branch.name}
                       {branch.isMain && (
                         <span className="ml-2 rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
-                          Main
+                          {t('branches.main')}
                         </span>
                       )}
                     </p>
                     <p className="text-sm text-muted-foreground">
-                      Code: {branch.code}
+                      {t('branches.codeLabel')} {branch.code}
                       {branch.address ? ` · ${branch.address}` : ''}
                       {branch.phone ? ` · ${branch.phone}` : ''}
                     </p>
                   </div>
                   <div className="flex gap-2">
                     <Button size="sm" variant="outline" onClick={() => setEditing(branch)}>
-                      Edit
+                      {t('branches.edit')}
                     </Button>
                     {!branch.isMain && (
                       <Button
@@ -170,7 +169,7 @@ export default function BranchesPage() {
                         onClick={() => deactivate.mutate(branch.id)}
                         disabled={deactivate.isPending}
                       >
-                        Deactivate
+                        {t('branches.deactivate')}
                       </Button>
                     )}
                   </div>
@@ -178,7 +177,9 @@ export default function BranchesPage() {
               )}
             </li>
           ))}
-          {branches.isLoading && <li className="py-4 text-sm text-muted-foreground">Loading…</li>}
+          {branches.isLoading && (
+            <li className="py-4 text-sm text-muted-foreground">{t('branches.loading')}</li>
+          )}
           {branches.isError && (
             <li className="py-4 text-sm text-destructive">{(branches.error as Error).message}</li>
           )}
@@ -186,19 +187,19 @@ export default function BranchesPage() {
       </section>
 
       <section className="rounded-lg border bg-card p-5">
-        <h2 className="font-semibold">Add a branch</h2>
+        <h2 className="font-semibold">{t('branches.addTitle')}</h2>
         <form onSubmit={onCreate} className="mt-4 grid gap-4 sm:grid-cols-2" noValidate>
           <div className="space-y-2">
-            <Label htmlFor="new-name">Branch name</Label>
+            <Label htmlFor="new-name">{t('branches.branchName')}</Label>
             <Input
               id="new-name"
-              placeholder="Uttara Branch"
+              placeholder={t('branches.branchNamePh')}
               value={form.name}
               onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="new-code">Code (unique)</Label>
+            <Label htmlFor="new-code">{t('branches.codeUnique')}</Label>
             <Input
               id="new-code"
               placeholder="UTTARA"
@@ -207,7 +208,7 @@ export default function BranchesPage() {
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="new-address">Address (optional)</Label>
+            <Label htmlFor="new-address">{t('branches.addressOptional')}</Label>
             <Input
               id="new-address"
               value={form.address}
@@ -215,7 +216,7 @@ export default function BranchesPage() {
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="new-phone">Phone (optional)</Label>
+            <Label htmlFor="new-phone">{t('branches.phoneOptional')}</Label>
             <Input
               id="new-phone"
               value={form.phone}
@@ -224,7 +225,7 @@ export default function BranchesPage() {
           </div>
           <div>
             <Button type="submit" disabled={create.isPending}>
-              {create.isPending ? 'Adding…' : 'Add branch'}
+              {create.isPending ? t('branches.adding') : t('branches.add')}
             </Button>
           </div>
         </form>

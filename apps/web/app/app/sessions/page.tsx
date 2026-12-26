@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 
 function formatDate(value: string | null): string {
@@ -12,6 +13,7 @@ function formatDate(value: string | null): string {
 }
 
 export default function SessionsPage() {
+  const { t } = useLang();
   const ready = useProtected();
   const queryClient = useQueryClient();
   const sessions = useQuery({
@@ -29,7 +31,7 @@ export default function SessionsPage() {
   if (!ready || sessions.isLoading) {
     return (
       <main className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
-        Loading sessions…
+        {t('sessions.loading')}
       </main>
     );
   }
@@ -37,16 +39,14 @@ export default function SessionsPage() {
   return (
     <AppShell>
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Sessions &amp; devices</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Each login is a session. Revoking signs that device out immediately.</p>
+        <h1 className="text-2xl font-semibold tracking-tight">{t('sessions.title')}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{t('sessions.subtitle')}</p>
       </div>
         <section className="rounded-lg border bg-card p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="font-semibold">Signed-in devices</h2>
-              <p className="text-sm text-muted-foreground">
-                Each login is a session. Revoking signs that device out immediately.
-              </p>
+              <h2 className="font-semibold">{t('sessions.signedInDevices')}</h2>
+              <p className="text-sm text-muted-foreground">{t('sessions.subtitle')}</p>
             </div>
             <Button
               variant="outline"
@@ -54,7 +54,7 @@ export default function SessionsPage() {
               onClick={() => revokeOthers.mutate()}
               disabled={revokeOthers.isPending}
             >
-              Sign out all other devices
+              {t('sessions.signOutOthers')}
             </Button>
           </div>
           {sessions.isError && (
@@ -73,18 +73,19 @@ export default function SessionsPage() {
               >
                 <div className="min-w-0">
                   <p className="font-medium">
-                    {s.deviceLabel ?? 'Browser session'}
+                    {s.deviceLabel ?? t('sessions.browserSession')}
                     {s.isCurrent && (
                       <span className="ml-2 rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
-                        This device
+                        {t('sessions.thisDevice')}
                       </span>
                     )}
                   </p>
                   <p className="truncate text-sm text-muted-foreground">
-                    {s.userAgent ?? 'Unknown device'}
+                    {s.userAgent ?? t('sessions.unknownDevice')}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    IP {s.ipAddress ?? '—'} · signed in {formatDate(s.createdAt)} · last used{' '}
+                    IP {s.ipAddress ?? '—'} · {t('sessions.signedIn')} {formatDate(s.createdAt)} ·{' '}
+                    {t('sessions.lastUsed')}{' '}
                     {formatDate(s.lastUsedAt)}
                   </p>
                 </div>
@@ -95,14 +96,14 @@ export default function SessionsPage() {
                     onClick={() => revoke.mutate(s.familyId)}
                     disabled={revoke.isPending}
                   >
-                    Revoke
+                    {t('sessions.revoke')}
                   </Button>
                 )}
               </li>
             ))}
           </ul>
           {(sessions.data ?? []).length === 0 && (
-            <p className="mt-4 text-sm text-muted-foreground">No active sessions found.</p>
+            <p className="mt-4 text-sm text-muted-foreground">{t('sessions.empty')}</p>
           )}
         </section>
     </AppShell>

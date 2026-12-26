@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, type Supplier } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 
 const selectClass =
@@ -17,6 +18,33 @@ const selectClass =
 const METHODS = ['CASH', 'BANK', 'BKASH', 'NAGAD', 'CARD', 'ROCKET'];
 
 export default function SuppliersPage() {
+  const { t } = useLang();
+  const statusLabel = (status: string) =>
+    status === 'DRAFT'
+      ? t('purchases.statusDraft')
+      : status === 'ORDERED'
+        ? t('purchases.statusOrdered')
+        : status === 'PARTIALLY_RECEIVED'
+          ? t('purchases.statusPartiallyReceived')
+          : status === 'RECEIVED'
+            ? t('purchases.statusReceived')
+            : status === 'CANCELLED'
+              ? t('purchases.statusCancelled')
+              : status.replaceAll('_', ' ');
+  const methodLabel = (method: string) =>
+    method === 'CASH'
+      ? t('common.cash')
+      : method === 'BANK'
+        ? t('common.bank')
+        : method === 'CARD'
+          ? t('common.card')
+          : method === 'BKASH'
+            ? 'bKash'
+            : method === 'NAGAD'
+              ? 'Nagad'
+              : method === 'ROCKET'
+                ? 'Rocket'
+                : method;
   const ready = useProtected();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
@@ -77,7 +105,9 @@ export default function SuppliersPage() {
     onSuccess: (supplier) => {
       setError(null);
       setNotice(
-        editing ? `Supplier ${supplier.name} updated.` : `Supplier ${supplier.name} added.`,
+        editing
+          ? `${t('purchases.supplier')} ${supplier.name} ${t('suppliers.updatedWord')}.`
+          : `${t('purchases.supplier')} ${supplier.name} ${t('suppliers.addedWord')}.`,
       );
       setEditing(null);
       setForm({
@@ -98,7 +128,7 @@ export default function SuppliersPage() {
   const archive = useMutation({
     mutationFn: (id: string) => api.archiveSupplier(id),
     onSuccess: () => {
-      setNotice('Supplier archived. Purchase history and balance are kept.');
+      setNotice(t('suppliers.archivedNotice'));
       invalidate();
     },
     onError: fail,
@@ -116,11 +146,13 @@ export default function SuppliersPage() {
       setPayAmount('');
       setPayReference('');
       setNotice(
-        `Paid ${res.supplier.name}. Balance now ${taka(res.supplier.currentBalance)}` +
+        `${t('sales.paid')} ${res.supplier.name}. ${t('suppliers.balanceNow')} ${taka(res.supplier.currentBalance)}` +
           (res.allocations.length
-            ? ` (applied to ${res.allocations.map((a) => a.purchaseNo).join(', ')})`
+            ? ` (${t('suppliers.appliedTo')} ${res.allocations.map((a) => a.purchaseNo).join(', ')})`
             : '') +
-          (Number(res.advanceAmount) > 0 ? ` · advance ${taka(res.advanceAmount)}` : ''),
+          (Number(res.advanceAmount) > 0
+            ? ` · ${t('suppliers.advanceLower')} ${taka(res.advanceAmount)}`
+            : ''),
       );
       invalidate();
     },
@@ -167,7 +199,7 @@ export default function SuppliersPage() {
     <AppShell>
       <div className="space-y-4">
         <h1 className="flex items-center gap-2 text-xl font-semibold">
-          <Truck className="h-5 w-5" aria-hidden /> Suppliers
+          <Truck className="h-5 w-5" aria-hidden /> {t('nav.suppliers')}
         </h1>
         {error ? (
           <p
@@ -184,24 +216,26 @@ export default function SuppliersPage() {
         ) : null}
 
         <form onSubmit={onSave} className="space-y-3 rounded-xl border bg-card p-4">
-          <p className="text-sm font-medium">{editing ? `Edit ${editing.name}` : 'Add supplier'}</p>
+          <p className="text-sm font-medium">
+            {editing ? `${t('suppliers.edit')} ${editing.name}` : t('suppliers.addSupplier')}
+          </p>
           <div className="flex flex-wrap items-end gap-2">
-            {field('Name *', 'name')}
-            {field('Contact person', 'contactPerson')}
-            {field('Phone', 'phone', { placeholder: '017…' })}
-            {field('Email', 'email')}
+            {field(`${t('common.name')} *`, 'name')}
+            {field(t('suppliers.contactPerson'), 'contactPerson')}
+            {field(t('common.phone'), 'phone', { placeholder: '017…' })}
+            {field(t('suppliers.email'), 'email')}
           </div>
           <div className="flex flex-wrap items-end gap-2">
-            {field('Address', 'address')}
-            {field('Trade licence', 'tradeLicense')}
-            {field('TIN / BIN', 'tin')}
-            {!editing ? field('Opening due (৳)', 'openingBalance', { inputMode: 'decimal' }) : null}
+            {field(t('common.address'), 'address')}
+            {field(t('suppliers.tradeLicence'), 'tradeLicense')}
+            {field(t('suppliers.tinBin'), 'tin')}
+            {!editing ? field(t('suppliers.openingDue'), 'openingBalance', { inputMode: 'decimal' }) : null}
             <Button type="submit" disabled={save.isPending || !form.name.trim()}>
-              {editing ? 'Save changes' : 'Add supplier'}
+              {editing ? t('suppliers.saveChanges') : t('suppliers.addSupplier')}
             </Button>
             {editing ? (
               <Button type="button" variant="outline" onClick={() => setEditing(null)}>
-                Cancel
+                {t('suppliers.cancel')}
               </Button>
             ) : null}
           </div>
@@ -210,24 +244,24 @@ export default function SuppliersPage() {
         <Input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search name / phone / contact…"
+          placeholder={t('suppliers.searchPh')}
           className="max-w-sm"
-          aria-label="Search suppliers"
+          aria-label={t('suppliers.searchAria')}
         />
 
         <section className="rounded-xl border bg-card p-4">
           {suppliers.isLoading ? (
-            <p className="text-sm text-muted-foreground">Loading suppliers…</p>
+            <p className="text-sm text-muted-foreground">{t('suppliers.loadingSuppliers')}</p>
           ) : suppliers.isError ? (
             <p className="text-sm text-destructive">
-              Could not load suppliers.{' '}
+              {t('suppliers.couldNotLoadSuppliers')}{' '}
               <button type="button" className="underline" onClick={() => suppliers.refetch()}>
-                Retry
+                {t('suppliers.retry')}
               </button>
             </p>
           ) : !suppliers.data || suppliers.data.items.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
-              No suppliers yet. Add one above, then create a purchase order.
+              {t('suppliers.noSuppliersYet')}
             </p>
           ) : (
             <ul className="divide-y">
@@ -242,26 +276,26 @@ export default function SuppliersPage() {
                       {s.name}
                       {!s.isActive ? (
                         <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                          archived
+                          {t('suppliers.archivedLower')}
                         </span>
                       ) : null}
                     </span>
                     <span className="block text-xs text-muted-foreground">
                       {[s.contactPerson, s.phone, s.address].filter(Boolean).join(' · ') ||
-                        'no contact details'}
+                        t('suppliers.noContactDetails')}
                     </span>
                   </button>
                   {Number(s.dueAmount) > 0 ? (
-                    <span className="font-bold text-destructive">Due {taka(s.dueAmount)}</span>
+                    <span className="font-bold text-destructive">{t('sales.due')} {taka(s.dueAmount)}</span>
                   ) : Number(s.advanceAmount) > 0 ? (
                     <span className="font-medium text-emerald-600 dark:text-emerald-400">
-                      Advance {taka(s.advanceAmount)}
+                      {t('suppliers.advance')} {taka(s.advanceAmount)}
                     </span>
                   ) : (
-                    <span className="text-muted-foreground">Settled</span>
+                    <span className="text-muted-foreground">{t('suppliers.settled')}</span>
                   )}
                   <Button size="sm" variant="outline" onClick={() => startEdit(s)}>
-                    Edit
+                    {t('suppliers.edit')}
                   </Button>
                   {s.isActive ? (
                     <Button
@@ -270,7 +304,7 @@ export default function SuppliersPage() {
                       disabled={archive.isPending}
                       onClick={() => archive.mutate(s.id)}
                     >
-                      Archive
+                      {t('suppliers.archive')}
                     </Button>
                   ) : null}
                 </li>
@@ -282,12 +316,12 @@ export default function SuppliersPage() {
         {selectedId ? (
           <section className="space-y-4 rounded-xl border bg-card p-4">
             {detail.isLoading ? (
-              <p className="text-sm text-muted-foreground">Loading supplier detail…</p>
+              <p className="text-sm text-muted-foreground">{t('suppliers.loadingDetail')}</p>
             ) : detail.isError || !detail.data ? (
               <p className="text-sm text-destructive">
-                Could not load supplier detail.{' '}
+                {t('suppliers.couldNotLoadDetail')}{' '}
                 <button type="button" className="underline" onClick={() => detail.refetch()}>
-                  Retry
+                  {t('suppliers.retry')}
                 </button>
               </p>
             ) : (
@@ -295,9 +329,9 @@ export default function SuppliersPage() {
                 <div className="flex flex-wrap items-center gap-4">
                   <h2 className="text-base font-semibold">{detail.data.name}</h2>
                   <span className="text-sm text-muted-foreground">
-                    Purchases {detail.data.totals.purchaseCount} · Received{' '}
-                    {taka(detail.data.totals.totalReceivedValue)} · Paid (allocated){' '}
-                    {taka(detail.data.totals.totalPaidAllocated)} · Due{' '}
+                    {t('nav.purchases')} {detail.data.totals.purchaseCount} · {t('suppliers.received')}{' '}
+                    {taka(detail.data.totals.totalReceivedValue)} · {t('suppliers.paidAllocated')}{' '}
+                    {taka(detail.data.totals.totalPaidAllocated)} · {t('sales.due')}{' '}
                     {taka(detail.data.totals.totalDue)}
                   </span>
                 </div>
@@ -309,12 +343,12 @@ export default function SuppliersPage() {
                   }}
                 >
                   <div className="space-y-1">
-                    <Label htmlFor="pay-amount">Pay supplier (৳)</Label>
+                    <Label htmlFor="pay-amount">{t('suppliers.paySupplierTaka')}</Label>
                     <Input
                       id="pay-amount"
                       value={payAmount}
                       inputMode="decimal"
-                      placeholder="Amount"
+                      placeholder={t('suppliers.amountPh')}
                       className="w-36"
                       onChange={(e) => setPayAmount(e.target.value)}
                     />
@@ -323,36 +357,35 @@ export default function SuppliersPage() {
                     value={payMethod}
                     onChange={(e) => setPayMethod(e.target.value)}
                     className={selectClass}
-                    aria-label="Payment method"
+                    aria-label={t('suppliers.paymentMethodAria')}
                   >
                     {METHODS.map((m) => (
                       <option key={m} value={m}>
-                        {m === 'BKASH' ? 'bKash' : m.charAt(0) + m.slice(1).toLowerCase()}
+                        {methodLabel(m)}
                       </option>
                     ))}
                   </select>
                   <div className="space-y-1">
-                    <Label htmlFor="pay-reference">Reference</Label>
+                    <Label htmlFor="pay-reference">{t('suppliers.reference')}</Label>
                     <Input
                       id="pay-reference"
                       value={payReference}
-                      placeholder="Trx id / cheque no"
+                      placeholder={t('suppliers.referencePh')}
                       onChange={(e) => setPayReference(e.target.value)}
                     />
                   </div>
                   <Button type="submit" disabled={pay.isPending || !(Number(payAmount) > 0)}>
-                    Record payment
+                    {t('suppliers.recordPayment')}
                   </Button>
                   <p className="w-full text-xs text-muted-foreground">
-                    Allocates oldest due first; paying more than the due becomes advance credit and
-                    is auto-applied when the next goods are received.
+                    {t('suppliers.payNote')}
                   </p>
                 </form>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div>
-                    <h3 className="mb-2 text-sm font-medium">Recent purchases</h3>
+                    <h3 className="mb-2 text-sm font-medium">{t('suppliers.recentPurchases')}</h3>
                     {detail.data.recentPurchases.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">No purchases yet.</p>
+                      <p className="text-sm text-muted-foreground">{t('suppliers.noPurchasesYetShort')}</p>
                     ) : (
                       <ul className="divide-y text-sm">
                         {detail.data.recentPurchases.map((p) => (
@@ -364,12 +397,12 @@ export default function SuppliersPage() {
                               {p.purchaseNo}
                             </Link>
                             <span className="rounded bg-muted px-1.5 py-0.5 text-xs">
-                              {p.status.replaceAll('_', ' ')}
+                              {statusLabel(p.status)}
                             </span>
                             <span className="ml-auto">
                               {taka(p.recognisedValue)}
                               {Number(p.dueAmount) > 0 ? (
-                                <span className="text-destructive"> · due {taka(p.dueAmount)}</span>
+                                <span className="text-destructive"> · {t('purchases.dueLower')} {taka(p.dueAmount)}</span>
                               ) : null}
                             </span>
                           </li>
@@ -378,15 +411,15 @@ export default function SuppliersPage() {
                     )}
                   </div>
                   <div>
-                    <h3 className="mb-2 text-sm font-medium">Recent payments</h3>
+                    <h3 className="mb-2 text-sm font-medium">{t('suppliers.recentPayments')}</h3>
                     {detail.data.recentPayments.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">No payments yet.</p>
+                      <p className="text-sm text-muted-foreground">{t('suppliers.noPaymentsYet')}</p>
                     ) : (
                       <ul className="divide-y text-sm">
                         {detail.data.recentPayments.map((p) => (
                           <li key={p.id} className="flex items-center gap-2 py-2">
                             <span>
-                              {p.direction === 'OUT' ? 'Paid' : 'Refund'} · {p.method}
+                              {p.direction === 'OUT' ? t('sales.paid') : t('suppliers.refund')} · {methodLabel(p.method)}
                               {p.reference ? ` · ${p.reference}` : ''}
                             </span>
                             <span className="ml-auto font-medium">

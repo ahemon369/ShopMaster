@@ -58,7 +58,7 @@ export default function ProductsPage() {
       setImageUrl(await api.uploadProductImage(file));
     } catch (err) {
       // Includes 503 STORAGE_NOT_CONFIGURED — URL paste keeps working.
-      setUploadError(err instanceof Error ? err.message : 'Image upload failed');
+      setUploadError(err instanceof Error ? err.message : t('products.imageUploadFailed'));
     } finally {
       setUploadingImage(false);
     }
@@ -132,7 +132,7 @@ export default function ProductsPage() {
       setFormError(null);
       invalidate();
     },
-    onError: (err) => setFormError(err instanceof Error ? err.message : 'Could not create product'),
+    onError: (err) => setFormError(err instanceof Error ? err.message : t('products.couldNotCreate')),
   });
 
   const adjustStock = useMutation({
@@ -143,7 +143,7 @@ export default function ProductsPage() {
       setAdjustReason('');
       invalidate();
     },
-    onError: (err) => setFormError(err instanceof Error ? err.message : 'Adjustment failed'),
+    onError: (err) => setFormError(err instanceof Error ? err.message : t('products.adjustmentFailed')),
   });
 
   const createBrand = useMutation({
@@ -153,7 +153,8 @@ export default function ProductsPage() {
       setFormError(null);
       void queryClient.invalidateQueries({ queryKey: ['brands'] });
     },
-    onError: (err) => setFormError(err instanceof Error ? err.message : 'Could not create brand'),
+    onError: (err) =>
+      setFormError(err instanceof Error ? err.message : t('products.couldNotCreateBrand')),
   });
 
   const archiveBrand = useMutation({
@@ -162,12 +163,13 @@ export default function ProductsPage() {
       void queryClient.invalidateQueries({ queryKey: ['brands'] });
       invalidate();
     },
-    onError: (err) => setFormError(err instanceof Error ? err.message : 'Brand archive failed'),
+    onError: (err) =>
+      setFormError(err instanceof Error ? err.message : t('products.brandArchiveFailed')),
   });
 
   const exportCsv = useMutation({
     mutationFn: api.exportProductsCsv,
-    onError: (err) => setFormError(err instanceof Error ? err.message : 'Export failed'),
+    onError: (err) => setFormError(err instanceof Error ? err.message : t('products.exportFailed')),
   });
 
   const updateProduct = useMutation({
@@ -178,13 +180,13 @@ export default function ProductsPage() {
       setFormError(null);
       invalidate();
     },
-    onError: (err) => setFormError(err instanceof Error ? err.message : 'Could not update product'),
+    onError: (err) => setFormError(err instanceof Error ? err.message : t('products.couldNotUpdate')),
   });
 
   const archiveProduct = useMutation({
     mutationFn: api.archiveProduct,
     onSuccess: invalidate,
-    onError: (err) => setFormError(err instanceof Error ? err.message : 'Archive failed'),
+    onError: (err) => setFormError(err instanceof Error ? err.message : t('products.archiveFailed')),
   });
 
   function onCreate(event: FormEvent<HTMLFormElement>) {
@@ -206,7 +208,15 @@ export default function ProductsPage() {
       openingQuantity: form.get('openingQuantity') || 0,
     });
     if (!parsed.success) {
-      setFormError(parsed.error.issues[0]?.message ?? 'Check the form');
+      // Zod messages are defined at module level; map the known ones for display.
+      const message = parsed.error.issues[0]?.message;
+      const known: Record<string, string> = {
+        'Enter an amount like 480 or 480.50': t('products.amountInvalid'),
+        'Product name is required': t('products.nameRequired'),
+        'Choose a unit': t('products.chooseUnitMsg'),
+        'Image must be a valid URL': t('products.imageUrlInvalid'),
+      };
+      setFormError((message && known[message]) || message || t('products.checkForm'));
       return;
     }
     const v = parsed.data;
@@ -260,7 +270,7 @@ export default function ProductsPage() {
   if (!ready) {
     return (
       <main className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
-        Loading products…
+        {t('products.loadingProducts')}
       </main>
     );
   }
@@ -270,8 +280,7 @@ export default function ProductsPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">{t('products.title')}</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Catalog, branch stock and adjustments. Stock changes are written to the append-only
-          ledger.
+          {t('products.subtitle')}
         </p>
       </div>
       {formError && (
@@ -287,7 +296,7 @@ export default function ProductsPage() {
         <form onSubmit={onCreate} className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="name">{t('common.name')} *</Label>
-            <Input id="name" name="name" placeholder="Miniket Rice 5kg" required />
+            <Input id="name" name="name" placeholder={t('products.namePh')} required />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="sku">SKU</Label>
@@ -320,10 +329,10 @@ export default function ProductsPage() {
             </select>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="unitId">Unit *</Label>
+            <Label htmlFor="unitId">{t('products.unit')} *</Label>
             <select id="unitId" name="unitId" className={selectClass} required defaultValue="">
               <option value="" disabled>
-                Choose unit
+                {t('products.chooseUnit')}
               </option>
               {(units.data ?? []).map((u) => (
                 <option key={u.id} value={u.id}>
@@ -333,15 +342,15 @@ export default function ProductsPage() {
             </select>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="costPrice">Cost price (৳)</Label>
+            <Label htmlFor="costPrice">{t('products.costPriceTaka')}</Label>
             <Input id="costPrice" name="costPrice" inputMode="decimal" placeholder="420" />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="salePrice">Sale price (৳)</Label>
+            <Label htmlFor="salePrice">{t('products.salePriceTaka')}</Label>
             <Input id="salePrice" name="salePrice" inputMode="decimal" placeholder="480" />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="wholesalePrice">Wholesale price (৳)</Label>
+            <Label htmlFor="wholesalePrice">{t('products.wholesalePriceTaka')}</Label>
             <Input
               id="wholesalePrice"
               name="wholesalePrice"
@@ -350,7 +359,7 @@ export default function ProductsPage() {
             />
           </div>
           <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="imageUrl">Image URL</Label>
+            <Label htmlFor="imageUrl">{t('products.imageUrl')}</Label>
             <div className="flex items-center gap-3">
               <Input
                 id="imageUrl"
@@ -363,13 +372,13 @@ export default function ProductsPage() {
               {imageUrl.trim() && (
                 <img
                   src={imageUrl.trim()}
-                  alt="Product preview"
+                  alt={t('products.productPreview')}
                   className="h-10 w-10 shrink-0 rounded-md border object-cover"
                 />
               )}
               <label className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-md border border-input bg-background px-3 text-sm hover:bg-accent">
                 <ImagePlus className="h-4 w-4" />
-                {uploadingImage ? 'Uploading…' : 'Upload'}
+                {uploadingImage ? t('products.uploading') : t('products.upload')}
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
@@ -384,7 +393,7 @@ export default function ProductsPage() {
             </div>
             {uploadError && <p className="text-sm text-destructive">{uploadError}</p>}
             <p className="text-xs text-muted-foreground">
-              Upload a JPG/PNG/WebP (max 5MB) or paste an image URL.
+              {t('products.imageHint')}
             </p>
           </div>
           <div className="space-y-1.5">
@@ -407,31 +416,31 @@ export default function ProductsPage() {
             feat['restaurant.tables'] ||
             feat['electronics.serialWarranty']) && (
             <fieldset className="grid gap-4 rounded-lg border p-4 sm:col-span-2 lg:col-span-4 sm:grid-cols-2 lg:grid-cols-4">
-              <legend className="px-1 text-sm font-medium">Specialized (your business type)</legend>
+              <legend className="px-1 text-sm font-medium">{t('products.specialized')}</legend>
               {feat['pharmacy.batchExpiry'] && (
                 <>
                   <div className="space-y-1.5">
-                    <Label htmlFor="genericName">Generic name</Label>
+                    <Label htmlFor="genericName">{t('products.genericName')}</Label>
                     <Input id="genericName" name="genericName" placeholder="Paracetamol" />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="strength">Strength</Label>
+                    <Label htmlFor="strength">{t('products.strength')}</Label>
                     <Input id="strength" name="strength" placeholder="500mg" />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="dosageForm">Dosage form</Label>
-                    <Input id="dosageForm" name="dosageForm" placeholder="Tablet / Syrup" />
+                    <Label htmlFor="dosageForm">{t('products.dosageForm')}</Label>
+                    <Input id="dosageForm" name="dosageForm" placeholder={t('products.dosageFormPh')} />
                   </div>
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" name="trackBatchExpiry" defaultChecked className="h-4 w-4" />
-                    Track batch &amp; expiry (FEFO)
+                    {t('products.trackBatchExpiry')}
                   </label>
                   <div className="space-y-1.5">
-                    <Label htmlFor="openingBatchNo">Opening batch no</Label>
+                    <Label htmlFor="openingBatchNo">{t('products.openingBatchNo')}</Label>
                     <Input id="openingBatchNo" name="openingBatchNo" placeholder="B-2026-01" />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="openingExpiryDate">Opening expiry</Label>
+                    <Label htmlFor="openingExpiryDate">{t('products.openingExpiry')}</Label>
                     <Input id="openingExpiryDate" name="openingExpiryDate" type="date" />
                   </div>
                 </>
@@ -440,27 +449,27 @@ export default function ProductsPage() {
                 <>
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" name="sellByWeight" className="h-4 w-4" />
-                    Sell by weight / volume (price = per display unit, stock in base units)
+                    {t('products.sellByWeight')}
                   </label>
                   <div className="space-y-1.5">
-                    <Label htmlFor="baseUnitCode">Base unit (stock)</Label>
+                    <Label htmlFor="baseUnitCode">{t('products.baseUnit')}</Label>
                     <select id="baseUnitCode" name="baseUnitCode" className={selectClass} defaultValue="g">
-                      <option value="g">gram (g)</option>
-                      <option value="ml">millilitre (ml)</option>
-                      <option value="pcs">piece (pcs)</option>
+                      <option value="g">{t('products.gramOption')}</option>
+                      <option value="ml">{t('products.millilitreOption')}</option>
+                      <option value="pcs">{t('products.pieceOption')}</option>
                     </select>
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="displayUnitCode">Display / price unit</Label>
+                    <Label htmlFor="displayUnitCode">{t('products.displayUnit')}</Label>
                     <select id="displayUnitCode" name="displayUnitCode" className={selectClass} defaultValue="kg">
                       <option value="kg">kg</option>
-                      <option value="litre">litre</option>
-                      <option value="dozen">dozen</option>
+                      <option value="litre">{t('products.litre')}</option>
+                      <option value="dozen">{t('products.dozen')}</option>
                       <option value="pcs">pcs</option>
                     </select>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Opening stock is in base units (e.g. 2000 = 2kg). POS accepts 0.5 kg etc.
+                    {t('products.weightHint')}
                   </p>
                 </>
               )}
@@ -468,11 +477,11 @@ export default function ProductsPage() {
                 <>
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" name="isMenuItem" className="h-4 w-4" />
-                    Menu item (shows in restaurant orders)
+                    {t('products.menuItem')}
                   </label>
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" name="menuAvailable" defaultChecked className="h-4 w-4" />
-                    Available today
+                    {t('products.availableToday')}
                   </label>
                 </>
               )}
@@ -480,14 +489,14 @@ export default function ProductsPage() {
                 <>
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" name="trackSerial" className="h-4 w-4" />
-                    Track serial / IMEI (required at POS)
+                    {t('products.trackSerial')}
                   </label>
                   <div className="space-y-1.5">
-                    <Label htmlFor="warrantyMonths">Warranty (months)</Label>
+                    <Label htmlFor="warrantyMonths">{t('products.warrantyMonths')}</Label>
                     <Input id="warrantyMonths" name="warrantyMonths" type="number" min={0} max={120} defaultValue={12} />
                   </div>
                   <div className="space-y-1.5 sm:col-span-2">
-                    <Label htmlFor="openingSerialNos">Opening serials (one per line, count = opening stock)</Label>
+                    <Label htmlFor="openingSerialNos">{t('products.openingSerials')}</Label>
                     <textarea
                       id="openingSerialNos"
                       name="openingSerialNos"
@@ -502,7 +511,7 @@ export default function ProductsPage() {
           )}
           <div className="flex items-end">
             <Button type="submit" disabled={createProduct.isPending} className="w-full sm:w-auto">
-              {createProduct.isPending ? 'Adding…' : 'Add product'}
+              {createProduct.isPending ? t('products.adding') : t('products.add')}
             </Button>
           </div>
         </form>
@@ -510,7 +519,7 @@ export default function ProductsPage() {
 
       <section className="rounded-lg border bg-card p-5">
         <h2 className="flex items-center gap-2 font-semibold">
-          <Tags className="h-4 w-4" aria-hidden /> Brands
+          <Tags className="h-4 w-4" aria-hidden /> {t('products.brands')}
         </h2>
         <form
           className="mt-4 flex flex-wrap gap-3"
@@ -522,8 +531,8 @@ export default function ProductsPage() {
           <Input
             value={brandName}
             onChange={(e) => setBrandName(e.target.value)}
-            placeholder="New brand name"
-            aria-label="New brand name"
+            placeholder={t('products.newBrandName')}
+            aria-label={t('products.newBrandName')}
             className="max-w-xs"
           />
           <Button
@@ -531,18 +540,20 @@ export default function ProductsPage() {
             variant="outline"
             disabled={createBrand.isPending || !brandName.trim()}
           >
-            {createBrand.isPending ? 'Adding…' : 'Add brand'}
+            {createBrand.isPending ? t('products.adding') : t('products.addBrand')}
           </Button>
         </form>
-        {brands.isLoading && <p className="mt-3 text-sm text-muted-foreground">Loading brands…</p>}
+        {brands.isLoading && (
+          <p className="mt-3 text-sm text-muted-foreground">{t('products.loadingBrands')}</p>
+        )}
         {brands.isError && (
           <p className="mt-3 text-sm text-destructive">
-            Could not load brands: {(brands.error as Error).message}
+            {t('products.couldNotLoadBrands')} {(brands.error as Error).message}
           </p>
         )}
         {brands.data && brands.data.length === 0 && (
           <p className="mt-3 text-sm text-muted-foreground">
-            No brands yet — add one above, then pick it when creating a product.
+            {t('products.noBrands')}
           </p>
         )}
         <ul className="mt-3 flex flex-wrap gap-2">
@@ -554,7 +565,7 @@ export default function ProductsPage() {
               <button
                 type="button"
                 className="font-medium hover:underline"
-                title="Filter products by this brand"
+                title={t('products.filterByBrandTitle')}
                 onClick={() => setBrandFilter(brandFilter === b.id ? '' : b.id)}
               >
                 {b.name}
@@ -568,10 +579,15 @@ export default function ProductsPage() {
                 className="h-6 rounded-full px-2 text-xs"
                 disabled={archiveBrand.isPending}
                 onClick={() => {
-                  if (window.confirm(`Archive brand “${b.name}”?`)) archiveBrand.mutate(b.id);
+                  if (
+                    window.confirm(
+                      `${t('products.archiveBrandPrefix')}${b.name}${t('products.archiveBrandSuffix')}`,
+                    )
+                  )
+                    archiveBrand.mutate(b.id);
                 }}
               >
-                Archive
+                {t('products.archive')}
               </Button>
             </li>
           ))}
@@ -596,7 +612,7 @@ export default function ProductsPage() {
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
             className={`${selectClass} w-auto`}
-            aria-label="Filter by category"
+            aria-label={t('products.filterByCategory')}
           >
             <option value="">{t('products.allCategories')}</option>
             {(categories.data ?? []).map((c) => (
@@ -609,7 +625,7 @@ export default function ProductsPage() {
             value={brandFilter}
             onChange={(e) => setBrandFilter(e.target.value)}
             className={`${selectClass} w-auto`}
-            aria-label="Filter by brand"
+            aria-label={t('products.filterByBrand')}
           >
             <option value="">{t('products.allBrands')}</option>
             {(brands.data ?? []).map((b) => (
@@ -622,7 +638,7 @@ export default function ProductsPage() {
             value={selectedBranch}
             onChange={(e) => setBranchId(e.target.value)}
             className={`${selectClass} w-auto`}
-            aria-label="Branch for stock"
+            aria-label={t('products.branchForStock')}
           >
             {(me.data?.branches ?? []).map((b) => (
               <option key={b.id} value={b.id}>
@@ -636,7 +652,7 @@ export default function ProductsPage() {
             disabled={exportCsv.isPending}
             onClick={() => exportCsv.mutate()}
           >
-            <Download className="h-4 w-4" aria-hidden /> Export CSV
+            <Download className="h-4 w-4" aria-hidden /> {t('products.exportCsv')}
           </Button>
           <Button asChild variant="outline" size="sm">
             <Link href="/app/inventory">{t('products.importCsv')}</Link>
@@ -683,7 +699,7 @@ export default function ProductsPage() {
                         {formatBDT(p.salePricePoisha)}
                         {p.wholesalePricePoisha ? (
                           <span className="block text-xs text-muted-foreground">
-                            wholesale {formatBDT(p.wholesalePricePoisha)}
+                            {t('products.wholesalePrefix')} {formatBDT(p.wholesalePricePoisha)}
                           </span>
                         ) : null}
                       </td>
@@ -693,12 +709,12 @@ export default function ProductsPage() {
                             {stock?.quantity ?? 0}
                             {stock?.lowStock && (
                               <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
-                                Low stock
+                                {t('products.lowStock')}
                               </span>
                             )}
                           </span>
                         ) : (
-                          'Not tracked'
+                          t('products.notTracked')
                         )}
                       </td>
                       <td className="py-3">
@@ -708,7 +724,7 @@ export default function ProductsPage() {
                             size="sm"
                             onClick={() => setEditing(editing === p.id ? null : p.id)}
                           >
-                            Edit
+                            {t('products.edit')}
                           </Button>
                           {p.trackStock && (
                             <Button
@@ -716,7 +732,7 @@ export default function ProductsPage() {
                               size="sm"
                               onClick={() => setAdjusting(adjusting === p.id ? null : p.id)}
                             >
-                              Adjust
+                              {t('products.adjust')}
                             </Button>
                           )}
                           <Button
@@ -726,7 +742,7 @@ export default function ProductsPage() {
                               setExpandedVariants(expandedVariants === p.id ? null : p.id)
                             }
                           >
-                            Variants
+                            {t('products.variants')}
                           </Button>
                           <Button
                             variant="outline"
@@ -740,14 +756,14 @@ export default function ProductsPage() {
                               })
                             }
                           >
-                            Label
+                            {t('products.label')}
                           </Button>
                           <Button
                             variant="ghost"
                             size="sm"
                             onClick={() => archiveProduct.mutate(p.id)}
                           >
-                            Archive
+                            {t('products.archive')}
                           </Button>
                         </div>
                         {adjusting === p.id && (
@@ -757,7 +773,7 @@ export default function ProductsPage() {
                               e.preventDefault();
                               const delta = Number(adjustDelta);
                               if (!Number.isInteger(delta) || delta === 0) {
-                                setFormError('Adjustment must be a non-zero whole number');
+                                setFormError(t('products.adjustmentInvalid'));
                                 return;
                               }
                               adjustStock.mutate({
@@ -778,13 +794,13 @@ export default function ProductsPage() {
                             <Input
                               value={adjustReason}
                               onChange={(e) => setAdjustReason(e.target.value)}
-                              placeholder="Reason (required)"
+                              placeholder={t('products.reasonPh')}
                               className="w-44"
                               required
                               minLength={3}
                             />
                             <Button size="sm" type="submit" disabled={adjustStock.isPending}>
-                              Save
+                              {t('products.save')}
                             </Button>
                           </form>
                         )}
@@ -811,12 +827,17 @@ export default function ProductsPage() {
                               });
                             }}
                           >
-                            <Input name="name" defaultValue={p.name} required aria-label="Product name" />
+                            <Input
+                              name="name"
+                              defaultValue={p.name}
+                              required
+                              aria-label={t('products.productName')}
+                            />
                             <div className="flex gap-2">
                               <Input name="sku" defaultValue={p.sku ?? ''} placeholder="SKU" aria-label="SKU" />
-                              <Input name="barcode" defaultValue={p.barcode ?? ''} placeholder="Barcode" aria-label="Barcode" />
+                              <Input name="barcode" defaultValue={p.barcode ?? ''} placeholder={t('common.barcode')} aria-label={t('common.barcode')} />
                             </div>
-                            <select name="categoryId" defaultValue={p.categoryId ?? ''} className={selectClass} aria-label="Category">
+                            <select name="categoryId" defaultValue={p.categoryId ?? ''} className={selectClass} aria-label={t('common.category')}>
                               <option value="">{t('products.noCategory')}</option>
                               {(categories.data ?? []).map((c) => (
                                 <option key={c.id} value={c.id}>
@@ -825,17 +846,17 @@ export default function ProductsPage() {
                               ))}
                             </select>
                             <div className="flex gap-2">
-                              <Input name="costPrice" defaultValue={String(p.costPricePoisha / 100)} placeholder="Cost ৳" inputMode="decimal" aria-label="Cost price" />
-                              <Input name="salePrice" defaultValue={String(p.salePricePoisha / 100)} placeholder="Sale ৳" inputMode="decimal" aria-label="Sale price" />
-                              <Input name="wholesalePrice" defaultValue={String((p.wholesalePricePoisha ?? 0) / 100)} placeholder="Wholesale ৳" inputMode="decimal" aria-label="Wholesale price" />
-                              <Input name="reorderLevel" defaultValue={String(p.reorderLevel)} placeholder="Reorder" inputMode="numeric" aria-label="Reorder level" className="w-24" />
+                              <Input name="costPrice" defaultValue={String(p.costPricePoisha / 100)} placeholder={t('products.costPh')} inputMode="decimal" aria-label={t('common.costPrice')} />
+                              <Input name="salePrice" defaultValue={String(p.salePricePoisha / 100)} placeholder={t('products.salePh')} inputMode="decimal" aria-label={t('common.salePrice')} />
+                              <Input name="wholesalePrice" defaultValue={String((p.wholesalePricePoisha ?? 0) / 100)} placeholder={t('products.wholesalePh')} inputMode="decimal" aria-label={t('products.wholesalePrice')} />
+                              <Input name="reorderLevel" defaultValue={String(p.reorderLevel)} placeholder={t('products.reorderPh')} inputMode="numeric" aria-label={t('products.reorderLevel')} className="w-24" />
                             </div>
                             <div className="flex gap-2">
                               <Button size="sm" type="submit" disabled={updateProduct.isPending}>
-                                {updateProduct.isPending ? 'Saving…' : 'Save changes'}
+                                {updateProduct.isPending ? t('products.saving') : t('products.saveChanges')}
                               </Button>
                               <Button size="sm" variant="outline" type="button" onClick={() => setEditing(null)}>
-                                Cancel
+                                {t('products.cancel')}
                               </Button>
                             </div>
                           </form>
@@ -854,18 +875,20 @@ export default function ProductsPage() {
               })}
             </tbody>
           </table>
-          {products.isLoading && <p className="py-6 text-sm text-muted-foreground">Loading…</p>}
+          {products.isLoading && (
+            <p className="py-6 text-sm text-muted-foreground">{t('products.loading')}</p>
+          )}
           {products.isError && (
             <p className="py-6 text-sm text-destructive">
-              Could not load products: {(products.error as Error).message}{' '}
+              {t('products.couldNotLoadProducts')} {(products.error as Error).message}{' '}
               <button type="button" className="underline" onClick={() => products.refetch()}>
-                Retry
+                {t('products.retry')}
               </button>
             </p>
           )}
           {products.data && products.data.items.length === 0 && (
             <p className="py-6 text-sm text-muted-foreground">
-              No products match. Add your first product above, or clear the filters.
+              {t('products.noProductsMatch')}
             </p>
           )}
         </div>
@@ -899,7 +922,7 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
     void queryClient.invalidateQueries({ queryKey: ['pos-products'] });
   };
   const fail = (err: unknown) =>
-    setError(err instanceof Error ? err.message : 'Variant update failed');
+    setError(err instanceof Error ? err.message : t('products.variantUpdateFailed'));
 
   const createVariant = useMutation({
     mutationFn: (input: Parameters<typeof api.createVariant>[1]) =>
@@ -945,7 +968,7 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
     const sizes = list('bulkSizes');
     const colors = list('bulkColors');
     if (sizes.length === 0 || colors.length === 0) {
-      setError('Give comma-separated sizes and colors, e.g. S,M,L and Red,Blue');
+      setError(t('products.bulkInvalid'));
       return;
     }
     bulkCreate.mutate({
@@ -958,7 +981,7 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
   function priceOrUndefined(value: FormDataEntryValue | null): number | undefined {
     const text = String(value ?? '').trim();
     if (!text) return undefined;
-    if (!/^\d+(\.\d{1,2})?$/.test(text)) throw new Error('Prices must look like 480 or 480.50');
+    if (!/^\d+(\.\d{1,2})?$/.test(text)) throw new Error(t('products.pricesInvalid'));
     return parseTakaToPoisha(text);
   }
 
@@ -969,7 +992,7 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
     const color = String(form.get('color') ?? '').trim();
     const name = String(form.get('name') ?? '').trim() || [size, color].filter(Boolean).join(' / ');
     if (!name) {
-      setError('Give the variant a name, or a size/color to build one from');
+      setError(t('products.variantNameRequired'));
       return;
     }
     try {
@@ -993,11 +1016,13 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
   }
 
   const priceText = (poisha: number | null | undefined) =>
-    poisha === null || poisha === undefined ? 'inherit' : formatBDT(poisha);
+    poisha === null || poisha === undefined ? t('products.inherit') : formatBDT(poisha);
 
   return (
     <div>
-      <h3 className="text-sm font-semibold">Variants of {productName}</h3>
+      <h3 className="text-sm font-semibold">
+        {t('products.variantsOf')} {productName}
+      </h3>
       {error && (
         <p
           role="alert"
@@ -1007,20 +1032,19 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
         </p>
       )}
       {variants.isLoading && (
-        <p className="mt-2 text-sm text-muted-foreground">Loading variants…</p>
+        <p className="mt-2 text-sm text-muted-foreground">{t('products.loadingVariants')}</p>
       )}
       {variants.isError && (
         <p className="mt-2 text-sm text-destructive">
-          Could not load variants: {(variants.error as Error).message}{' '}
+          {t('products.couldNotLoadVariants')} {(variants.error as Error).message}{' '}
           <button type="button" className="underline" onClick={() => variants.refetch()}>
-            Retry
+            {t('products.retry')}
           </button>
         </p>
       )}
       {variants.data && variants.data.length === 0 && (
         <p className="mt-2 text-sm text-muted-foreground">
-          No variants yet — add size/color variants below (e.g. M / Red). Each variant tracks its
-          own stock.
+          {t('products.noVariants')}
         </p>
       )}
       <ul className="mt-2 divide-y">
@@ -1030,13 +1054,15 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
               <span className="font-medium">{v.name}</span>
               {v.isActive === false && (
                 <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                  inactive
+                  {t('products.inactive')}
                 </span>
               )}
               <span className="block text-xs text-muted-foreground">
-                {[v.size, v.color, v.sku, v.barcode].filter(Boolean).join(' · ') || '—'} · sale{' '}
-                {priceText(v.salePricePoisha)} · wholesale {priceText(v.wholesalePricePoisha)} ·
-                cost {priceText(v.costPricePoisha)} · low-stock {v.reorderLevel ?? 0}
+                {[v.size, v.color, v.sku, v.barcode].filter(Boolean).join(' · ') || '—'} ·{' '}
+                {t('products.saleLabel')} {priceText(v.salePricePoisha)} ·{' '}
+                {t('products.wholesalePrefix')} {priceText(v.wholesalePricePoisha)} ·{' '}
+                {t('products.costLabel')} {priceText(v.costPricePoisha)} ·{' '}
+                {t('products.lowStockLabel')} {v.reorderLevel ?? 0}
               </span>
             </span>
             <Button
@@ -1047,17 +1073,22 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
                 updateVariant.mutate({ variantId: v.id, isActive: v.isActive === false })
               }
             >
-              {v.isActive === false ? 'Reactivate' : 'Deactivate'}
+              {v.isActive === false ? t('products.reactivate') : t('products.deactivate')}
             </Button>
             <Button
               variant="ghost"
               size="sm"
               disabled={archiveVariant.isPending}
               onClick={() => {
-                if (window.confirm(`Archive variant “${v.name}”?`)) archiveVariant.mutate(v.id);
+                if (
+                  window.confirm(
+                    `${t('products.archiveVariantPrefix')}${v.name}${t('products.archiveVariantSuffix')}`,
+                  )
+                )
+                  archiveVariant.mutate(v.id);
               }}
             >
-              Archive
+              {t('products.archive')}
             </Button>
           </li>
         ))}
@@ -1065,29 +1096,31 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
 
       {clothing && (
         <div className="mt-4 space-y-3 rounded-lg border p-3">
-          <h4 className="text-sm font-medium">Size × color matrix (clothing)</h4>
+          <h4 className="text-sm font-medium">{t('products.matrixTitle')}</h4>
           <form onSubmit={onBulk} className="grid gap-3 sm:grid-cols-4">
             <div className="space-y-1.5">
-              <Label htmlFor={`bulk-sizes-${productId}`}>Sizes (comma)</Label>
+              <Label htmlFor={`bulk-sizes-${productId}`}>{t('products.sizesComma')}</Label>
               <Input id={`bulk-sizes-${productId}`} name="bulkSizes" placeholder="S,M,L,XL" />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor={`bulk-colors-${productId}`}>Colors (comma)</Label>
+              <Label htmlFor={`bulk-colors-${productId}`}>{t('products.colorsComma')}</Label>
               <Input id={`bulk-colors-${productId}`} name="bulkColors" placeholder="Red,Blue,Black" />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor={`bulk-prefix-${productId}`}>SKU prefix</Label>
+              <Label htmlFor={`bulk-prefix-${productId}`}>{t('products.skuPrefix')}</Label>
               <Input id={`bulk-prefix-${productId}`} name="bulkSkuPrefix" placeholder="TEE" />
             </div>
             <div className="flex items-end">
               <Button type="submit" size="sm" disabled={bulkCreate.isPending}>
-                {bulkCreate.isPending ? 'Creating…' : 'Create all combos'}
+                {bulkCreate.isPending ? t('products.creating') : t('products.createAllCombos')}
               </Button>
             </div>
           </form>
           {bulkCreate.data && (
             <p className="text-xs text-muted-foreground">
-              Created {bulkCreate.data.createdCount}, skipped {bulkCreate.data.skipped} existing.
+              {t('products.createdPrefix')} {bulkCreate.data.createdCount}
+              {t('products.skippedMid')} {bulkCreate.data.skipped}
+              {t('products.existingSuffix')}
             </p>
           )}
           {matrix.data && matrix.data.variants.length > 0 && (
@@ -1095,7 +1128,9 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
               <table className="text-sm">
                 <thead>
                   <tr>
-                    <th className="p-2 text-left text-xs text-muted-foreground">Size \\ Color</th>
+                    <th className="p-2 text-left text-xs text-muted-foreground">
+                      {t('products.sizeColorHeader')}
+                    </th>
                     {matrix.data.colors.map((color) => (
                       <th key={color} className="p-2 text-left text-xs text-muted-foreground">{color}</th>
                     ))}
@@ -1126,22 +1161,22 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
                   ))}
                 </tbody>
               </table>
-              <p className="text-xs text-muted-foreground">Numbers = stock at selected branch.</p>
+              <p className="text-xs text-muted-foreground">{t('products.matrixNote')}</p>
             </div>
           )}
         </div>
       )}
       <form onSubmit={onAdd} className="mt-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <div className="space-y-1.5">
-          <Label htmlFor={`variant-name-${productId}`}>Variant name</Label>
+          <Label htmlFor={`variant-name-${productId}`}>{t('products.variantName')}</Label>
           <Input id={`variant-name-${productId}`} name="name" placeholder="M / Red" />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor={`variant-size-${productId}`}>Size</Label>
+          <Label htmlFor={`variant-size-${productId}`}>{t('products.size')}</Label>
           <Input id={`variant-size-${productId}`} name="size" placeholder="M" />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor={`variant-color-${productId}`}>Color</Label>
+          <Label htmlFor={`variant-color-${productId}`}>{t('products.color')}</Label>
           <Input id={`variant-color-${productId}`} name="color" placeholder="Red" />
         </div>
         <div className="space-y-1.5">
@@ -1153,30 +1188,30 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
           <Input id={`variant-barcode-${productId}`} name="barcode" placeholder="8941…" />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor={`variant-sale-${productId}`}>Sale price (৳)</Label>
+          <Label htmlFor={`variant-sale-${productId}`}>{t('products.salePriceTaka')}</Label>
           <Input
             id={`variant-sale-${productId}`}
             name="salePrice"
             inputMode="decimal"
-            placeholder="inherit"
+            placeholder={t('products.inherit')}
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor={`variant-wholesale-${productId}`}>Wholesale (৳)</Label>
+          <Label htmlFor={`variant-wholesale-${productId}`}>{t('products.wholesaleTaka')}</Label>
           <Input
             id={`variant-wholesale-${productId}`}
             name="wholesalePrice"
             inputMode="decimal"
-            placeholder="inherit"
+            placeholder={t('products.inherit')}
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor={`variant-cost-${productId}`}>Cost price (৳)</Label>
+          <Label htmlFor={`variant-cost-${productId}`}>{t('products.costPriceTaka')}</Label>
           <Input
             id={`variant-cost-${productId}`}
             name="costPrice"
             inputMode="decimal"
-            placeholder="inherit"
+            placeholder={t('products.inherit')}
           />
         </div>
         <div className="space-y-1.5">
@@ -1191,7 +1226,7 @@ function VariantEditor({ productId, productName, clothing, branchId }: { product
         </div>
         <div className="flex items-end">
           <Button type="submit" size="sm" disabled={createVariant.isPending}>
-            {createVariant.isPending ? 'Adding…' : 'Add variant'}
+            {createVariant.isPending ? t('products.adding') : t('products.addVariant')}
           </Button>
         </div>
       </form>

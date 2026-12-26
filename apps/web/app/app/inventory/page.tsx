@@ -27,6 +27,7 @@ import {
   type StockTransfer,
   type ValuationGroup,
 } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
@@ -69,6 +70,7 @@ interface TransferRow {
 }
 
 export default function InventoryPage() {
+  const { t } = useLang();
   const ready = useProtected();
   const queryClient = useQueryClient();
   const shellBranchId = useSessionStore((s) => s.branchId);
@@ -129,8 +131,9 @@ export default function InventoryPage() {
 
   const locationName = (loc: LocationRef | null): string => {
     if (!loc) return '—';
-    if (loc.type === 'branch') return branches.find((b) => b.id === loc.id)?.name ?? 'Branch';
-    return warehouseList.find((w) => w.id === loc.id)?.name ?? 'Warehouse';
+    if (loc.type === 'branch')
+      return branches.find((b) => b.id === loc.id)?.name ?? t('inventory.branch');
+    return warehouseList.find((w) => w.id === loc.id)?.name ?? t('inventory.warehouse');
   };
 
   const inventory = useQuery({
@@ -197,7 +200,7 @@ export default function InventoryPage() {
   };
   const fail = (err: unknown) => {
     setNotice(null);
-    setError(err instanceof Error ? err.message : 'Something went wrong');
+    setError(err instanceof Error ? err.message : t('inventory.somethingWentWrong'));
   };
   const succeed = (message: string) => {
     setError(null);
@@ -207,12 +210,12 @@ export default function InventoryPage() {
 
   const stockMove = useMutation({
     mutationFn: () => {
-      if (!location) throw new Error('Choose a branch or warehouse first');
+      if (!location) throw new Error(t('inventory.chooseLocationFirst'));
       const [productId, variantId] = stockItemKey.split('|');
-      if (!productId) throw new Error('Choose a product');
+      if (!productId) throw new Error(t('inventory.chooseProductError'));
       const quantity = Number(stockQty);
       if (!Number.isInteger(quantity) || quantity <= 0) {
-        throw new Error('Quantity must be a positive whole number');
+        throw new Error(t('inventory.quantityPositive'));
       }
       const base = {
         productId,
@@ -230,7 +233,7 @@ export default function InventoryPage() {
     onSuccess: () => {
       setStockQty('');
       setStockReason('');
-      succeed(direction === 'in' ? 'Stock added.' : 'Stock removed.');
+      succeed(direction === 'in' ? t('inventory.stockAdded') : t('inventory.stockRemoved'));
     },
     onError: fail,
   });
@@ -239,9 +242,9 @@ export default function InventoryPage() {
     mutationFn: () => {
       const from = parseLoc(transferFrom || effectiveKey);
       const to = parseLoc(transferTo);
-      if (!from || !to) throw new Error('Choose both from and to locations');
+      if (!from || !to) throw new Error(t('inventory.chooseFromTo'));
       if (from.type === to.type && from.id === to.id) {
-        throw new Error('From and to must be different locations');
+        throw new Error(t('inventory.fromToDifferent'));
       }
       const transferItems = transferRows
         .filter((r) => r.productId)
@@ -250,9 +253,9 @@ export default function InventoryPage() {
           ...(r.variantId ? { variantId: r.variantId } : {}),
           quantity: Number(r.quantity),
         }));
-      if (transferItems.length === 0) throw new Error('Add at least one product');
+      if (transferItems.length === 0) throw new Error(t('inventory.addAtLeastOneProduct'));
       if (transferItems.some((i) => !Number.isInteger(i.quantity) || i.quantity <= 0)) {
-        throw new Error('Every quantity must be a positive whole number');
+        throw new Error(t('inventory.everyQuantityPositive'));
       }
       return api.createTransfer({
         from,
@@ -264,7 +267,7 @@ export default function InventoryPage() {
     onSuccess: () => {
       setTransferRows([{ productId: '', variantId: '', quantity: '1' }]);
       setTransferNote('');
-      succeed('Transfer completed — stock moved between locations.');
+      succeed(t('inventory.transferDone'));
     },
     onError: fail,
   });
@@ -282,7 +285,7 @@ export default function InventoryPage() {
       setWhAddress('');
       void queryClient.invalidateQueries({ queryKey: ['warehouses'] });
       if (created?.id) setLocationKey(`warehouse:${created.id}`);
-      succeed('Warehouse created.');
+      succeed(t('inventory.warehouseCreated'));
     },
     onError: fail,
   });
@@ -292,7 +295,7 @@ export default function InventoryPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['warehouses'] });
       setLocationKey('');
-      succeed('Warehouse archived.');
+      succeed(t('inventory.warehouseArchived'));
     },
     onError: fail,
   });
@@ -301,20 +304,20 @@ export default function InventoryPage() {
     mutationFn: (fn: () => Promise<void>) => fn(),
     onSuccess: () => {
       setError(null);
-      setNotice('Download started.');
+      setNotice(t('inventory.downloadStarted'));
     },
     onError: fail,
   });
 
   const importCsv = useMutation({
     mutationFn: () => {
-      if (!importFile) throw new Error('Choose a CSV file first');
+      if (!importFile) throw new Error(t('inventory.chooseCsvFirst'));
       return api.importProductsCsv(importFile, importMode);
     },
     onSuccess: (report) => {
       setImportReport(report);
       succeed(
-        `Import finished: ${report.created} created, ${report.updated} updated, ${report.skipped} skipped.`,
+        `${t('inventory.importFinished')} ${report.created} ${t('inventory.created')}, ${report.updated} ${t('inventory.updated')}, ${report.skipped} ${t('inventory.skipped')}.`,
       );
     },
     onError: fail,
@@ -325,26 +328,26 @@ export default function InventoryPage() {
   const stockOptions = useMemo(() => {
     const fromItems = items.map((item) => ({
       key: `${item.productId}|${item.variantId ?? ''}`,
-      label: `${itemLabel(item)} — ${item.quantity} in stock`,
+      label: `${itemLabel(item)} — ${item.quantity} ${t('inventory.inStockSuffix')}`,
     }));
     const seen = new Set(items.map((i) => i.productId));
     const fromCatalog = (products.data?.items ?? [])
       .filter((p) => p.trackStock && !seen.has(p.id))
-      .map((p) => ({ key: `${p.id}|`, label: `${p.name} — no stock row yet` }));
+      .map((p) => ({ key: `${p.id}|`, label: `${p.name} — ${t('inventory.noStockRowYet')}` }));
     return [...fromItems, ...fromCatalog];
-  }, [items, products.data]);
+  }, [items, products.data, t]);
 
   const locationOptions = (
     <>
-      <optgroup label="Branches">
+      <optgroup label={t('nav.branches')}>
         {branches.map((b) => (
           <option key={b.id} value={`branch:${b.id}`}>
             {b.name}
-            {b.isMain ? ' (main)' : ''}
+            {b.isMain ? ` ${t('inventory.mainSuffix')}` : ''}
           </option>
         ))}
       </optgroup>
-      <optgroup label="Warehouses">
+      <optgroup label={t('inventory.warehouses')}>
         {warehouseList.map((w) => (
           <option key={w.id} value={`warehouse:${w.id}`}>
             {w.name}
@@ -356,20 +359,20 @@ export default function InventoryPage() {
   );
 
   const tabs: { key: Tab; label: string; icon: typeof History; badge?: number }[] = [
-    { key: 'stock', label: 'Stock', icon: WarehouseIcon },
-    { key: 'history', label: 'History', icon: History },
-    { key: 'transfers', label: 'Transfers', icon: ArrowLeftRight },
-    { key: 'low', label: 'Low stock', icon: TriangleAlert, badge: lowItems.length },
+    { key: 'stock', label: t('common.stock'), icon: WarehouseIcon },
+    { key: 'history', label: t('inventory.tabHistory'), icon: History },
+    { key: 'transfers', label: t('inventory.tabTransfers'), icon: ArrowLeftRight },
+    { key: 'low', label: t('inventory.lowStock'), icon: TriangleAlert, badge: lowItems.length },
   ];
 
   const v = valuation.data;
   const valuationCards = v
     ? [
-        { label: 'Stock value (cost)', value: formatBDT(v.totalCostPoisha) },
-        { label: 'Retail value', value: formatBDT(v.totalRetailPoisha) },
-        { label: 'Potential margin', value: formatBDT(v.potentialMarginPoisha) },
-        { label: 'Units in stock', value: String(v.totalUnits) },
-        { label: 'Stock lines', value: String(v.itemCount) },
+        { label: t('inventory.stockValueCost'), value: formatBDT(v.totalCostPoisha) },
+        { label: t('inventory.retailValue'), value: formatBDT(v.totalRetailPoisha) },
+        { label: t('inventory.potentialMargin'), value: formatBDT(v.potentialMarginPoisha) },
+        { label: t('inventory.unitsInStock'), value: String(v.totalUnits) },
+        { label: t('inventory.stockLines'), value: String(v.itemCount) },
       ]
     : [];
 
@@ -377,10 +380,8 @@ export default function InventoryPage() {
     <AppShell>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Inventory</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Branch &amp; warehouse stock, valuation, transfers and movement history.
-          </p>
+          <h1 className="text-2xl font-semibold tracking-tight">{t('nav.inventory')}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{t('inventory.subtitle')}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -389,7 +390,7 @@ export default function InventoryPage() {
             disabled={download.isPending}
             onClick={() => download.mutate(api.exportProductsCsv)}
           >
-            <Download className="h-4 w-4" aria-hidden /> Products CSV
+            <Download className="h-4 w-4" aria-hidden /> {t('inventory.productsCsv')}
           </Button>
           <Button
             variant="outline"
@@ -397,7 +398,7 @@ export default function InventoryPage() {
             disabled={download.isPending}
             onClick={() => download.mutate(api.exportInventoryCsv)}
           >
-            <Download className="h-4 w-4" aria-hidden /> Inventory CSV
+            <Download className="h-4 w-4" aria-hidden /> {t('inventory.inventoryCsv')}
           </Button>
           <Button
             variant="outline"
@@ -405,7 +406,7 @@ export default function InventoryPage() {
             disabled={download.isPending}
             onClick={() => download.mutate(api.downloadImportTemplate)}
           >
-            <Download className="h-4 w-4" aria-hidden /> Import template
+            <Download className="h-4 w-4" aria-hidden /> {t('inventory.importTemplate')}
           </Button>
         </div>
       </div>
@@ -427,7 +428,7 @@ export default function InventoryPage() {
       <section className="rounded-lg border bg-card p-5">
         <div className="flex flex-wrap items-end gap-3">
           <div className="min-w-56 flex-1 space-y-1.5 sm:max-w-sm">
-            <Label htmlFor="inventory-location">Location</Label>
+            <Label htmlFor="inventory-location">{t('inventory.location')}</Label>
             <select
               id="inventory-location"
               className={selectClass}
@@ -439,15 +440,17 @@ export default function InventoryPage() {
               }}
             >
               {branches.length === 0 && warehouseList.length === 0 && (
-                <option value="">No locations yet</option>
+                <option value="">{t('inventory.noLocationsYet')}</option>
               )}
               {locationOptions}
             </select>
           </div>
           <p className="pb-2 text-sm text-muted-foreground">
-            Showing {location?.type === 'warehouse' ? 'warehouse' : 'branch'} stock for{' '}
+            {location?.type === 'warehouse'
+              ? t('inventory.showingWarehouseStockFor')
+              : t('inventory.showingBranchStockFor')}{' '}
             <strong className="text-foreground">{locationName(location)}</strong>
-            {warehouses.isError ? ' · warehouses could not be loaded' : ''}
+            {warehouses.isError ? ` ${t('inventory.warehousesLoadFailed')}` : ''}
           </p>
         </div>
 
@@ -455,15 +458,15 @@ export default function InventoryPage() {
           {valuation.isLoading &&
             Array.from({ length: 5 }).map((_, i) => (
               <div key={i} className="rounded-lg border bg-muted/40 p-4">
-                <p className="text-xs text-muted-foreground">Loading valuation…</p>
+                <p className="text-xs text-muted-foreground">{t('inventory.loadingValuation')}</p>
                 <p className="mt-1 text-lg font-semibold">—</p>
               </div>
             ))}
           {valuation.isError && (
             <p className="text-sm text-destructive sm:col-span-2 lg:col-span-5">
-              Valuation unavailable: {(valuation.error as Error).message}{' '}
+              {t('inventory.valuationUnavailable')} {(valuation.error as Error).message}{' '}
               <button type="button" className="underline" onClick={() => valuation.refetch()}>
-                Retry
+                {t('inventory.retry')}
               </button>
             </p>
           )}
@@ -480,7 +483,7 @@ export default function InventoryPage() {
         <div
           className="mt-5 flex flex-wrap gap-1 rounded-lg border bg-muted/40 p-1"
           role="tablist"
-          aria-label="Inventory sections"
+          aria-label={t('inventory.sectionsAria')}
         >
           {tabs.map((t) => {
             const Icon = t.icon;
@@ -512,7 +515,9 @@ export default function InventoryPage() {
       {tab === 'stock' && (
         <>
           <section className="rounded-lg border bg-card p-5">
-            <h2 className="font-semibold">Stock in / out — {locationName(location)}</h2>
+            <h2 className="font-semibold">
+              {t('inventory.stockInOut')} {locationName(location)}
+            </h2>
             <form
               className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[auto_1fr_8rem_1fr_auto]"
               onSubmit={(e: FormEvent) => {
@@ -520,7 +525,11 @@ export default function InventoryPage() {
                 stockMove.mutate();
               }}
             >
-              <div className="flex rounded-md border p-0.5" role="group" aria-label="Direction">
+              <div
+                className="flex rounded-md border p-0.5"
+                role="group"
+                aria-label={t('inventory.directionAria')}
+              >
                 <button
                   type="button"
                   onClick={() => setDirection('in')}
@@ -530,7 +539,7 @@ export default function InventoryPage() {
                       : 'text-muted-foreground'
                   }`}
                 >
-                  <ArrowDownToLine className="h-4 w-4" aria-hidden /> In
+                  <ArrowDownToLine className="h-4 w-4" aria-hidden /> {t('inventory.directionIn')}
                 </button>
                 <button
                   type="button"
@@ -541,12 +550,12 @@ export default function InventoryPage() {
                       : 'text-muted-foreground'
                   }`}
                 >
-                  <ArrowUpFromLine className="h-4 w-4" aria-hidden /> Out
+                  <ArrowUpFromLine className="h-4 w-4" aria-hidden /> {t('inventory.directionOut')}
                 </button>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="stock-item" className="sr-only">
-                  Product / variant
+                  {t('inventory.productVariant')}
                 </Label>
                 <select
                   id="stock-item"
@@ -556,7 +565,7 @@ export default function InventoryPage() {
                   required
                 >
                   <option value="" disabled>
-                    Choose product / variant
+                    {t('inventory.chooseProductVariant')}
                   </option>
                   {stockOptions.map((o) => (
                     <option key={o.key} value={o.key}>
@@ -571,57 +580,58 @@ export default function InventoryPage() {
                 type="number"
                 min={1}
                 step={1}
-                placeholder="Qty"
-                aria-label="Quantity"
+                placeholder={t('inventory.qty')}
+                aria-label={t('inventory.quantity')}
                 required
               />
               <Input
                 value={stockReason}
                 onChange={(e) => setStockReason(e.target.value)}
-                placeholder="Reason (e.g. supplier delivery, damage)"
-                aria-label="Reason"
+                placeholder={t('inventory.reasonPh')}
+                aria-label={t('inventory.reason')}
               />
               <Button type="submit" disabled={stockMove.isPending || !location}>
                 {stockMove.isPending
-                  ? 'Saving…'
+                  ? t('inventory.saving')
                   : direction === 'in'
-                    ? 'Add stock'
-                    : 'Remove stock'}
+                    ? t('inventory.addStock')
+                    : t('inventory.removeStock')}
               </Button>
             </form>
             {stockOptions.length === 0 && !inventory.isLoading && (
               <p className="mt-3 text-sm text-muted-foreground">
-                No tracked products yet — add products first, then stock them in here.
+                {t('inventory.noTrackedProducts')}
               </p>
             )}
           </section>
 
           <section className="rounded-lg border bg-card p-5">
-            <h2 className="font-semibold">Stock at {locationName(location)}</h2>
-            <StockTable
-              items={items}
-              query={inventory}
-              emptyText="No stock rows at this location yet. Use Stock in above to add opening stock."
-            />
+            <h2 className="font-semibold">
+              {t('inventory.stockAt')} {locationName(location)}
+            </h2>
+            <StockTable items={items} query={inventory} emptyText={t('inventory.emptyStock')} />
             {v && ((v.byCategory?.length ?? 0) > 0 || (v.byLocation?.length ?? 0) > 0) && (
               <div className="mt-6 grid gap-6 lg:grid-cols-2">
-                <ValuationGroups title="Value by category" groups={v.byCategory ?? []} />
-                <ValuationGroups title="Value by location" groups={v.byLocation ?? []} />
+                <ValuationGroups
+                  title={t('inventory.valueByCategory')}
+                  groups={v.byCategory ?? []}
+                />
+                <ValuationGroups
+                  title={t('inventory.valueByLocation')}
+                  groups={v.byLocation ?? []}
+                />
               </div>
             )}
           </section>
 
           <section className="rounded-lg border bg-card p-5">
             <h2 className="flex items-center gap-2 font-semibold">
-              <Upload className="h-4 w-4" aria-hidden /> Import products (CSV)
+              <Upload className="h-4 w-4" aria-hidden /> {t('inventory.importProductsCsv')}
             </h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Download the import template above, fill it in, then upload. “Skip existing” leaves
-              matching SKUs untouched; “Update existing” overwrites them.
-            </p>
+            <p className="mt-1 text-sm text-muted-foreground">{t('inventory.importHelp')}</p>
             <div className="mt-4 flex flex-wrap items-end gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="import-file">CSV file</Label>
+                <Label htmlFor="import-file">{t('inventory.csvFile')}</Label>
                 <Input
                   id="import-file"
                   type="file"
@@ -634,15 +644,15 @@ export default function InventoryPage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="import-mode">Existing products</Label>
+                <Label htmlFor="import-mode">{t('inventory.existingProducts')}</Label>
                 <select
                   id="import-mode"
                   className={`${selectClass} w-auto`}
                   value={importMode}
                   onChange={(e) => setImportMode(e.target.value as 'skip' | 'update')}
                 >
-                  <option value="skip">Skip existing</option>
-                  <option value="update">Update existing</option>
+                  <option value="skip">{t('inventory.skipExisting')}</option>
+                  <option value="update">{t('inventory.updateExisting')}</option>
                 </select>
               </div>
               <Button
@@ -650,21 +660,24 @@ export default function InventoryPage() {
                 disabled={!importFile || importCsv.isPending}
                 onClick={() => importCsv.mutate()}
               >
-                {importCsv.isPending ? 'Importing…' : 'Import CSV'}
+                {importCsv.isPending ? t('inventory.importing') : t('products.importCsv')}
               </Button>
             </div>
             {importReport && (
               <div className="mt-4 rounded-lg border bg-muted/40 p-4 text-sm">
                 <p className="font-medium">
-                  {importReport.created} created · {importReport.updated} updated ·{' '}
-                  {importReport.skipped} skipped · {importReport.errors.length} error
-                  {importReport.errors.length === 1 ? '' : 's'}
+                  {importReport.created} {t('inventory.created')} · {importReport.updated}{' '}
+                  {t('inventory.updated')} · {importReport.skipped} {t('inventory.skipped')} ·{' '}
+                  {importReport.errors.length}{' '}
+                  {importReport.errors.length === 1
+                    ? t('inventory.errorSingular')
+                    : t('inventory.errorPlural')}
                 </p>
                 {importReport.errors.length > 0 && (
                   <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto text-destructive">
                     {importReport.errors.map((err, i) => (
                       <li key={`${err.row}-${i}`}>
-                        Row {err.row}: {err.message}
+                        {t('inventory.row')} {err.row}: {err.message}
                       </li>
                     ))}
                   </ul>
@@ -674,11 +687,8 @@ export default function InventoryPage() {
           </section>
 
           <section className="rounded-lg border bg-card p-5">
-            <h2 className="font-semibold">Warehouses</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Warehouses hold bulk stock away from branches; transfer stock in and out from the
-              Transfers tab.
-            </p>
+            <h2 className="font-semibold">{t('inventory.warehouses')}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">{t('inventory.warehousesHelp')}</p>
             <form
               className="mt-4 grid gap-3 sm:grid-cols-[1fr_10rem_1fr_auto]"
               onSubmit={(e: FormEvent) => {
@@ -689,38 +699,38 @@ export default function InventoryPage() {
               <Input
                 value={whName}
                 onChange={(e) => setWhName(e.target.value)}
-                placeholder="Warehouse name *"
-                aria-label="Warehouse name"
+                placeholder={t('inventory.warehouseNamePh')}
+                aria-label={t('inventory.warehouseName')}
                 required
               />
               <Input
                 value={whCode}
                 onChange={(e) => setWhCode(e.target.value)}
-                placeholder="Code"
-                aria-label="Warehouse code"
+                placeholder={t('inventory.code')}
+                aria-label={t('inventory.warehouseCode')}
               />
               <Input
                 value={whAddress}
                 onChange={(e) => setWhAddress(e.target.value)}
-                placeholder="Address"
-                aria-label="Warehouse address"
+                placeholder={t('common.address')}
+                aria-label={t('inventory.warehouseAddress')}
               />
               <Button type="submit" disabled={createWarehouse.isPending || !whName.trim()}>
-                {createWarehouse.isPending ? 'Adding…' : 'Add warehouse'}
+                {createWarehouse.isPending ? t('inventory.adding') : t('inventory.addWarehouse')}
               </Button>
             </form>
             {warehouses.isLoading && (
-              <p className="mt-3 text-sm text-muted-foreground">Loading warehouses…</p>
+              <p className="mt-3 text-sm text-muted-foreground">
+                {t('inventory.loadingWarehouses')}
+              </p>
             )}
             {warehouses.isError && (
               <p className="mt-3 text-sm text-destructive">
-                Could not load warehouses: {(warehouses.error as Error).message}
+                {t('inventory.couldNotLoadWarehouses')} {(warehouses.error as Error).message}
               </p>
             )}
             {warehouses.data && warehouseList.length === 0 && (
-              <p className="mt-3 text-sm text-muted-foreground">
-                No warehouses yet. Add one above if you keep stock outside your branches.
-              </p>
+              <p className="mt-3 text-sm text-muted-foreground">{t('inventory.noWarehouses')}</p>
             )}
             <ul className="mt-3 divide-y">
               {warehouseList.map((w) => (
@@ -739,19 +749,21 @@ export default function InventoryPage() {
                     size="sm"
                     onClick={() => setLocationKey(`warehouse:${w.id}`)}
                   >
-                    View stock
+                    {t('inventory.viewStock')}
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
                     disabled={archiveWarehouse.isPending}
                     onClick={() => {
-                      if (window.confirm(`Archive warehouse “${w.name}”?`)) {
+                      if (
+                        window.confirm(`${t('inventory.archiveWarehouseConfirm')} “${w.name}”?`)
+                      ) {
                         archiveWarehouse.mutate(w.id);
                       }
                     }}
                   >
-                    Archive
+                    {t('inventory.archive')}
                   </Button>
                 </li>
               ))}
@@ -762,26 +774,21 @@ export default function InventoryPage() {
 
       {tab === 'low' && (
         <section className="rounded-lg border bg-card p-5">
-          <h2 className="font-semibold">Low stock at {locationName(location)}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            At or below each product’s low-stock level. Stock in from the Stock tab or transfer from
-            another location.
-          </p>
-          <StockTable
-            items={lowItems}
-            query={inventory}
-            emptyText="Nothing is low at this location. 🎉"
-          />
+          <h2 className="font-semibold">
+            {t('inventory.lowStockAt')} {locationName(location)}
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">{t('inventory.lowStockHelp')}</p>
+          <StockTable items={lowItems} query={inventory} emptyText={t('inventory.nothingLow')} />
         </section>
       )}
 
       {tab === 'transfers' && (
         <>
           <section className="rounded-lg border bg-card p-5">
-            <h2 className="font-semibold">New transfer</h2>
+            <h2 className="font-semibold">{t('inventory.newTransfer')}</h2>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="transfer-from">From</Label>
+                <Label htmlFor="transfer-from">{t('inventory.from')}</Label>
                 <select
                   id="transfer-from"
                   className={selectClass}
@@ -792,7 +799,7 @@ export default function InventoryPage() {
                 </select>
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="transfer-to">To</Label>
+                <Label htmlFor="transfer-to">{t('inventory.to')}</Label>
                 <select
                   id="transfer-to"
                   className={selectClass}
@@ -800,7 +807,7 @@ export default function InventoryPage() {
                   onChange={(e) => setTransferTo(e.target.value)}
                 >
                   <option value="" disabled>
-                    Choose destination
+                    {t('inventory.chooseDestination')}
                   </option>
                   {locationOptions}
                 </select>
@@ -835,15 +842,15 @@ export default function InventoryPage() {
                   ])
                 }
               >
-                + Add item
+                {t('inventory.addItem')}
               </Button>
               <div className="min-w-52 flex-1 space-y-1.5">
-                <Label htmlFor="transfer-note">Note</Label>
+                <Label htmlFor="transfer-note">{t('inventory.note')}</Label>
                 <Input
                   id="transfer-note"
                   value={transferNote}
                   onChange={(e) => setTransferNote(e.target.value)}
-                  placeholder="Optional note"
+                  placeholder={t('inventory.optionalNote')}
                 />
               </div>
               <Button
@@ -851,58 +858,74 @@ export default function InventoryPage() {
                 disabled={createTransfer.isPending || !transferTo}
                 onClick={() => createTransfer.mutate()}
               >
-                {createTransfer.isPending ? 'Transferring…' : 'Complete transfer'}
+                {createTransfer.isPending
+                  ? t('inventory.transferring')
+                  : t('inventory.completeTransfer')}
               </Button>
             </div>
             {warehouseList.length === 0 && branches.length < 2 && (
               <p className="mt-3 text-sm text-muted-foreground">
-                You need at least two locations to transfer — add a warehouse on the Stock tab or
-                another branch.
+                {t('inventory.needTwoLocations')}
               </p>
             )}
           </section>
 
           <section className="rounded-lg border bg-card p-5">
-            <h2 className="font-semibold">Recent transfers</h2>
+            <h2 className="font-semibold">{t('inventory.recentTransfers')}</h2>
             {transfers.isLoading && (
-              <p className="mt-3 text-sm text-muted-foreground">Loading transfers…</p>
+              <p className="mt-3 text-sm text-muted-foreground">
+                {t('inventory.loadingTransfers')}
+              </p>
             )}
             {transfers.isError && (
               <p className="mt-3 text-sm text-destructive">
-                Could not load transfers: {(transfers.error as Error).message}{' '}
+                {t('inventory.couldNotLoadTransfers')} {(transfers.error as Error).message}{' '}
                 <button type="button" className="underline" onClick={() => transfers.refetch()}>
-                  Retry
+                  {t('inventory.retry')}
                 </button>
               </p>
             )}
             {transfers.data && transfers.data.length === 0 && (
-              <p className="mt-3 text-sm text-muted-foreground">
-                No transfers yet. Move stock between branches and warehouses above.
-              </p>
+              <p className="mt-3 text-sm text-muted-foreground">{t('inventory.noTransfers')}</p>
             )}
             <ul className="mt-3 divide-y">
-              {(transfers.data ?? []).map((t) => (
-                <li key={t.id} className="py-3 text-sm">
+              {(transfers.data ?? []).map((tr) => (
+                <li key={tr.id} className="py-3 text-sm">
                   <p className="font-medium">
-                    {transferSideLabel(t, 'from', branches, warehouseList)} →{' '}
-                    {transferSideLabel(t, 'to', branches, warehouseList)}
-                    {t.status ? (
+                    {transferSideLabel(
+                      tr,
+                      'from',
+                      branches,
+                      warehouseList,
+                      t('inventory.unknownLocation'),
+                    )}{' '}
+                    →{' '}
+                    {transferSideLabel(
+                      tr,
+                      'to',
+                      branches,
+                      warehouseList,
+                      t('inventory.unknownLocation'),
+                    )}
+                    {tr.status ? (
                       <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                        {t.status}
+                        {tr.status === 'COMPLETED'
+                          ? t('inventory.transferCompletedStatus')
+                          : tr.status}
                       </span>
                     ) : null}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {t.createdAt
-                      ? new Date(t.createdAt).toLocaleString('en-GB', {
+                    {tr.createdAt
+                      ? new Date(tr.createdAt).toLocaleString('en-GB', {
                           timeZone: 'Asia/Dhaka',
                         })
                       : ''}
-                    {t.note ? ` · ${t.note}` : ''}
+                    {tr.note ? ` · ${tr.note}` : ''}
                   </p>
-                  {t.items && t.items.length > 0 && (
+                  {tr.items && tr.items.length > 0 && (
                     <p className="mt-1 text-xs text-muted-foreground">
-                      {t.items
+                      {tr.items
                         .map(
                           (i) =>
                             `${i.productName ?? i.name ?? i.productId}${
@@ -921,10 +944,12 @@ export default function InventoryPage() {
 
       {tab === 'history' && (
         <section className="rounded-lg border bg-card p-5">
-          <h2 className="font-semibold">Movement history — {locationName(location)}</h2>
+          <h2 className="font-semibold">
+            {t('inventory.movementHistory')} {locationName(location)}
+          </h2>
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-1.5">
-              <Label htmlFor="hist-search">Search</Label>
+              <Label htmlFor="hist-search">{t('common.search')}</Label>
               <Input
                 id="hist-search"
                 value={histSearch}
@@ -932,11 +957,11 @@ export default function InventoryPage() {
                   setHistSearch(e.target.value);
                   setHistPage(1);
                 }}
-                placeholder="Product, SKU, reason…"
+                placeholder={t('inventory.histSearchPh')}
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="hist-type">Type</Label>
+              <Label htmlFor="hist-type">{t('inventory.type')}</Label>
               <Input
                 id="hist-type"
                 value={histType}
@@ -944,17 +969,17 @@ export default function InventoryPage() {
                   setHistType(e.target.value.toUpperCase());
                   setHistPage(1);
                 }}
-                placeholder="All types"
+                placeholder={t('inventory.allTypes')}
                 list="movement-types"
               />
               <datalist id="movement-types">
-                {MOVEMENT_TYPES.map((t) => (
-                  <option key={t} value={t} />
+                {MOVEMENT_TYPES.map((mt) => (
+                  <option key={mt} value={mt} />
                 ))}
               </datalist>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="hist-from">From date</Label>
+              <Label htmlFor="hist-from">{t('inventory.fromDate')}</Label>
               <Input
                 id="hist-from"
                 type="date"
@@ -966,7 +991,7 @@ export default function InventoryPage() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="hist-to">To date</Label>
+              <Label htmlFor="hist-to">{t('inventory.toDate')}</Label>
               <Input
                 id="hist-to"
                 type="date"
@@ -980,20 +1005,18 @@ export default function InventoryPage() {
           </div>
 
           {movements.isLoading && (
-            <p className="mt-4 text-sm text-muted-foreground">Loading movements…</p>
+            <p className="mt-4 text-sm text-muted-foreground">{t('inventory.loadingMovements')}</p>
           )}
           {movements.isError && (
             <p className="mt-4 text-sm text-destructive">
-              Could not load history: {(movements.error as Error).message}{' '}
+              {t('inventory.couldNotLoadHistory')} {(movements.error as Error).message}{' '}
               <button type="button" className="underline" onClick={() => movements.refetch()}>
-                Retry
+                {t('inventory.retry')}
               </button>
             </p>
           )}
           {movements.data && movements.data.items.length === 0 && (
-            <p className="mt-4 text-sm text-muted-foreground">
-              No movements match these filters at this location.
-            </p>
+            <p className="mt-4 text-sm text-muted-foreground">{t('inventory.noMovements')}</p>
           )}
           {movements.data && movements.data.items.length > 0 && (
             <>
@@ -1001,12 +1024,12 @@ export default function InventoryPage() {
                 <table className="w-full min-w-[720px] text-sm">
                   <thead>
                     <tr className="border-b text-left text-muted-foreground">
-                      <th className="py-2 pr-3 font-medium">When</th>
-                      <th className="py-2 pr-3 font-medium">Product</th>
-                      <th className="py-2 pr-3 font-medium">Type</th>
-                      <th className="py-2 pr-3 text-right font-medium">Change</th>
-                      <th className="py-2 pr-3 text-right font-medium">Balance</th>
-                      <th className="py-2 font-medium">Reason / note</th>
+                      <th className="py-2 pr-3 font-medium">{t('inventory.when')}</th>
+                      <th className="py-2 pr-3 font-medium">{t('common.product')}</th>
+                      <th className="py-2 pr-3 font-medium">{t('inventory.type')}</th>
+                      <th className="py-2 pr-3 text-right font-medium">{t('inventory.change')}</th>
+                      <th className="py-2 pr-3 text-right font-medium">{t('inventory.balance')}</th>
+                      <th className="py-2 font-medium">{t('inventory.reasonNote')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1018,8 +1041,9 @@ export default function InventoryPage() {
               </div>
               <div className="mt-4 flex items-center justify-between text-sm">
                 <p className="text-muted-foreground">
-                  {movements.data.total} movement{movements.data.total === 1 ? '' : 's'} · page{' '}
-                  {movements.data.page}
+                  {movements.data.total}{' '}
+                  {movements.data.total === 1 ? t('inventory.movement') : t('inventory.movements')}{' '}
+                  · {t('inventory.page')} {movements.data.page}
                 </p>
                 <div className="flex gap-2">
                   <Button
@@ -1028,7 +1052,7 @@ export default function InventoryPage() {
                     disabled={histPage <= 1}
                     onClick={() => setHistPage((p) => Math.max(1, p - 1))}
                   >
-                    Previous
+                    {t('inventory.previous')}
                   </Button>
                   <Button
                     variant="outline"
@@ -1036,7 +1060,7 @@ export default function InventoryPage() {
                     disabled={movements.data.page * movements.data.pageSize >= movements.data.total}
                     onClick={() => setHistPage((p) => p + 1)}
                   >
-                    Next
+                    {t('inventory.next')}
                   </Button>
                 </div>
               </div>
@@ -1057,13 +1081,16 @@ function StockTable({
   query: { isLoading: boolean; isError: boolean; error: unknown; refetch: () => void };
   emptyText: string;
 }) {
-  if (query.isLoading) return <p className="mt-4 text-sm text-muted-foreground">Loading stock…</p>;
+  const { t } = useLang();
+  if (query.isLoading)
+    return <p className="mt-4 text-sm text-muted-foreground">{t('inventory.loadingStock')}</p>;
   if (query.isError) {
     return (
       <p className="mt-4 text-sm text-destructive">
-        Could not load stock: {(query.error as Error)?.message ?? 'unknown error'}{' '}
+        {t('inventory.couldNotLoadStock')}{' '}
+        {(query.error as Error)?.message ?? t('inventory.unknownError')}{' '}
         <button type="button" className="underline" onClick={() => query.refetch()}>
-          Retry
+          {t('inventory.retry')}
         </button>
       </p>
     );
@@ -1074,11 +1101,11 @@ function StockTable({
       <table className="w-full min-w-[640px] text-sm">
         <thead>
           <tr className="border-b text-left text-muted-foreground">
-            <th className="py-2 pr-3 font-medium">Product</th>
+            <th className="py-2 pr-3 font-medium">{t('common.product')}</th>
             <th className="py-2 pr-3 font-medium">SKU</th>
-            <th className="py-2 pr-3 text-right font-medium">Quantity</th>
-            <th className="py-2 pr-3 text-right font-medium">Low-stock level</th>
-            <th className="py-2 font-medium">Status</th>
+            <th className="py-2 pr-3 text-right font-medium">{t('inventory.quantity')}</th>
+            <th className="py-2 pr-3 text-right font-medium">{t('products.lowStockLevel')}</th>
+            <th className="py-2 font-medium">{t('common.status')}</th>
           </tr>
         </thead>
         <tbody>
@@ -1123,15 +1150,15 @@ function StockTable({
               <td className="py-3">
                 {item.quantity < 0 ? (
                   <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
-                    Negative
+                    {t('inventory.negative')}
                   </span>
                 ) : isLow(item) ? (
                   <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
-                    Low stock
+                    {t('inventory.lowStock')}
                   </span>
                 ) : (
                   <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-                    OK
+                    {t('inventory.ok')}
                   </span>
                 )}
               </td>
@@ -1144,6 +1171,7 @@ function StockTable({
 }
 
 function ValuationGroups({ title, groups }: { title: string; groups: ValuationGroup[] }) {
+  const { t } = useLang();
   if (groups.length === 0) return null;
   return (
     <div>
@@ -1156,17 +1184,18 @@ function ValuationGroups({ title, groups }: { title: string; groups: ValuationGr
           >
             <span className="min-w-0">
               <span className="block truncate font-medium">
-                {g.name ?? g.categoryName ?? g.locationName ?? 'Uncategorised'}
+                {g.name ?? g.categoryName ?? g.locationName ?? t('inventory.uncategorised')}
               </span>
               <span className="block text-xs text-muted-foreground">
-                {g.totalUnits ?? 0} units · {g.itemCount ?? 0} lines
+                {g.totalUnits ?? 0} {t('inventory.units')} · {g.itemCount ?? 0}{' '}
+                {t('inventory.lines')}
                 {g.locationType || g.type ? ` · ${g.locationType ?? g.type}` : ''}
               </span>
             </span>
             <span className="text-right">
               <span className="block font-medium">{formatBDT(g.totalCostPoisha ?? 0)}</span>
               <span className="block text-xs text-muted-foreground">
-                retail {formatBDT(g.totalRetailPoisha ?? 0)}
+                {t('inventory.retail')} {formatBDT(g.totalRetailPoisha ?? 0)}
               </span>
             </span>
           </li>
@@ -1187,6 +1216,7 @@ function TransferRowEditor({
   onChange: (row: TransferRow) => void;
   onRemove?: () => void;
 }) {
+  const { t } = useLang();
   const variants = useQuery({
     queryKey: ['products', row.productId, 'variants'],
     queryFn: () => api.productVariants(row.productId),
@@ -1198,11 +1228,11 @@ function TransferRowEditor({
       <select
         className={selectClass}
         value={row.productId}
-        aria-label="Transfer product"
+        aria-label={t('inventory.transferProduct')}
         onChange={(e) => onChange({ ...row, productId: e.target.value, variantId: '' })}
       >
         <option value="" disabled>
-          Choose product
+          {t('inventory.chooseProduct')}
         </option>
         {products
           .filter((p) => p.trackStock)
@@ -1216,16 +1246,16 @@ function TransferRowEditor({
       <select
         className={selectClass}
         value={row.variantId}
-        aria-label="Transfer variant"
+        aria-label={t('inventory.transferVariant')}
         disabled={!row.productId || variantList.length === 0}
         onChange={(e) => onChange({ ...row, variantId: e.target.value })}
       >
         <option value="">
           {variants.isLoading
-            ? 'Loading variants…'
+            ? t('inventory.loadingVariants')
             : variantList.length === 0
-              ? 'No variants'
-              : 'Base product (no variant)'}
+              ? t('inventory.noVariants')
+              : t('inventory.baseProduct')}
         </option>
         {variantList.map((v) => (
           <option key={v.id} value={v.id}>
@@ -1239,12 +1269,12 @@ function TransferRowEditor({
         type="number"
         min={1}
         step={1}
-        aria-label="Transfer quantity"
-        placeholder="Qty"
+        aria-label={t('inventory.transferQuantity')}
+        placeholder={t('inventory.qty')}
       />
       {onRemove ? (
         <Button type="button" variant="ghost" size="sm" onClick={onRemove}>
-          Remove
+          {t('inventory.remove')}
         </Button>
       ) : (
         <span />
@@ -1258,6 +1288,7 @@ function transferSideLabel(
   side: 'from' | 'to',
   branches: { id: string; name: string }[],
   warehouses: { id: string; name: string }[],
+  unknownLabel: string,
 ): string {
   const nested = side === 'from' ? transfer.from : transfer.to;
   const flatName = side === 'from' ? transfer.fromName : transfer.toName;
@@ -1271,10 +1302,30 @@ function transferSideLabel(
     type === 'warehouse'
       ? warehouses.find((w) => w.id === id)?.name
       : branches.find((b) => b.id === id)?.name;
-  return found ?? (type ? `${type} ${id ?? ''}`.trim() : 'Unknown location');
+  return found ?? (type ? `${type} ${id ?? ''}`.trim() : unknownLabel);
 }
 
 function MovementRow({ movement: m }: { movement: StockMovement }) {
+  const { t } = useLang();
+  // Display-only labels; movement type values from the API stay unchanged.
+  const typeLabel =
+    m.type === 'STOCK_IN'
+      ? t('inventory.movementStockIn')
+      : m.type === 'STOCK_OUT'
+        ? t('inventory.movementStockOut')
+        : m.type === 'ADJUSTMENT'
+          ? t('inventory.movementAdjustment')
+          : m.type === 'OPENING'
+            ? t('inventory.movementOpening')
+            : m.type === 'SALE'
+              ? t('inventory.movementSale')
+              : m.type === 'RETURN'
+                ? t('inventory.movementReturn')
+                : m.type === 'TRANSFER_IN'
+                  ? t('inventory.movementTransferIn')
+                  : m.type === 'TRANSFER_OUT'
+                    ? t('inventory.movementTransferOut')
+                    : m.type;
   const delta = m.quantityDelta ?? m.quantity ?? 0;
   const productName = m.productName ?? m.name ?? m.product?.name ?? m.productId ?? '—';
   const variantName = m.variantName ?? m.variant?.name;
@@ -1290,7 +1341,7 @@ function MovementRow({ movement: m }: { movement: StockMovement }) {
         {variantName && <span className="block text-xs text-muted-foreground">{variantName}</span>}
       </td>
       <td className="py-3 pr-3">
-        <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium">{m.type}</span>
+        <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium">{typeLabel}</span>
       </td>
       <td
         className={`py-3 pr-3 text-right font-semibold ${

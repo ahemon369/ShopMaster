@@ -11,15 +11,45 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 
 const selectClass =
   'flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const METHODS = ['CASH', 'BANK', 'BKASH', 'NAGAD', 'CARD', 'ROCKET'];
-const methodLabel = (m: string) =>
-  m === 'BKASH' ? 'bKash' : m.charAt(0) + m.slice(1).toLowerCase();
 
 export default function PurchaseDetailPage() {
+  const { t } = useLang();
+  const methodLabel = (m: string) =>
+    m === 'CASH'
+      ? t('common.cash')
+      : m === 'BANK'
+        ? t('common.bank')
+        : m === 'CARD'
+          ? t('common.card')
+          : m === 'BKASH'
+            ? 'bKash'
+            : m.charAt(0) + m.slice(1).toLowerCase();
+  const statusLabel = (status: string) =>
+    status === 'DRAFT'
+      ? t('purchases.statusDraft')
+      : status === 'ORDERED'
+        ? t('purchases.statusOrdered')
+        : status === 'PARTIALLY_RECEIVED'
+          ? t('purchases.statusPartiallyReceived')
+          : status === 'RECEIVED'
+            ? t('purchases.statusReceived')
+            : status === 'CANCELLED'
+              ? t('purchases.statusCancelled')
+              : status.replaceAll('_', ' ');
+  const paymentStatusLabel = (status: string) =>
+    status === 'PAID'
+      ? t('purchases.paymentStatusPaid')
+      : status === 'PARTIALLY_PAID'
+        ? t('purchases.paymentStatusPartiallyPaid')
+        : status === 'UNPAID'
+          ? t('purchases.paymentStatusUnpaid')
+          : status.replaceAll('_', ' ');
   const ready = useProtected();
   const params = useParams<{ id: string }>();
   const id = params.id;
@@ -64,12 +94,12 @@ export default function PurchaseDetailPage() {
 
   const order = useMutation({
     mutationFn: () => api.orderPurchase(id),
-    onSuccess: (p) => done(`${p.purchaseNo} ordered. Now receive goods when they arrive.`),
+    onSuccess: (p) => done(`${p.purchaseNo} ${t('purchases.detailOrderedNotice')}`),
     onError: fail,
   });
   const cancel = useMutation({
     mutationFn: () => api.cancelPurchase(id),
-    onSuccess: (p) => done(`${p.purchaseNo} cancelled.`),
+    onSuccess: (p) => done(`${p.purchaseNo} ${t('purchases.detailCancelledNotice')}`),
     onError: fail,
   });
   const receive = useMutation({
@@ -85,7 +115,7 @@ export default function PurchaseDetailPage() {
     onSuccess: (p) => {
       setReceiveQty({});
       done(
-        `Goods received on ${p.purchaseNo}. Recognised ${taka(p.recognisedValue)}, due ${taka(p.dueAmount)}.`,
+        `${t('purchases.goodsReceivedOn')} ${p.purchaseNo}. ${t('purchases.recognisedWord')} ${taka(p.recognisedValue)}, ${t('purchases.dueLower')} ${taka(p.dueAmount)}.`,
       );
     },
     onError: fail,
@@ -103,12 +133,12 @@ export default function PurchaseDetailPage() {
       setReturnQty({});
       setReturnReason('');
       done(
-        `Returned ${taka(res.return.amount)} — due reduced ${taka(res.return.dueReduced)}` +
+        `${t('sales.returned')} ${taka(res.return.amount)} — ${t('purchases.dueReduced')} ${taka(res.return.dueReduced)}` +
           (Number(res.return.refundAmount) > 0
-            ? `, refund received ${taka(res.return.refundAmount)}`
+            ? `, ${t('purchases.refundReceivedLower')} ${taka(res.return.refundAmount)}`
             : '') +
           (Number(res.return.advanceCredit) > 0
-            ? `, advance credit ${taka(res.return.advanceCredit)}`
+            ? `, ${t('purchases.advanceCreditLower')} ${taka(res.return.advanceCredit)}`
             : '') +
           '.',
       );
@@ -126,7 +156,7 @@ export default function PurchaseDetailPage() {
       setPayAmount('');
       setPayReference('');
       done(
-        `Payment recorded. Purchase due now ${taka(res.purchase.dueAmount)}; supplier balance ${taka(res.supplier.currentBalance)}.`,
+        `${t('purchases.paymentRecordedDueNow')} ${taka(res.purchase.dueAmount)}; ${t('purchases.supplierBalanceLower')} ${taka(res.supplier.currentBalance)}.`,
       );
     },
     onError: fail,
@@ -145,7 +175,7 @@ export default function PurchaseDetailPage() {
           href="/app/purchases"
           className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:underline"
         >
-          <ArrowLeft className="h-4 w-4" aria-hidden /> Purchases
+          <ArrowLeft className="h-4 w-4" aria-hidden /> {t('nav.purchases')}
         </Link>
         {error ? (
           <p
@@ -162,12 +192,12 @@ export default function PurchaseDetailPage() {
         ) : null}
 
         {purchase.isLoading ? (
-          <p className="text-sm text-muted-foreground">Loading purchase…</p>
+          <p className="text-sm text-muted-foreground">{t('purchases.loadingPurchase')}</p>
         ) : purchase.isError || !p ? (
           <p className="text-sm text-destructive">
-            Could not load this purchase.{' '}
+            {t('purchases.couldNotLoadPurchase')}{' '}
             <button type="button" className="underline" onClick={() => purchase.refetch()}>
-              Retry
+              {t('purchases.retry')}
             </button>
           </p>
         ) : (
@@ -176,15 +206,15 @@ export default function PurchaseDetailPage() {
               <div className="flex flex-wrap items-center gap-3">
                 <h1 className="text-xl font-semibold">{p.purchaseNo}</h1>
                 <span className="rounded bg-muted px-2 py-0.5 text-xs">
-                  {p.status.replaceAll('_', ' ')}
+                  {statusLabel(p.status)}
                 </span>
                 <span className="rounded bg-muted px-2 py-0.5 text-xs">
-                  {p.paymentStatus.replaceAll('_', ' ')}
+                  {paymentStatusLabel(p.paymentStatus)}
                 </span>
                 <span className="ml-auto flex gap-2">
                   {p.status === 'DRAFT' ? (
                     <Button size="sm" disabled={order.isPending} onClick={() => order.mutate()}>
-                      Order
+                      {t('purchases.orderButton')}
                     </Button>
                   ) : null}
                   {p.status !== 'CANCELLED' && p.items.every((i) => i.receivedQuantity === 0) ? (
@@ -194,13 +224,13 @@ export default function PurchaseDetailPage() {
                       disabled={cancel.isPending}
                       onClick={() => cancel.mutate()}
                     >
-                      Cancel purchase
+                      {t('purchases.cancelPurchase')}
                     </Button>
                   ) : null}
                 </span>
               </div>
               <p className="text-sm text-muted-foreground">
-                Supplier{' '}
+                {t('purchases.supplier')}{' '}
                 {p.supplier ? (
                   <Link
                     href="/app/suppliers"
@@ -211,21 +241,23 @@ export default function PurchaseDetailPage() {
                 ) : (
                   '—'
                 )}
-                {p.supplierInvoiceNo ? ` · supplier invoice ${p.supplierInvoiceNo}` : ''} · Receive
-                into {p.branch?.name ?? p.warehouse?.name ?? '—'} ·{' '}
+                {p.supplierInvoiceNo
+                  ? ` · ${t('purchases.supplierInvoiceLower')} ${p.supplierInvoiceNo}`
+                  : ''}{' '}
+                · {t('purchases.receiveInto')} {p.branch?.name ?? p.warehouse?.name ?? '—'} ·{' '}
                 {new Date(p.purchasedAt).toLocaleDateString()}
                 {p.expectedDate
-                  ? ` · expected ${new Date(p.expectedDate).toLocaleDateString()}`
+                  ? ` · ${t('purchases.expectedLower')} ${new Date(p.expectedDate).toLocaleDateString()}`
                   : ''}
                 {p.note ? ` · ${p.note}` : ''}
               </p>
               <div className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
                 {[
-                  { label: 'Ordered total', value: taka(p.totalAmount) },
-                  { label: 'Received (recognised)', value: taka(p.recognisedValue) },
-                  { label: 'Paid', value: taka(p.paidAmount) },
+                  { label: t('purchases.orderedTotal'), value: taka(p.totalAmount) },
+                  { label: t('purchases.receivedRecognised'), value: taka(p.recognisedValue) },
+                  { label: t('sales.paid'), value: taka(p.paidAmount) },
                   {
-                    label: 'Due',
+                    label: t('sales.due'),
                     value: taka(p.dueAmount),
                     danger: Number(p.dueAmount) > 0,
                   },
@@ -241,27 +273,33 @@ export default function PurchaseDetailPage() {
                 ))}
               </div>
               <p className="text-xs text-muted-foreground">
-                Subtotal {taka(p.subtotal)} · discount −{taka(p.discountAmount)} · VAT{' '}
-                {taka(p.taxAmount)}
-                {Number(p.returnedAmount) > 0 ? ` · returned ${taka(p.returnedAmount)}` : ''}.
-                Payable is recognised as goods are received.
+                {t('purchases.subtotal')} {taka(p.subtotal)} · {t('purchases.discountLower')} −
+                {taka(p.discountAmount)} · {t('purchases.vat')} {taka(p.taxAmount)}
+                {Number(p.returnedAmount) > 0
+                  ? ` · ${t('purchases.returnedLower')} ${taka(p.returnedAmount)}`
+                  : ''}
+                . {t('purchases.payableRecognisedNote')}
               </p>
             </section>
 
             <section className="rounded-xl border bg-card p-4">
-              <h2 className="mb-2 text-sm font-medium">Items</h2>
+              <h2 className="mb-2 text-sm font-medium">{t('purchases.itemsHeading')}</h2>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b text-left text-xs text-muted-foreground">
-                      <th className="py-2 pr-2">Product</th>
-                      <th className="py-2 pr-2">Ordered</th>
-                      <th className="py-2 pr-2">Received</th>
-                      <th className="py-2 pr-2">Returned</th>
-                      <th className="py-2 pr-2">Unit cost</th>
-                      <th className="py-2 pr-2 text-right">Line total</th>
-                      {canReceive ? <th className="py-2 pr-2">Receive qty</th> : null}
-                      {canReturn ? <th className="py-2">Return qty</th> : null}
+                      <th className="py-2 pr-2">{t('common.product')}</th>
+                      <th className="py-2 pr-2">{t('purchases.orderedHeading')}</th>
+                      <th className="py-2 pr-2">{t('purchases.receivedHeading')}</th>
+                      <th className="py-2 pr-2">{t('sales.returned')}</th>
+                      <th className="py-2 pr-2">{t('purchases.unitCostAria')}</th>
+                      <th className="py-2 pr-2 text-right">{t('purchases.lineTotal')}</th>
+                      {canReceive ? (
+                        <th className="py-2 pr-2">{t('purchases.receiveQtyHeading')}</th>
+                      ) : null}
+                      {canReturn ? (
+                        <th className="py-2">{t('purchases.returnQtyHeading')}</th>
+                      ) : null}
                     </tr>
                   </thead>
                   <tbody>
@@ -271,9 +309,9 @@ export default function PurchaseDetailPage() {
                           {item.productName}
                           {item.batchNo ? (
                             <span className="block text-xs text-muted-foreground">
-                              Batch {item.batchNo}
+                              {t('purchases.batchWord')} {item.batchNo}
                               {item.expiryDate
-                                ? ` · exp ${new Date(item.expiryDate).toLocaleDateString()}`
+                                ? ` · ${t('purchases.expLower')} ${new Date(item.expiryDate).toLocaleDateString()}`
                                 : ''}
                             </span>
                           ) : null}
@@ -290,7 +328,7 @@ export default function PurchaseDetailPage() {
                               inputMode="numeric"
                               placeholder={String(item.outstandingQuantity)}
                               className="h-9 w-20"
-                              aria-label={`Receive quantity for ${item.productName}`}
+                              aria-label={`${t('purchases.receiveQtyFor')} ${item.productName}`}
                               disabled={item.outstandingQuantity === 0}
                               onChange={(e) =>
                                 setReceiveQty((prev) => ({ ...prev, [item.id]: e.target.value }))
@@ -305,7 +343,7 @@ export default function PurchaseDetailPage() {
                               inputMode="numeric"
                               placeholder="0"
                               className="h-9 w-20"
-                              aria-label={`Return quantity for ${item.productName}`}
+                              aria-label={`${t('purchases.returnQtyFor')} ${item.productName}`}
                               disabled={item.returnableQuantity === 0}
                               onChange={(e) =>
                                 setReturnQty((prev) => ({ ...prev, [item.id]: e.target.value }))
@@ -327,17 +365,17 @@ export default function PurchaseDetailPage() {
                       checked={updateCostPrice}
                       onChange={(e) => setUpdateCostPrice(e.target.checked)}
                     />
-                    Update product cost price
+                    {t('purchases.updateCostPriceShort')}
                   </label>
                   <Button
                     variant="outline"
                     disabled={receive.isPending || !receiveSelected}
                     onClick={() => receive.mutate(false)}
                   >
-                    Receive selected
+                    {t('purchases.receiveSelected')}
                   </Button>
                   <Button disabled={receive.isPending} onClick={() => receive.mutate(true)}>
-                    Receive all outstanding
+                    {t('purchases.receiveAllOutstanding')}
                   </Button>
                 </div>
               ) : null}
@@ -345,26 +383,26 @@ export default function PurchaseDetailPage() {
               {canReturn ? (
                 <div className="mt-4 flex flex-wrap items-end gap-2 border-t pt-3">
                   <div className="min-w-44 flex-1 space-y-1">
-                    <Label htmlFor="return-reason">Return reason</Label>
+                    <Label htmlFor="return-reason">{t('purchases.returnReason')}</Label>
                     <Input
                       id="return-reason"
                       value={returnReason}
-                      placeholder="Damaged / wrong item…"
+                      placeholder={t('purchases.returnReasonPh')}
                       onChange={(e) => setReturnReason(e.target.value)}
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label htmlFor="refund-method">Excess settlement</Label>
+                    <Label htmlFor="refund-method">{t('purchases.excessSettlement')}</Label>
                     <select
                       id="refund-method"
                       value={refundMethod}
                       onChange={(e) => setRefundMethod(e.target.value)}
                       className={selectClass}
                     >
-                      <option value="">Keep as advance credit</option>
+                      <option value="">{t('purchases.keepAdvanceCredit')}</option>
                       {METHODS.map((m) => (
                         <option key={m} value={m}>
-                          Refund via {methodLabel(m)}
+                          {t('purchases.refundVia')} {methodLabel(m)}
                         </option>
                       ))}
                     </select>
@@ -374,11 +412,10 @@ export default function PurchaseDetailPage() {
                     disabled={createReturn.isPending || !returnSelected}
                     onClick={() => createReturn.mutate()}
                   >
-                    Return selected to supplier
+                    {t('purchases.returnSelectedToSupplier')}
                   </Button>
                   <p className="w-full text-xs text-muted-foreground">
-                    Due is reduced first; anything already paid beyond the reduced due is refunded
-                    or kept as advance.
+                    {t('purchases.returnDueNote')}
                   </p>
                 </div>
               ) : null}
@@ -386,7 +423,7 @@ export default function PurchaseDetailPage() {
 
             <div className="grid gap-4 lg:grid-cols-2">
               <section className="rounded-xl border bg-card p-4">
-                <h2 className="mb-3 text-sm font-medium">Record supplier payment</h2>
+                <h2 className="mb-3 text-sm font-medium">{t('purchases.recordSupplierPayment')}</h2>
                 <form
                   className="flex flex-wrap items-end gap-2"
                   onSubmit={(e) => {
@@ -395,7 +432,7 @@ export default function PurchaseDetailPage() {
                   }}
                 >
                   <div className="space-y-1">
-                    <Label htmlFor="po-pay-amount">Amount (৳)</Label>
+                    <Label htmlFor="po-pay-amount">{t('purchases.amountTaka')}</Label>
                     <Input
                       id="po-pay-amount"
                       value={payAmount}
@@ -409,7 +446,7 @@ export default function PurchaseDetailPage() {
                     value={payMethod}
                     onChange={(e) => setPayMethod(e.target.value)}
                     className={selectClass}
-                    aria-label="Payment method"
+                    aria-label={t('purchases.paymentMethodAria')}
                   >
                     {METHODS.map((m) => (
                       <option key={m} value={m}>
@@ -418,16 +455,16 @@ export default function PurchaseDetailPage() {
                     ))}
                   </select>
                   <div className="space-y-1">
-                    <Label htmlFor="po-pay-reference">Reference</Label>
+                    <Label htmlFor="po-pay-reference">{t('purchases.referenceLabel')}</Label>
                     <Input
                       id="po-pay-reference"
                       value={payReference}
-                      placeholder="Trx id / cheque no"
+                      placeholder={t('purchases.referencePh')}
                       onChange={(e) => setPayReference(e.target.value)}
                     />
                   </div>
                   <Button type="submit" disabled={pay.isPending || !(Number(payAmount) > 0)}>
-                    Pay
+                    {t('purchases.payButton')}
                   </Button>
                   {Number(p.dueAmount) > 0 ? (
                     <Button
@@ -435,31 +472,30 @@ export default function PurchaseDetailPage() {
                       variant="outline"
                       onClick={() => setPayAmount(p.dueAmount)}
                     >
-                      Pay full due {taka(p.dueAmount)}
+                      {t('purchases.payFullDue')} {taka(p.dueAmount)}
                     </Button>
                   ) : null}
                   <p className="w-full text-xs text-muted-foreground">
-                    Partial payments are fine. Paying more than the due becomes advance allocated to
-                    this purchase.
+                    {t('purchases.partialPaymentsNote')}
                   </p>
                 </form>
               </section>
 
               <section className="rounded-xl border bg-card p-4">
-                <h2 className="mb-2 text-sm font-medium">History</h2>
+                <h2 className="mb-2 text-sm font-medium">{t('purchases.historyHeading')}</h2>
                 {p.payments.length === 0 && p.returns.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
-                    No payments or returns yet. Receive goods, then record payment here.
+                    {t('purchases.noPaymentsOrReturns')}
                   </p>
                 ) : (
                   <ul className="divide-y text-sm">
                     {p.returns.map((r) => (
                       <li key={r.id} className="flex flex-wrap gap-2 py-2">
                         <span>
-                          Return {taka(r.amount)}
+                          {t('purchases.returnWord')} {taka(r.amount)}
                           {r.reason ? ` · ${r.reason}` : ''}
                           {Number(r.refundAmount) > 0
-                            ? ` · refund ${taka(r.refundAmount)} (${r.refundMethod ?? ''})`
+                            ? ` · ${t('purchases.refundLower')} ${taka(r.refundAmount)} (${r.refundMethod ? methodLabel(r.refundMethod) : ''})`
                             : ''}
                         </span>
                         <span className="ml-auto text-xs text-muted-foreground">
@@ -470,8 +506,10 @@ export default function PurchaseDetailPage() {
                     {p.payments.map((payRow) => (
                       <li key={payRow.id} className="flex flex-wrap gap-2 py-2">
                         <span>
-                          {payRow.direction === 'OUT' ? 'Paid' : 'Refund received'} ·{' '}
-                          {methodLabel(payRow.method)}
+                          {payRow.direction === 'OUT'
+                            ? t('sales.paid')
+                            : t('purchases.refundReceived')}{' '}
+                          · {methodLabel(payRow.method)}
                           {payRow.reference ? ` · ${payRow.reference}` : ''}
                         </span>
                         <span className="ml-auto font-medium">

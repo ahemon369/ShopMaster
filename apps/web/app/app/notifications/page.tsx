@@ -7,16 +7,23 @@ import { useState } from 'react';
 import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import { api, type AppNotification, type NotificationPreferenceItem } from '@/lib/api';
+import { useLang, type I18nKey } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 
-const TYPE_LABELS: Record<string, string> = {
-  LOW_STOCK: 'Low stock',
-  PRODUCT_EXPIRY: 'Product expiry',
-  CUSTOMER_DUE: 'Customer due',
-  SUPPLIER_DUE: 'Supplier due',
-  SUBSCRIPTION_EXPIRY: 'Subscription expiry',
-  PAYMENT_RECEIVED: 'Payment received',
-  EMPLOYEE_ACTIVITY: 'Employee activity',
+const TYPE_LABEL_KEYS: Record<string, I18nKey> = {
+  LOW_STOCK: 'notifications.typeLowStock',
+  PRODUCT_EXPIRY: 'notifications.typeProductExpiry',
+  CUSTOMER_DUE: 'notifications.typeCustomerDue',
+  SUPPLIER_DUE: 'notifications.typeSupplierDue',
+  SUBSCRIPTION_EXPIRY: 'notifications.typeSubscriptionExpiry',
+  PAYMENT_RECEIVED: 'notifications.typePaymentReceived',
+  EMPLOYEE_ACTIVITY: 'notifications.typeEmployeeActivity',
+};
+
+const SEVERITY_LABEL_KEYS: Record<string, I18nKey> = {
+  INFO: 'notifications.severityInfo',
+  WARNING: 'notifications.severityWarning',
+  CRITICAL: 'notifications.severityCritical',
 };
 
 const SEVERITY_CLASS: Record<string, string> = {
@@ -70,13 +77,18 @@ function PreferenceRows({
   onToggle: (item: NotificationPreferenceItem, field: 'inAppEnabled' | 'emailEnabled') => void;
   disabled: boolean;
 }) {
+  const { t } = useLang();
+  const typeLabel = (type: string): string => {
+    const key = TYPE_LABEL_KEYS[type];
+    return key ? t(key) : type;
+  };
   return (
     <div>
       <h3 className="text-sm font-semibold">{title}</h3>
       <div className="mt-2 divide-y rounded-lg border">
         {items.map((item) => (
           <div key={item.type} className="flex flex-wrap items-center gap-4 px-3 py-2 text-sm">
-            <span className="min-w-44 font-medium">{TYPE_LABELS[item.type] ?? item.type}</span>
+            <span className="min-w-44 font-medium">{typeLabel(item.type)}</span>
             <label className="flex items-center gap-1.5">
               <input
                 type="checkbox"
@@ -84,7 +96,7 @@ function PreferenceRows({
                 disabled={disabled}
                 onChange={() => onToggle(item, 'inAppEnabled')}
               />
-              In-app
+              {t('notifications.inApp')}
             </label>
             <label className="flex items-center gap-1.5">
               <input
@@ -93,9 +105,11 @@ function PreferenceRows({
                 disabled={disabled}
                 onChange={() => onToggle(item, 'emailEnabled')}
               />
-              Email
+              {t('notifications.email')}
             </label>
-            {!item.isSet && <span className="text-xs text-muted-foreground">default</span>}
+            {!item.isSet && (
+              <span className="text-xs text-muted-foreground">{t('notifications.defaultTag')}</span>
+            )}
           </div>
         ))}
       </div>
@@ -104,7 +118,16 @@ function PreferenceRows({
 }
 
 export default function NotificationsPage() {
+  const { t } = useLang();
   const ready = useProtected();
+  const typeLabel = (type: string): string => {
+    const key = TYPE_LABEL_KEYS[type];
+    return key ? t(key) : type;
+  };
+  const severityLabel = (severity: string): string => {
+    const key = SEVERITY_LABEL_KEYS[severity];
+    return key ? t(key) : severity;
+  };
   const queryClient = useQueryClient();
   const [type, setType] = useState('');
   const [severity, setSeverity] = useState('');
@@ -140,25 +163,26 @@ export default function NotificationsPage() {
   const markRead = useMutation({
     mutationFn: api.markNotificationRead,
     onSuccess: invalidate,
-    onError: (e) => setError(e instanceof Error ? e.message : 'Could not mark read'),
+    onError: (e) => setError(e instanceof Error ? e.message : t('notifications.couldNotMarkRead')),
   });
   const markAll = useMutation({
     mutationFn: api.markAllNotificationsRead,
     onSuccess: invalidate,
-    onError: (e) => setError(e instanceof Error ? e.message : 'Could not mark all read'),
+    onError: (e) =>
+      setError(e instanceof Error ? e.message : t('notifications.couldNotMarkAllRead')),
   });
   const runChecks = useMutation({
     mutationFn: api.runNotificationChecks,
     onSuccess: (result) => {
       setNotice(
         result.created
-          ? `Checks complete — ${result.created} new notification(s) created.`
-          : 'Checks complete — nothing new (today’s digests were already sent).',
+          ? `${t('notifications.checksCompletePrefix')} ${result.created}${t('notifications.newNotificationsSuffix')}`
+          : t('notifications.checksNothingNew'),
       );
       setError(null);
       invalidate();
     },
-    onError: (e) => setError(e instanceof Error ? e.message : 'Checks failed'),
+    onError: (e) => setError(e instanceof Error ? e.message : t('notifications.checksFailed')),
   });
   const savePrefs = useMutation({
     mutationFn: (input: {
@@ -166,11 +190,12 @@ export default function NotificationsPage() {
       preferences: { type: string; inAppEnabled: boolean; emailEnabled: boolean }[];
     }) => api.updateNotificationPreferences(input.scope, input.preferences),
     onSuccess: () => {
-      setNotice('Preferences saved.');
+      setNotice(t('notifications.preferencesSaved'));
       setError(null);
       invalidate();
     },
-    onError: (e) => setError(e instanceof Error ? e.message : 'Could not save preferences'),
+    onError: (e) =>
+      setError(e instanceof Error ? e.message : t('notifications.couldNotSavePreferences')),
   });
 
   const toggle =
@@ -193,11 +218,8 @@ export default function NotificationsPage() {
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-xl font-semibold">Notifications</h1>
-            <p className="text-sm text-muted-foreground">
-              Low stock, expiry, dues, subscription, payments and employee activity. Daily digest
-              runs 08:00 (Asia/Dhaka).
-            </p>
+            <h1 className="text-xl font-semibold">{t('common.notifications')}</h1>
+            <p className="text-sm text-muted-foreground">{t('notifications.subtitle')}</p>
           </div>
           <div className="flex gap-2">
             {isOwnerAdmin && (
@@ -207,7 +229,7 @@ export default function NotificationsPage() {
                 disabled={runChecks.isPending}
               >
                 <Play className="mr-1.5 h-4 w-4" />
-                {runChecks.isPending ? 'Running…' : 'Run checks now'}
+                {runChecks.isPending ? t('notifications.running') : t('notifications.runChecksNow')}
               </Button>
             )}
             <Button
@@ -215,7 +237,7 @@ export default function NotificationsPage() {
               onClick={() => markAll.mutate()}
               disabled={markAll.isPending || !list.data?.unreadCount}
             >
-              <CheckCheck className="mr-1.5 h-4 w-4" /> Mark all read
+              <CheckCheck className="mr-1.5 h-4 w-4" /> {t('common.markAllRead')}
             </Button>
           </div>
         </div>
@@ -225,7 +247,7 @@ export default function NotificationsPage() {
 
         <div className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4">
           <label className="space-y-1 text-sm">
-            <span className="font-medium">Type</span>
+            <span className="font-medium">{t('notifications.type')}</span>
             <select
               className={selectClass}
               value={type}
@@ -234,16 +256,16 @@ export default function NotificationsPage() {
                 setPage(1);
               }}
             >
-              <option value="">All types</option>
-              {Object.entries(TYPE_LABELS).map(([value, label]) => (
+              <option value="">{t('notifications.allTypes')}</option>
+              {Object.entries(TYPE_LABEL_KEYS).map(([value, labelKey]) => (
                 <option key={value} value={value}>
-                  {label}
+                  {t(labelKey)}
                 </option>
               ))}
             </select>
           </label>
           <label className="space-y-1 text-sm">
-            <span className="font-medium">Severity</span>
+            <span className="font-medium">{t('notifications.severity')}</span>
             <select
               className={selectClass}
               value={severity}
@@ -252,10 +274,10 @@ export default function NotificationsPage() {
                 setPage(1);
               }}
             >
-              <option value="">All severities</option>
-              <option value="INFO">Info</option>
-              <option value="WARNING">Warning</option>
-              <option value="CRITICAL">Critical</option>
+              <option value="">{t('notifications.allSeverities')}</option>
+              <option value="INFO">{t('notifications.severityInfo')}</option>
+              <option value="WARNING">{t('notifications.severityWarning')}</option>
+              <option value="CRITICAL">{t('notifications.severityCritical')}</option>
             </select>
           </label>
           <label className="flex items-center gap-2 pb-2 text-sm">
@@ -267,14 +289,14 @@ export default function NotificationsPage() {
                 setPage(1);
               }}
             />
-            Unread only
+            {t('notifications.unreadOnly')}
             {list.data ? ` (${list.data.unreadCount})` : ''}
           </label>
         </div>
 
         <section className="rounded-xl border bg-card">
           {list.isLoading && (
-            <div className="space-y-2 p-4" aria-label="Loading notifications">
+            <div className="space-y-2 p-4" aria-label={t('notifications.loadingNotifications')}>
               {[0, 1, 2].map((i) => (
                 <div key={i} className="h-14 animate-pulse rounded-lg bg-muted" />
               ))}
@@ -282,16 +304,15 @@ export default function NotificationsPage() {
           )}
           {list.isError && (
             <div className="p-6 text-center">
-              <p className="text-destructive">Could not load notifications.</p>
+              <p className="text-destructive">{t('notifications.couldNotLoad')}</p>
               <Button className="mt-3" variant="outline" onClick={() => list.refetch()}>
-                Retry
+                {t('notifications.retry')}
               </Button>
             </div>
           )}
           {list.data && list.data.items.length === 0 && (
             <p className="p-10 text-center text-sm text-muted-foreground">
-              Nothing here — shop events like low stock, dues and payments will appear as they
-              happen.
+              {t('notifications.empty')}
             </p>
           )}
           <ul className="divide-y">
@@ -309,13 +330,13 @@ export default function NotificationsPage() {
                       SEVERITY_CLASS[n.severity] ?? SEVERITY_CLASS.INFO
                     }`}
                   >
-                    {n.severity}
+                    {severityLabel(n.severity).toUpperCase()}
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium">
                       {n.title}
                       <span className="ml-2 text-xs font-normal text-muted-foreground">
-                        {TYPE_LABELS[n.type] ?? n.type}
+                        {typeLabel(n.type)}
                       </span>
                     </p>
                     {n.body && <p className="mt-0.5 text-sm text-muted-foreground">{n.body}</p>}
@@ -330,7 +351,7 @@ export default function NotificationsPage() {
                         className="rounded-md border px-2.5 py-1.5 text-xs font-medium hover:bg-accent"
                         onClick={() => n.status === 'UNREAD' && markRead.mutate(n.id)}
                       >
-                        Open
+                        {t('notifications.open')}
                       </Link>
                     )}
                     {n.status === 'UNREAD' && (
@@ -340,7 +361,7 @@ export default function NotificationsPage() {
                         onClick={() => markRead.mutate(n.id)}
                         disabled={markRead.isPending}
                       >
-                        Mark read
+                        {t('notifications.markRead')}
                       </Button>
                     )}
                   </div>
@@ -355,17 +376,17 @@ export default function NotificationsPage() {
                 disabled={page <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
-                Previous
+                {t('notifications.previous')}
               </Button>
               <span className="text-muted-foreground">
-                Page {page} of {totalPages}
+                {t('notifications.page')} {page} {t('notifications.of')} {totalPages}
               </span>
               <Button
                 variant="outline"
                 disabled={page >= totalPages}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               >
-                Next
+                {t('notifications.next')}
               </Button>
             </div>
           )}
@@ -373,30 +394,29 @@ export default function NotificationsPage() {
 
         <section className="space-y-4 rounded-xl border bg-card p-4">
           <div>
-            <h2 className="font-semibold">Notification preferences</h2>
+            <h2 className="font-semibold">{t('notifications.preferencesTitle')}</h2>
             <p className="text-sm text-muted-foreground">
-              {preferences.data?.note ??
-                'In-app is on by default; email is off unless SMTP is configured.'}
+              {preferences.data?.note ?? t('notifications.preferencesNoteFallback')}
               {preferences.data && !preferences.data.smtpConfigured
-                ? ' SMTP is not configured, so email stays off in practice — nothing is marked sent.'
+                ? t('notifications.smtpNotConfigured')
                 : ''}
             </p>
           </div>
           {preferences.isLoading && <div className="h-24 animate-pulse rounded-lg bg-muted" />}
           {preferences.isError && (
-            <p className="text-sm text-destructive">Could not load preferences.</p>
+            <p className="text-sm text-destructive">{t('notifications.couldNotLoadPreferences')}</p>
           )}
           {preferences.data && (
             <>
               <PreferenceRows
-                title="My preferences"
+                title={t('notifications.myPreferences')}
                 items={preferences.data.mine}
                 disabled={savePrefs.isPending}
                 onToggle={toggle('mine', preferences.data.mine)}
               />
               {isOwnerAdmin && (
                 <PreferenceRows
-                  title="Shop defaults (all members)"
+                  title={t('notifications.shopDefaults')}
                   items={preferences.data.tenantDefaults}
                   disabled={savePrefs.isPending}
                   onToggle={toggle('tenant', preferences.data.tenantDefaults)}

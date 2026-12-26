@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, type Employee } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 
 const selectClass =
@@ -22,25 +23,27 @@ function todayDhaka(): string {
 }
 
 type Tab = 'employees' | 'attendance' | 'payroll' | 'activity';
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'employees', label: 'Employees' },
-  { id: 'attendance', label: 'Attendance' },
-  { id: 'payroll', label: 'Payroll & salary' },
-  { id: 'activity', label: 'Activity logs' },
+const TABS: { id: Tab; labelKey: string }[] = [
+  { id: 'employees', labelKey: 'nav.employees' },
+  { id: 'attendance', labelKey: 'employees.attendance' },
+  { id: 'payroll', labelKey: 'employees.payrollSalary' },
+  { id: 'activity', labelKey: 'employees.activityLogs' },
 ];
 
 function SectionError({ message, retry }: { message: string; retry: () => void }) {
+  const { t } = useLang();
   return (
     <p className="text-sm text-destructive">
       {message}{' '}
       <button type="button" className="underline" onClick={retry}>
-        Retry
+        {t('employees.retry')}
       </button>
     </p>
   );
 }
 
 export default function EmployeesPage() {
+  const { t } = useLang();
   const ready = useProtected();
   const queryClient = useQueryClient();
   const today = todayDhaka();
@@ -73,7 +76,9 @@ export default function EmployeesPage() {
 
   // salary
   const [salaryEmployeeId, setSalaryEmployeeId] = useState('');
-  const [salaryTypeEntry, setSalaryTypeEntry] = useState<'SALARY' | 'ADVANCE' | 'BONUS' | 'DEDUCTION'>('SALARY');
+  const [salaryTypeEntry, setSalaryTypeEntry] = useState<
+    'SALARY' | 'ADVANCE' | 'BONUS' | 'DEDUCTION'
+  >('SALARY');
   const [salaryAmount, setSalaryAmount] = useState('');
   const [salaryMethod, setSalaryMethod] = useState<string>('CASH');
   const [salaryBankId, setSalaryBankId] = useState('');
@@ -138,11 +143,46 @@ export default function EmployeesPage() {
   }, [board.data]);
 
   const invalidate = () => {
-    for (const key of [['employees'], ['attendance'], ['attendance-month'], ['payroll'], ['salary-history'], ['accounting'], ['dashboard']]) {
+    for (const key of [
+      ['employees'],
+      ['attendance'],
+      ['attendance-month'],
+      ['payroll'],
+      ['salary-history'],
+      ['accounting'],
+      ['dashboard'],
+    ]) {
       queryClient.invalidateQueries({ queryKey: key });
     }
   };
   const fail = (err: Error) => setError(err.message);
+  const statusLabel = (s: string) =>
+    t(
+      `employees.status${s
+        .split('_')
+        .map((w) => w.charAt(0) + w.slice(1).toLowerCase())
+        .join('')}` as never,
+    );
+  const methodLabel = (m: string) =>
+    m === 'CASH'
+      ? t('employees.methodCash')
+      : m === 'BANK'
+        ? t('employees.methodBank')
+        : m === 'BKASH'
+          ? t('employees.methodBkash')
+          : m === 'NAGAD'
+            ? t('employees.methodNagad')
+            : m;
+  const salaryTypeLabel = (type: string) =>
+    type === 'SALARY'
+      ? t('employees.salary')
+      : type === 'ADVANCE'
+        ? t('employees.advance')
+        : type === 'BONUS'
+          ? t('employees.bonus')
+          : type === 'DEDUCTION'
+            ? t('employees.deduction')
+            : type;
 
   const resetForm = () => {
     setEditing(null);
@@ -180,7 +220,11 @@ export default function EmployeesPage() {
     },
     onSuccess: (emp) => {
       setError(null);
-      setNotice(editing ? `Employee ${emp.name} updated.` : `Employee ${emp.name} added.`);
+      setNotice(
+        editing
+          ? `${t('employees.employee')} ${emp.name} ${t('employees.updatedSuffix')}`
+          : `${t('employees.employee')} ${emp.name} ${t('employees.addedSuffix')}`,
+      );
       resetForm();
       invalidate();
     },
@@ -189,7 +233,7 @@ export default function EmployeesPage() {
   const archiveEmployee = useMutation({
     mutationFn: (id: string) => api.archiveEmployee(id),
     onSuccess: () => {
-      setNotice('Employee archived (history kept).');
+      setNotice(t('employees.archivedNotice'));
       invalidate();
     },
     onError: fail,
@@ -202,7 +246,7 @@ export default function EmployeesPage() {
       }),
     onSuccess: () => {
       setError(null);
-      setNotice(`Attendance saved for ${attDate}.`);
+      setNotice(`${t('employees.attendanceSavedFor')} ${attDate}.`);
       invalidate();
     },
     onError: fail,
@@ -210,7 +254,7 @@ export default function EmployeesPage() {
   const checkIn = useMutation({
     mutationFn: () => api.checkIn(),
     onSuccess: () => {
-      setNotice('Checked in for today.');
+      setNotice(t('employees.checkedIn'));
       invalidate();
     },
     onError: fail,
@@ -218,7 +262,7 @@ export default function EmployeesPage() {
   const checkOut = useMutation({
     mutationFn: () => api.checkOut(),
     onSuccess: () => {
-      setNotice('Checked out for today.');
+      setNotice(t('employees.checkedOut'));
       invalidate();
     },
     onError: fail,
@@ -236,7 +280,7 @@ export default function EmployeesPage() {
     onSuccess: (entry) => {
       setError(null);
       setNotice(
-        `${entry.type} ${taka(entry.amount)} recorded for ${entry.employee?.name ?? 'employee'} (${entry.periodMonth}).`,
+        `${salaryTypeLabel(entry.type)} ${taka(entry.amount)} ${t('employees.recordedFor')} ${entry.employee?.name ?? t('employees.employeeLower')} (${entry.periodMonth}).`,
       );
       setSalaryAmount('');
       setSalaryNote('');
@@ -248,7 +292,7 @@ export default function EmployeesPage() {
   const voidSalary = useMutation({
     mutationFn: (id: string) => api.voidSalary(id, 'Voided from employees page'),
     onSuccess: () => {
-      setNotice('Salary entry voided — expense and balance effects reversed.');
+      setNotice(t('employees.voidedNotice'));
       invalidate();
     },
     onError: fail,
@@ -277,72 +321,132 @@ export default function EmployeesPage() {
 
   const employeeOptions = (employees.data?.items ?? []).filter((e) => e.isActive);
   const memberOptions = (members.data ?? []).filter(
-    (m) => !(employees.data?.items ?? []).some((e) => e.membershipId === m.membershipId && e.id !== editing?.id),
+    (m) =>
+      !(employees.data?.items ?? []).some(
+        (e) => e.membershipId === m.membershipId && e.id !== editing?.id,
+      ),
   );
 
   return (
     <AppShell>
       <div className="space-y-4">
         <h1 className="flex items-center gap-2 text-xl font-semibold">
-          <Briefcase className="h-5 w-5" aria-hidden /> Employees
+          <Briefcase className="h-5 w-5" aria-hidden /> {t('nav.employees')}
         </h1>
         {error ? (
-          <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <p
+            role="alert"
+            className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
             {error}
           </p>
         ) : null}
         {notice ? (
-          <p className="rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-sm">{notice}</p>
+          <p className="rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-sm">
+            {notice}
+          </p>
         ) : null}
 
-        <div className="flex flex-wrap gap-1" role="tablist" aria-label="Employee sections">
-          {TABS.map((t) => (
-            <Button key={t.id} type="button" size="sm" variant={tab === t.id ? 'default' : 'outline'} onClick={() => setTab(t.id)}>
-              {t.label}
+        <div className="flex flex-wrap gap-1" role="tablist" aria-label={t('employees.sections')}>
+          {TABS.map((tabItem) => (
+            <Button
+              key={tabItem.id}
+              type="button"
+              size="sm"
+              variant={tab === tabItem.id ? 'default' : 'outline'}
+              onClick={() => setTab(tabItem.id)}
+            >
+              {t(tabItem.labelKey as never)}
             </Button>
           ))}
           <span className="ml-auto flex gap-2">
-            <Button type="button" size="sm" variant="outline" disabled={checkIn.isPending} onClick={() => checkIn.mutate()}>
-              My check-in
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={checkIn.isPending}
+              onClick={() => checkIn.mutate()}
+            >
+              {t('employees.myCheckIn')}
             </Button>
-            <Button type="button" size="sm" variant="outline" disabled={checkOut.isPending} onClick={() => checkOut.mutate()}>
-              My check-out
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={checkOut.isPending}
+              onClick={() => checkOut.mutate()}
+            >
+              {t('employees.myCheckOut')}
             </Button>
           </span>
         </div>
 
         {tab === 'employees' ? (
           <div className="space-y-4">
-            <form onSubmit={onSave} className="flex flex-wrap items-end gap-2 rounded-xl border bg-card p-4">
+            <form
+              onSubmit={onSave}
+              className="flex flex-wrap items-end gap-2 rounded-xl border bg-card p-4"
+            >
               <div className="min-w-44 flex-1 space-y-1">
-                <Label htmlFor="emp-name">Name</Label>
-                <Input id="emp-name" value={name} onChange={(e) => setName(e.target.value)} required />
+                <Label htmlFor="emp-name">{t('common.name')}</Label>
+                <Input
+                  id="emp-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="emp-phone">Phone</Label>
-                <Input id="emp-phone" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="017…" />
+                <Label htmlFor="emp-phone">{t('common.phone')}</Label>
+                <Input
+                  id="emp-phone"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="017…"
+                />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="emp-designation">Designation</Label>
-                <Input id="emp-designation" value={designation} onChange={(e) => setDesignation(e.target.value)} placeholder="Salesman" />
+                <Label htmlFor="emp-designation">{t('employees.designation')}</Label>
+                <Input
+                  id="emp-designation"
+                  value={designation}
+                  onChange={(e) => setDesignation(e.target.value)}
+                  placeholder={t('employees.designationPh')}
+                />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="emp-department">Department</Label>
-                <Input id="emp-department" value={department} onChange={(e) => setDepartment(e.target.value)} />
+                <Label htmlFor="emp-department">{t('employees.department')}</Label>
+                <Input
+                  id="emp-department"
+                  value={department}
+                  onChange={(e) => setDepartment(e.target.value)}
+                />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="emp-branch">Branch</Label>
-                <select id="emp-branch" className={selectClass} value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-                  <option value="">No branch</option>
+                <Label htmlFor="emp-branch">{t('employees.branch')}</Label>
+                <select
+                  id="emp-branch"
+                  className={selectClass}
+                  value={branchId}
+                  onChange={(e) => setBranchId(e.target.value)}
+                >
+                  <option value="">{t('employees.noBranch')}</option>
                   {(branches.data ?? []).map((b) => (
-                    <option key={b.id} value={b.id}>{b.name}</option>
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
                   ))}
                 </select>
               </div>
               <div className="space-y-1">
-                <Label htmlFor="emp-member">Login account (optional)</Label>
-                <select id="emp-member" className={selectClass} value={membershipId} onChange={(e) => setMembershipId(e.target.value)}>
-                  <option value="">Not linked</option>
+                <Label htmlFor="emp-member">{t('employees.loginAccount')}</Label>
+                <select
+                  id="emp-member"
+                  className={selectClass}
+                  value={membershipId}
+                  onChange={(e) => setMembershipId(e.target.value)}
+                >
+                  <option value="">{t('employees.notLinked')}</option>
                   {memberOptions.map((m) => (
                     <option key={m.membershipId} value={m.membershipId}>
                       {m.user.fullName} ({m.roleLabel})
@@ -351,38 +455,68 @@ export default function EmployeesPage() {
                 </select>
               </div>
               <div className="space-y-1">
-                <Label htmlFor="emp-salary">Salary (৳)</Label>
-                <Input id="emp-salary" value={salary} inputMode="decimal" onChange={(e) => setSalary(e.target.value)} className="w-32" />
+                <Label htmlFor="emp-salary">{t('employees.salaryTaka')}</Label>
+                <Input
+                  id="emp-salary"
+                  value={salary}
+                  inputMode="decimal"
+                  onChange={(e) => setSalary(e.target.value)}
+                  className="w-32"
+                />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="emp-salary-type">Salary type</Label>
-                <select id="emp-salary-type" className={selectClass} value={salaryType} onChange={(e) => setSalaryType(e.target.value as 'MONTHLY' | 'DAILY')}>
-                  <option value="MONTHLY">Monthly</option>
-                  <option value="DAILY">Daily rate</option>
+                <Label htmlFor="emp-salary-type">{t('employees.salaryType')}</Label>
+                <select
+                  id="emp-salary-type"
+                  className={selectClass}
+                  value={salaryType}
+                  onChange={(e) => setSalaryType(e.target.value as 'MONTHLY' | 'DAILY')}
+                >
+                  <option value="MONTHLY">{t('employees.monthly')}</option>
+                  <option value="DAILY">{t('employees.dailyRate')}</option>
                 </select>
               </div>
               <div className="space-y-1">
-                <Label htmlFor="emp-joined">Joined</Label>
-                <Input id="emp-joined" type="date" value={joinedAt} onChange={(e) => setJoinedAt(e.target.value)} />
+                <Label htmlFor="emp-joined">{t('employees.joined')}</Label>
+                <Input
+                  id="emp-joined"
+                  type="date"
+                  value={joinedAt}
+                  onChange={(e) => setJoinedAt(e.target.value)}
+                />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="emp-email">Email</Label>
-                <Input id="emp-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+                <Label htmlFor="emp-email">{t('employees.email')}</Label>
+                <Input
+                  id="emp-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
               </div>
               <div className="min-w-44 flex-1 space-y-1">
-                <Label htmlFor="emp-address">Address</Label>
-                <Input id="emp-address" value={address} onChange={(e) => setAddress(e.target.value)} />
+                <Label htmlFor="emp-address">{t('common.address')}</Label>
+                <Input
+                  id="emp-address"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="emp-nid">NID (masked in lists)</Label>
-                <Input id="emp-nid" value={nid} onChange={(e) => setNid(e.target.value)} placeholder={editing?.nidMasked ?? ''} />
+                <Label htmlFor="emp-nid">{t('employees.nidMasked')}</Label>
+                <Input
+                  id="emp-nid"
+                  value={nid}
+                  onChange={(e) => setNid(e.target.value)}
+                  placeholder={editing?.nidMasked ?? ''}
+                />
               </div>
               <Button type="submit" disabled={saveEmployee.isPending || !name.trim()}>
-                {editing ? 'Save changes' : 'Add employee'}
+                {editing ? t('employees.saveChanges') : t('employees.addEmployee')}
               </Button>
               {editing ? (
                 <Button type="button" variant="outline" onClick={resetForm}>
-                  Cancel edit
+                  {t('employees.cancelEdit')}
                 </Button>
               ) : null}
             </form>
@@ -390,18 +524,23 @@ export default function EmployeesPage() {
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name / phone / designation…"
+              placeholder={t('employees.searchPh')}
               className="max-w-sm"
-              aria-label="Search employees"
+              aria-label={t('employees.searchAria')}
             />
 
             <section className="rounded-xl border bg-card p-4">
               {employees.isLoading ? (
-                <p className="text-sm text-muted-foreground">Loading employees…</p>
+                <p className="text-sm text-muted-foreground">{t('employees.loadingEmployees')}</p>
               ) : employees.isError ? (
-                <SectionError message="Could not load employees (employee.view permission needed)." retry={() => employees.refetch()} />
+                <SectionError
+                  message={t('employees.couldNotLoadEmployees')}
+                  retry={() => employees.refetch()}
+                />
               ) : !employees.data || employees.data.items.length === 0 ? (
-                <p className="py-8 text-center text-sm text-muted-foreground">No employees yet. Add one above.</p>
+                <p className="py-8 text-center text-sm text-muted-foreground">
+                  {t('employees.noEmployees')}
+                </p>
               ) : (
                 <ul className="divide-y text-sm">
                   {employees.data.items.map((emp) => (
@@ -409,29 +548,40 @@ export default function EmployeesPage() {
                       <span className="min-w-56 flex-1">
                         <span className="block font-medium">
                           {emp.name}
-                          {emp.isActive ? '' : ' (archived)'}
+                          {emp.isActive ? '' : ` ${t('employees.archivedSuffix')}`}
                         </span>
                         <span className="block text-xs text-muted-foreground">
                           {[emp.designation, emp.department, emp.branch?.name, emp.phone]
                             .filter(Boolean)
                             .join(' · ') || '—'}
                           {emp.membership
-                            ? ` · login: ${emp.membership.user?.email ?? ''} (${emp.membership.role?.name ?? ''})`
+                            ? ` · ${t('employees.loginPrefix')} ${emp.membership.user?.email ?? ''} (${emp.membership.role?.name ?? ''})`
                             : ''}
                           {emp.nidMasked ? ` · NID ${emp.nidMasked}` : ''}
                         </span>
                       </span>
                       <span className="text-muted-foreground">
                         {emp.salary !== null
-                          ? `${taka(emp.salary)} / ${emp.salaryType === 'DAILY' ? 'day' : 'month'}`
-                          : 'Salary hidden'}
+                          ? `${taka(emp.salary)} / ${emp.salaryType === 'DAILY' ? t('employees.perDay') : t('employees.perMonth')}`
+                          : t('employees.salaryHidden')}
                       </span>
-                      <Button type="button" size="sm" variant="outline" onClick={() => startEdit(emp)}>
-                        Edit
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => startEdit(emp)}
+                      >
+                        {t('employees.edit')}
                       </Button>
                       {emp.isActive ? (
-                        <Button type="button" size="sm" variant="outline" disabled={archiveEmployee.isPending} onClick={() => archiveEmployee.mutate(emp.id)}>
-                          Archive
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={archiveEmployee.isPending}
+                          onClick={() => archiveEmployee.mutate(emp.id)}
+                        >
+                          {t('employees.archive')}
                         </Button>
                       ) : null}
                     </li>
@@ -447,26 +597,43 @@ export default function EmployeesPage() {
             <section className="rounded-xl border bg-card p-4">
               <div className="mb-3 flex flex-wrap items-end gap-2">
                 <div className="space-y-1">
-                  <Label htmlFor="att-date">Date</Label>
-                  <Input id="att-date" type="date" value={attDate} onChange={(e) => setAttDate(e.target.value)} />
+                  <Label htmlFor="att-date">{t('common.date')}</Label>
+                  <Input
+                    id="att-date"
+                    type="date"
+                    value={attDate}
+                    onChange={(e) => setAttDate(e.target.value)}
+                  />
                 </div>
-                <Button type="button" disabled={markAll.isPending || Object.keys(marks).length === 0} onClick={() => markAll.mutate()}>
-                  Save attendance
+                <Button
+                  type="button"
+                  disabled={markAll.isPending || Object.keys(marks).length === 0}
+                  onClick={() => markAll.mutate()}
+                >
+                  {t('employees.saveAttendance')}
                 </Button>
                 {board.data ? (
                   <span className="text-sm text-muted-foreground">
-                    Present {board.data.counts.PRESENT ?? 0} · Late {board.data.counts.LATE ?? 0} · Half day{' '}
-                    {board.data.counts.HALF_DAY ?? 0} · Absent {board.data.counts.ABSENT ?? 0} · Leave{' '}
-                    {board.data.counts.LEAVE ?? 0} · Unmarked {board.data.counts.UNMARKED ?? 0}
+                    {t('employees.present')} {board.data.counts.PRESENT ?? 0} ·{' '}
+                    {t('employees.late')} {board.data.counts.LATE ?? 0} · {t('employees.halfDay')}{' '}
+                    {board.data.counts.HALF_DAY ?? 0} · {t('employees.absent')}{' '}
+                    {board.data.counts.ABSENT ?? 0} · {t('employees.leave')}{' '}
+                    {board.data.counts.LEAVE ?? 0} · {t('employees.unmarked')}{' '}
+                    {board.data.counts.UNMARKED ?? 0}
                   </span>
                 ) : null}
               </div>
               {board.isLoading ? (
-                <p className="text-sm text-muted-foreground">Loading attendance…</p>
+                <p className="text-sm text-muted-foreground">{t('employees.loadingAttendance')}</p>
               ) : board.isError ? (
-                <SectionError message="Could not load attendance." retry={() => board.refetch()} />
+                <SectionError
+                  message={t('employees.couldNotLoadAttendance')}
+                  retry={() => board.refetch()}
+                />
               ) : !board.data || board.data.items.length === 0 ? (
-                <p className="py-6 text-center text-sm text-muted-foreground">No active employees to mark.</p>
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  {t('employees.noActiveToMark')}
+                </p>
               ) : (
                 <ul className="divide-y text-sm">
                   {board.data.items.map((item) => (
@@ -475,19 +642,27 @@ export default function EmployeesPage() {
                         <span className="block font-medium">{item.employee?.name}</span>
                         <span className="block text-xs text-muted-foreground">
                           {item.employee?.designation ?? ''}
-                          {item.checkInAt ? ` · in ${new Date(item.checkInAt).toLocaleTimeString()}` : ''}
-                          {item.checkOutAt ? ` · out ${new Date(item.checkOutAt).toLocaleTimeString()}` : ''}
-                          {item.status === null ? ' · not marked yet' : ''}
+                          {item.checkInAt
+                            ? ` · ${t('employees.inPrefix')} ${new Date(item.checkInAt).toLocaleTimeString()}`
+                            : ''}
+                          {item.checkOutAt
+                            ? ` · ${t('employees.outPrefix')} ${new Date(item.checkOutAt).toLocaleTimeString()}`
+                            : ''}
+                          {item.status === null ? ` · ${t('employees.notMarkedYet')}` : ''}
                         </span>
                       </span>
                       <select
                         className={`${selectClass} h-9`}
-                        aria-label={`Attendance status for ${item.employee?.name ?? 'employee'}`}
+                        aria-label={`${t('employees.attendanceStatusFor')} ${item.employee?.name ?? t('employees.employeeLower')}`}
                         value={marks[item.employeeId] ?? 'PRESENT'}
-                        onChange={(e) => setMarks((prev) => ({ ...prev, [item.employeeId]: e.target.value }))}
+                        onChange={(e) =>
+                          setMarks((prev) => ({ ...prev, [item.employeeId]: e.target.value }))
+                        }
                       >
                         {STATUSES.map((s) => (
-                          <option key={s} value={s}>{s.replace('_', ' ')}</option>
+                          <option key={s} value={s}>
+                            {statusLabel(s)}
+                          </option>
                         ))}
                       </select>
                     </li>
@@ -498,33 +673,51 @@ export default function EmployeesPage() {
 
             <section className="rounded-xl border bg-card p-4">
               <div className="mb-3 flex flex-wrap items-end gap-2">
-                <h2 className="font-semibold">Monthly attendance</h2>
+                <h2 className="font-semibold">{t('employees.monthlyAttendance')}</h2>
                 <div className="space-y-1">
-                  <Label htmlFor="att-month-emp">Employee</Label>
-                  <select id="att-month-emp" className={selectClass} value={monthEmployeeId} onChange={(e) => setMonthEmployeeId(e.target.value)}>
-                    <option value="">Select employee</option>
+                  <Label htmlFor="att-month-emp">{t('employees.employee')}</Label>
+                  <select
+                    id="att-month-emp"
+                    className={selectClass}
+                    value={monthEmployeeId}
+                    onChange={(e) => setMonthEmployeeId(e.target.value)}
+                  >
+                    <option value="">{t('employees.selectEmployee')}</option>
                     {employeeOptions.map((e) => (
-                      <option key={e.id} value={e.id}>{e.name}</option>
+                      <option key={e.id} value={e.id}>
+                        {e.name}
+                      </option>
                     ))}
                   </select>
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="att-month">Month</Label>
-                  <Input id="att-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+                  <Label htmlFor="att-month">{t('employees.month')}</Label>
+                  <Input
+                    id="att-month"
+                    type="month"
+                    value={month}
+                    onChange={(e) => setMonth(e.target.value)}
+                  />
                 </div>
               </div>
               {!monthEmployeeId ? (
-                <p className="text-sm text-muted-foreground">Pick an employee to see the month summary.</p>
+                <p className="text-sm text-muted-foreground">{t('employees.pickEmployee')}</p>
               ) : monthAttendance.isLoading ? (
-                <p className="text-sm text-muted-foreground">Loading…</p>
+                <p className="text-sm text-muted-foreground">{t('employees.loading')}</p>
               ) : monthAttendance.isError ? (
-                <SectionError message="Could not load monthly attendance." retry={() => monthAttendance.refetch()} />
+                <SectionError
+                  message={t('employees.couldNotLoadMonthly')}
+                  retry={() => monthAttendance.refetch()}
+                />
               ) : monthAttendance.data ? (
                 <p className="text-sm">
-                  {monthAttendance.data.employee.name} · {monthAttendance.data.month}: Present{' '}
-                  {monthAttendance.data.counts.PRESENT ?? 0}, Late {monthAttendance.data.counts.LATE ?? 0}, Half day{' '}
-                  {monthAttendance.data.counts.HALF_DAY ?? 0}, Absent {monthAttendance.data.counts.ABSENT ?? 0}, Leave{' '}
-                  {monthAttendance.data.counts.LEAVE ?? 0} ({monthAttendance.data.recordedDays} days recorded)
+                  {monthAttendance.data.employee.name} · {monthAttendance.data.month}:{' '}
+                  {t('employees.present')} {monthAttendance.data.counts.PRESENT ?? 0},{' '}
+                  {t('employees.late')} {monthAttendance.data.counts.LATE ?? 0},{' '}
+                  {t('employees.halfDay')} {monthAttendance.data.counts.HALF_DAY ?? 0},{' '}
+                  {t('employees.absent')} {monthAttendance.data.counts.ABSENT ?? 0},{' '}
+                  {t('employees.leave')} {monthAttendance.data.counts.LEAVE ?? 0} (
+                  {monthAttendance.data.recordedDays} {t('employees.daysRecorded')})
                 </p>
               ) : null}
             </section>
@@ -535,38 +728,58 @@ export default function EmployeesPage() {
           <div className="space-y-4">
             <section className="rounded-xl border bg-card p-4">
               <div className="mb-3 flex flex-wrap items-end gap-2">
-                <h2 className="font-semibold">Payroll</h2>
+                <h2 className="font-semibold">{t('employees.payroll')}</h2>
                 <div className="space-y-1">
-                  <Label htmlFor="pay-month">Month</Label>
-                  <Input id="pay-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+                  <Label htmlFor="pay-month">{t('employees.month')}</Label>
+                  <Input
+                    id="pay-month"
+                    type="month"
+                    value={month}
+                    onChange={(e) => setMonth(e.target.value)}
+                  />
                 </div>
                 {payroll.data ? (
                   <span className="text-sm text-muted-foreground">
-                    Expected {taka(payroll.data.totals.expectedPayable)} · Paid {taka(payroll.data.totals.cashPaid)} ·
-                    Deductions {taka(payroll.data.totals.deductions)} · Remaining{' '}
-                    <span className="font-semibold text-foreground">{taka(payroll.data.totals.remaining)}</span>
+                    {t('employees.expected')} {taka(payroll.data.totals.expectedPayable)} ·{' '}
+                    {t('sales.paid')} {taka(payroll.data.totals.cashPaid)} ·{' '}
+                    {t('employees.deductions')} {taka(payroll.data.totals.deductions)} ·{' '}
+                    {t('employees.remaining')}{' '}
+                    <span className="font-semibold text-foreground">
+                      {taka(payroll.data.totals.remaining)}
+                    </span>
                   </span>
                 ) : null}
               </div>
               {payroll.isLoading ? (
-                <p className="text-sm text-muted-foreground">Loading payroll…</p>
+                <p className="text-sm text-muted-foreground">{t('employees.loadingPayroll')}</p>
               ) : payroll.isError ? (
-                <SectionError message="Could not load payroll (salary.manage permission needed)." retry={() => payroll.refetch()} />
+                <SectionError
+                  message={t('employees.couldNotLoadPayroll')}
+                  retry={() => payroll.refetch()}
+                />
               ) : !payroll.data || payroll.data.items.length === 0 ? (
-                <p className="py-6 text-center text-sm text-muted-foreground">No active employees.</p>
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  {t('employees.noActiveEmployees')}
+                </p>
               ) : (
                 <>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
                       <thead>
                         <tr className="border-b text-xs text-muted-foreground">
-                          <th className="py-2 pr-2 font-medium">Employee</th>
-                          <th className="py-2 pr-2 font-medium">Salary</th>
-                          <th className="py-2 pr-2 font-medium">Attendance</th>
-                          <th className="py-2 pr-2 text-right font-medium">Expected</th>
-                          <th className="py-2 pr-2 text-right font-medium">Paid</th>
-                          <th className="py-2 pr-2 text-right font-medium">Deduction</th>
-                          <th className="py-2 text-right font-medium">Remaining</th>
+                          <th className="py-2 pr-2 font-medium">{t('employees.employee')}</th>
+                          <th className="py-2 pr-2 font-medium">{t('employees.salary')}</th>
+                          <th className="py-2 pr-2 font-medium">{t('employees.attendance')}</th>
+                          <th className="py-2 pr-2 text-right font-medium">
+                            {t('employees.expected')}
+                          </th>
+                          <th className="py-2 pr-2 text-right font-medium">{t('sales.paid')}</th>
+                          <th className="py-2 pr-2 text-right font-medium">
+                            {t('employees.deduction')}
+                          </th>
+                          <th className="py-2 text-right font-medium">
+                            {t('employees.remaining')}
+                          </th>
                         </tr>
                       </thead>
                       <tbody className="divide-y">
@@ -583,12 +796,18 @@ export default function EmployeesPage() {
                               >
                                 {i.name}
                               </button>
-                              <span className="block text-xs text-muted-foreground">{i.designation ?? ''}</span>
+                              <span className="block text-xs text-muted-foreground">
+                                {i.designation ?? ''}
+                              </span>
                             </td>
-                            <td className="py-2 pr-2">{taka(i.salary)}{i.salaryType === 'DAILY' ? '/day' : ''}</td>
+                            <td className="py-2 pr-2">
+                              {taka(i.salary)}
+                              {i.salaryType === 'DAILY' ? `/${t('employees.perDay')}` : ''}
+                            </td>
                             <td className="py-2 pr-2 text-xs text-muted-foreground">
-                              P{i.attendance.PRESENT ?? 0} L{i.attendance.LATE ?? 0} H{i.attendance.HALF_DAY ?? 0} A
-                              {i.attendance.ABSENT ?? 0} Lv{i.attendance.LEAVE ?? 0}
+                              P{i.attendance.PRESENT ?? 0} L{i.attendance.LATE ?? 0} H
+                              {i.attendance.HALF_DAY ?? 0} A{i.attendance.ABSENT ?? 0} Lv
+                              {i.attendance.LEAVE ?? 0}
                             </td>
                             <td className="py-2 pr-2 text-right">{taka(i.expectedPayable)}</td>
                             <td className="py-2 pr-2 text-right">{taka(i.cashPaid)}</td>
@@ -612,62 +831,107 @@ export default function EmployeesPage() {
               className="flex flex-wrap items-end gap-2 rounded-xl border bg-card p-4"
             >
               <div className="space-y-1">
-                <Label htmlFor="sal-emp">Employee</Label>
-                <select id="sal-emp" className={selectClass} value={salaryEmployeeId} onChange={(e) => setSalaryEmployeeId(e.target.value)} required>
-                  <option value="">Select employee</option>
+                <Label htmlFor="sal-emp">{t('employees.employee')}</Label>
+                <select
+                  id="sal-emp"
+                  className={selectClass}
+                  value={salaryEmployeeId}
+                  onChange={(e) => setSalaryEmployeeId(e.target.value)}
+                  required
+                >
+                  <option value="">{t('employees.selectEmployee')}</option>
                   {employeeOptions.map((e) => (
-                    <option key={e.id} value={e.id}>{e.name}</option>
+                    <option key={e.id} value={e.id}>
+                      {e.name}
+                    </option>
                   ))}
                 </select>
               </div>
               <div className="space-y-1">
-                <Label htmlFor="sal-type">Type</Label>
-                <select id="sal-type" className={selectClass} value={salaryTypeEntry} onChange={(e) => setSalaryTypeEntry(e.target.value as typeof salaryTypeEntry)}>
-                  <option value="SALARY">Salary</option>
-                  <option value="ADVANCE">Advance</option>
-                  <option value="BONUS">Bonus</option>
-                  <option value="DEDUCTION">Deduction (non-cash)</option>
+                <Label htmlFor="sal-type">{t('employees.type')}</Label>
+                <select
+                  id="sal-type"
+                  className={selectClass}
+                  value={salaryTypeEntry}
+                  onChange={(e) => setSalaryTypeEntry(e.target.value as typeof salaryTypeEntry)}
+                >
+                  <option value="SALARY">{t('employees.salary')}</option>
+                  <option value="ADVANCE">{t('employees.advance')}</option>
+                  <option value="BONUS">{t('employees.bonus')}</option>
+                  <option value="DEDUCTION">{t('employees.deductionNonCash')}</option>
                 </select>
               </div>
               <div className="space-y-1">
-                <Label htmlFor="sal-amount">Amount (৳)</Label>
-                <Input id="sal-amount" value={salaryAmount} inputMode="decimal" onChange={(e) => setSalaryAmount(e.target.value)} required className="w-32" />
+                <Label htmlFor="sal-amount">{t('employees.amountTaka')}</Label>
+                <Input
+                  id="sal-amount"
+                  value={salaryAmount}
+                  inputMode="decimal"
+                  onChange={(e) => setSalaryAmount(e.target.value)}
+                  required
+                  className="w-32"
+                />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="sal-method">Method</Label>
-                <select id="sal-method" className={selectClass} value={salaryMethod} onChange={(e) => setSalaryMethod(e.target.value)} disabled={salaryTypeEntry === 'DEDUCTION'}>
-                  {METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+                <Label htmlFor="sal-method">{t('employees.method')}</Label>
+                <select
+                  id="sal-method"
+                  className={selectClass}
+                  value={salaryMethod}
+                  onChange={(e) => setSalaryMethod(e.target.value)}
+                  disabled={salaryTypeEntry === 'DEDUCTION'}
+                >
+                  {METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {methodLabel(m)}
+                    </option>
+                  ))}
                 </select>
               </div>
               {salaryMethod === 'BANK' && salaryTypeEntry !== 'DEDUCTION' ? (
                 <div className="space-y-1">
-                  <Label htmlFor="sal-bank">Bank account</Label>
-                  <select id="sal-bank" className={selectClass} value={salaryBankId} onChange={(e) => setSalaryBankId(e.target.value)}>
-                    <option value="">Not tracked</option>
-                    {(bankAccounts.data?.items ?? []).filter((b) => b.isActive).map((b) => (
-                      <option key={b.id} value={b.id}>{b.name} · {b.accountNumberMasked}</option>
-                    ))}
+                  <Label htmlFor="sal-bank">{t('employees.bankAccount')}</Label>
+                  <select
+                    id="sal-bank"
+                    className={selectClass}
+                    value={salaryBankId}
+                    onChange={(e) => setSalaryBankId(e.target.value)}
+                  >
+                    <option value="">{t('employees.notTracked')}</option>
+                    {(bankAccounts.data?.items ?? [])
+                      .filter((b) => b.isActive)
+                      .map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name} · {b.accountNumberMasked}
+                        </option>
+                      ))}
                   </select>
                 </div>
               ) : null}
               <div className="min-w-40 flex-1 space-y-1">
-                <Label htmlFor="sal-note">Note</Label>
-                <Input id="sal-note" value={salaryNote} onChange={(e) => setSalaryNote(e.target.value)} placeholder={`For ${month}`} />
+                <Label htmlFor="sal-note">{t('employees.note')}</Label>
+                <Input
+                  id="sal-note"
+                  value={salaryNote}
+                  onChange={(e) => setSalaryNote(e.target.value)}
+                  placeholder={`${t('employees.forMonth')} ${month}`}
+                />
               </div>
-              <Button type="submit" disabled={paySalary.isPending || !salaryEmployeeId || !(Number(salaryAmount) > 0)}>
-                Record payment
+              <Button
+                type="submit"
+                disabled={paySalary.isPending || !salaryEmployeeId || !(Number(salaryAmount) > 0)}
+              >
+                {t('employees.recordPayment')}
               </Button>
-              <p className="w-full text-xs text-muted-foreground">
-                Salary/advance/bonus also create a Salary expense + payment (cashbook &amp; P&amp;L update automatically).
-                Deduction is non-cash. Month above is the salary period.
-              </p>
+              <p className="w-full text-xs text-muted-foreground">{t('employees.payrollHelp')}</p>
             </form>
 
             {historyEmployeeId ? (
               <section className="rounded-xl border bg-card p-4">
                 <div className="mb-2 flex flex-wrap items-center gap-2">
                   <h2 className="mr-auto font-semibold">
-                    Salary history{salaryHistory.data ? ` — ${salaryHistory.data.employee.name}` : ''}
+                    {t('employees.salaryHistory')}
+                    {salaryHistory.data ? ` — ${salaryHistory.data.employee.name}` : ''}
                   </h2>
                   <Button
                     type="button"
@@ -676,34 +940,47 @@ export default function EmployeesPage() {
                     disabled={!salaryHistory.data}
                     onClick={() => setShowPayslip(true)}
                   >
-                    Payslip ({month})
+                    {t('employees.payslip')} ({month})
                   </Button>
                 </div>
                 {salaryHistory.isLoading ? (
-                  <p className="text-sm text-muted-foreground">Loading history…</p>
+                  <p className="text-sm text-muted-foreground">{t('employees.loadingHistory')}</p>
                 ) : salaryHistory.isError ? (
-                  <SectionError message="Could not load salary history." retry={() => salaryHistory.refetch()} />
+                  <SectionError
+                    message={t('employees.couldNotLoadHistory')}
+                    retry={() => salaryHistory.refetch()}
+                  />
                 ) : !salaryHistory.data || salaryHistory.data.items.length === 0 ? (
-                  <p className="py-4 text-sm text-muted-foreground">No salary entries yet.</p>
+                  <p className="py-4 text-sm text-muted-foreground">
+                    {t('employees.noSalaryEntries')}
+                  </p>
                 ) : (
                   <ul className="divide-y text-sm">
                     {salaryHistory.data.items.map((s) => (
                       <li key={s.id} className="flex flex-wrap items-center gap-3 py-2">
                         <span className="min-w-52 flex-1">
-                          <span className={`block font-medium ${s.status === 'VOID' ? 'line-through opacity-60' : ''}`}>
-                            {s.type} · {s.periodMonth}
+                          <span
+                            className={`block font-medium ${s.status === 'VOID' ? 'line-through opacity-60' : ''}`}
+                          >
+                            {salaryTypeLabel(s.type)} · {s.periodMonth}
                           </span>
                           <span className="block text-xs text-muted-foreground">
-                            Paid {s.paidDate} · {s.method}
+                            {t('sales.paid')} {s.paidDate} · {methodLabel(s.method)}
                             {s.bankAccount ? ` · ${s.bankAccount.name}` : ''}
                             {s.note ? ` · ${s.note}` : ''}
-                            {s.status === 'VOID' ? ' · VOID' : ''}
+                            {s.status === 'VOID' ? ` · ${t('employees.voidStatus')}` : ''}
                           </span>
                         </span>
                         <span className="font-semibold">{taka(s.amount)}</span>
                         {s.status === 'POSTED' ? (
-                          <Button type="button" size="sm" variant="outline" disabled={voidSalary.isPending} onClick={() => voidSalary.mutate(s.id)}>
-                            Void
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={voidSalary.isPending}
+                            onClick={() => voidSalary.mutate(s.id)}
+                          >
+                            {t('employees.void')}
                           </Button>
                         ) : null}
                       </li>
@@ -717,13 +994,18 @@ export default function EmployeesPage() {
 
         {tab === 'activity' ? (
           <section className="rounded-xl border bg-card p-4">
-            <h2 className="mb-2 font-semibold">Activity logs</h2>
+            <h2 className="mb-2 font-semibold">{t('employees.activityLogs')}</h2>
             {activity.isLoading ? (
-              <p className="text-sm text-muted-foreground">Loading activity…</p>
+              <p className="text-sm text-muted-foreground">{t('employees.loadingActivity')}</p>
             ) : activity.isError ? (
-              <SectionError message="Could not load activity logs (audit.view permission — owner/admin)." retry={() => activity.refetch()} />
+              <SectionError
+                message={t('employees.couldNotLoadActivity')}
+                retry={() => activity.refetch()}
+              />
             ) : !activity.data || activity.data.items.length === 0 ? (
-              <p className="py-6 text-center text-sm text-muted-foreground">No activity recorded yet.</p>
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                {t('employees.noActivity')}
+              </p>
             ) : (
               <ul className="divide-y text-sm">
                 {activity.data.items.map((a) => (
@@ -731,7 +1013,7 @@ export default function EmployeesPage() {
                     <span className="min-w-52 flex-1">
                       <span className="block font-medium">{a.action}</span>
                       <span className="block text-xs text-muted-foreground">
-                        {a.actor ? `${a.actor.fullName} (${a.actor.email})` : 'System'}
+                        {a.actor ? `${a.actor.fullName} (${a.actor.email})` : t('employees.system')}
                         {a.entityType ? ` · ${a.entityType}` : ''}
                       </span>
                     </span>

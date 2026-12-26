@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, type BusinessProfile } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 
 const selectClass =
@@ -43,12 +44,12 @@ const schema = z.object({
 });
 
 const FEATURE_LABELS: Record<string, string> = {
-  'pharmacy.batchExpiry': 'Pharmacy — batch & expiry (FEFO)',
-  'clothing.variants': 'Clothing — size/color variant matrix',
-  'grocery.weightUnits': 'Grocery — weight / unit conversion',
-  'restaurant.tables': 'Restaurant — tables & orders',
-  'restaurant.kitchen': 'Restaurant — kitchen board',
-  'electronics.serialWarranty': 'Electronics — serial / IMEI & warranty',
+  'pharmacy.batchExpiry': 'settings.featurePharmacy',
+  'clothing.variants': 'settings.featureClothing',
+  'grocery.weightUnits': 'settings.featureGrocery',
+  'restaurant.tables': 'settings.featureRestaurantTables',
+  'restaurant.kitchen': 'settings.featureRestaurantKitchen',
+  'electronics.serialWarranty': 'settings.featureElectronics',
 };
 
 type FormState = z.infer<typeof schema>;
@@ -82,6 +83,7 @@ function toForm(profile: BusinessProfile): FormState {
 /** Business profile + settings (Phase 5). Saving requires
  * tenant.settings.manage on the API; other roles see the API error. */
 export default function SettingsPage() {
+  const { t } = useLang();
   const ready = useProtected();
   const queryClient = useQueryClient();
   const [form, setForm] = useState<FormState | null>(null);
@@ -162,20 +164,18 @@ export default function SettingsPage() {
   return (
     <AppShell>
       <section className="rounded-lg border bg-card p-5">
-        <h1 className="text-lg font-semibold">Business settings</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Profile, address, logo and invoice/tax settings for the current business.
-        </p>
+        <h1 className="text-lg font-semibold">{t('settings.title')}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{t('settings.subtitle')}</p>
 
         {!form ? (
           <p className="mt-6 text-sm text-muted-foreground">
-            {profile.isError ? (profile.error as Error).message : 'Loading settings…'}
+            {profile.isError ? (profile.error as Error).message : t('settings.loading')}
           </p>
         ) : (
           <form onSubmit={onSubmit} className="mt-6 space-y-6" noValidate>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label htmlFor="name">Business name</Label>
+                <Label htmlFor="name">{t('settings.businessName')}</Label>
                 <Input
                   id="name"
                   value={form.name}
@@ -183,7 +183,7 @@ export default function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="category">Category</Label>
+                <Label htmlFor="category">{t('common.category')}</Label>
                 <select
                   id="category"
                   className={selectClass}
@@ -198,7 +198,7 @@ export default function SettingsPage() {
                 </select>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="logoUrl">Logo URL</Label>
+                <Label htmlFor="logoUrl">{t('settings.logoUrl')}</Label>
                 <Input
                   id="logoUrl"
                   type="url"
@@ -208,7 +208,7 @@ export default function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="phone">Phone</Label>
+                <Label htmlFor="phone">{t('common.phone')}</Label>
                 <Input
                   id="phone"
                   value={form.phone}
@@ -216,7 +216,7 @@ export default function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="email">Business email</Label>
+                <Label htmlFor="email">{t('settings.businessEmail')}</Label>
                 <Input
                   id="email"
                   type="email"
@@ -225,7 +225,7 @@ export default function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="addressLine">Address</Label>
+                <Label htmlFor="addressLine">{t('common.address')}</Label>
                 <Input
                   id="addressLine"
                   value={form.addressLine}
@@ -233,7 +233,7 @@ export default function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="city">City</Label>
+                <Label htmlFor="city">{t('common.city')}</Label>
                 <Input
                   id="city"
                   value={form.city}
@@ -241,7 +241,7 @@ export default function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="district">District</Label>
+                <Label htmlFor="district">{t('settings.district')}</Label>
                 <Input
                   id="district"
                   value={form.district}
@@ -252,7 +252,7 @@ export default function SettingsPage() {
 
             <div className="grid gap-4 border-t pt-6 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label htmlFor="invoicePrefix">Invoice prefix</Label>
+                <Label htmlFor="invoicePrefix">{t('settings.invoicePrefix')}</Label>
                 <Input
                   id="invoicePrefix"
                   value={form.invoicePrefix}
@@ -260,7 +260,7 @@ export default function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="purchasePrefix">Purchase order prefix</Label>
+                <Label htmlFor="purchasePrefix">{t('settings.purchasePrefix')}</Label>
                 <Input
                   id="purchasePrefix"
                   value={form.purchasePrefix}
@@ -268,7 +268,7 @@ export default function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="taxRatePercent">Tax / VAT rate (%)</Label>
+                <Label htmlFor="taxRatePercent">{t('settings.taxRate')}</Label>
                 <Input
                   id="taxRatePercent"
                   type="number"
@@ -280,7 +280,7 @@ export default function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="timezone">Timezone</Label>
+                <Label htmlFor="timezone">{t('settings.timezone')}</Label>
                 <Input
                   id="timezone"
                   value={form.timezone}
@@ -288,10 +288,10 @@ export default function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="receiptFooter">Receipt footer</Label>
+                <Label htmlFor="receiptFooter">{t('settings.receiptFooter')}</Label>
                 <Input
                   id="receiptFooter"
-                  placeholder="Thank you for shopping with us!"
+                  placeholder={t('settings.receiptFooterPh')}
                   value={form.receiptFooter}
                   onChange={(e) => update('receiptFooter', e.target.value)}
                 />
@@ -302,7 +302,7 @@ export default function SettingsPage() {
                   checked={form.lowStockAlerts}
                   onChange={(e) => update('lowStockAlerts', e.target.checked)}
                 />
-                Low-stock alerts
+                {t('settings.lowStockAlerts')}
               </label>
               <div className="rounded-lg border p-3 sm:col-span-2">
                 <label className="flex items-center gap-2 text-sm font-medium">
@@ -311,14 +311,14 @@ export default function SettingsPage() {
                     checked={form.loyaltyEnabled}
                     onChange={(e) => update('loyaltyEnabled', e.target.checked)}
                   />
-                  Loyalty points
+                  {t('pos.loyalty')}
                 </label>
                 <p className="mt-1 pl-6 text-sm text-muted-foreground">
-                  Customers earn points on paid sales and redeem them as discount at POS.
+                  {t('settings.loyaltyDesc')}
                 </p>
                 <div className="mt-3 grid gap-3 pl-6 sm:grid-cols-2">
                   <div className="space-y-2">
-                    <Label htmlFor="loyaltyEarnPer100Taka">Points per 100 taka paid</Label>
+                    <Label htmlFor="loyaltyEarnPer100Taka">{t('settings.pointsPer100')}</Label>
                     <Input
                       id="loyaltyEarnPer100Taka"
                       type="number"
@@ -330,7 +330,7 @@ export default function SettingsPage() {
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="loyaltyPointValuePoisha">1 point value (poisha, 100 = 1 taka)</Label>
+                    <Label htmlFor="loyaltyPointValuePoisha">{t('settings.pointValue')}</Label>
                     <Input
                       id="loyaltyPointValuePoisha"
                       type="number"
@@ -356,21 +356,19 @@ export default function SettingsPage() {
                     checked={form.allowNegativeStock}
                     onChange={(e) => update('allowNegativeStock', e.target.checked)}
                   />
-                  Allow negative stock
+                  {t('settings.allowNegativeStock')}
                 </label>
                 <p className="mt-1 pl-6 text-sm text-muted-foreground">
-                  When on, POS sales and stock-outs can take quantity below zero instead of being
-                  blocked — useful when goods arrive before they are entered, but stock reports and
-                  valuation can go negative until you stock in. Leave off to block overselling.
+                  {t('settings.allowNegativeStockDesc')}
                 </p>
                 {form.allowNegativeStock && (
                   <p className="mt-1 pl-6 text-sm font-medium text-amber-700 dark:text-amber-400">
-                    ⚠ Overselling will no longer be blocked at checkout.
+                    {t('settings.oversellingWarning')}
                   </p>
                 )}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="cashOpeningBalance">Cash opening balance (৳)</Label>
+                <Label htmlFor="cashOpeningBalance">{t('settings.cashOpeningBalance')}</Label>
                 <Input
                   id="cashOpeningBalance"
                   type="number"
@@ -379,23 +377,20 @@ export default function SettingsPage() {
                   value={form.cashOpeningBalance}
                   onChange={(e) => update('cashOpeningBalance', Number(e.target.value))}
                 />
-                <p className="text-sm text-muted-foreground">
-                  Cash that was in the drawer before you started tracking in ShopMaster. The
-                  cashbook and financial summary start from this amount.
-                </p>
+                <p className="text-sm text-muted-foreground">{t('settings.cashOpeningDesc')}</p>
               </div>
-              <p className="text-sm text-muted-foreground">Currency: BDT (৳)</p>
+              <p className="text-sm text-muted-foreground">{t('settings.currency')}</p>
             </div>
 
             <div className="space-y-3 border-t pt-6">
-              <h2 className="font-medium">Specialized modules</h2>
-              <p className="text-sm text-muted-foreground">
-                Defaults come from your business category. Toggling here saves an override for
-                this business only; disabled modules are hidden and their APIs return 403.
-              </p>
+              <h2 className="font-medium">{t('settings.specializedModules')}</h2>
+              <p className="text-sm text-muted-foreground">{t('settings.specializedDesc')}</p>
               <div className="grid gap-2 sm:grid-cols-2">
                 {Object.entries(FEATURE_LABELS).map(([key, label]) => (
-                  <label key={key} className="flex items-center gap-2 rounded-lg border p-3 text-sm">
+                  <label
+                    key={key}
+                    className="flex items-center gap-2 rounded-lg border p-3 text-sm"
+                  >
                     <input
                       type="checkbox"
                       checked={Boolean(form.features[key])}
@@ -403,7 +398,7 @@ export default function SettingsPage() {
                         update('features', { ...form.features, [key]: e.target.checked })
                       }
                     />
-                    {label}
+                    {t(label as never)}
                   </label>
                 ))}
               </div>
@@ -420,11 +415,10 @@ export default function SettingsPage() {
                     checked={form.allowExpiredSale}
                     onChange={(e) => update('allowExpiredSale', e.target.checked)}
                   />
-                  Allow selling expired batches (pharmacy)
+                  {t('settings.allowExpiredSale')}
                 </label>
                 <p className="mt-1 pl-6 text-sm text-muted-foreground">
-                  Off (recommended): POS blocks expired medicine. On: expired batches can be sold
-                  FEFO like normal stock.
+                  {t('settings.allowExpiredSaleDesc')}
                 </p>
               </div>
             </div>
@@ -439,11 +433,11 @@ export default function SettingsPage() {
             )}
             {saved && !error && (
               <p className="rounded-md bg-primary/10 px-3 py-2 text-sm text-primary">
-                Settings saved.
+                {t('settings.saved')}
               </p>
             )}
             <Button type="submit" disabled={save.isPending}>
-              {save.isPending ? 'Saving…' : 'Save settings'}
+              {save.isPending ? t('settings.saving') : t('settings.save')}
             </Button>
           </form>
         )}

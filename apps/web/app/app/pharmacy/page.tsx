@@ -7,6 +7,7 @@ import { AppShell } from '@/components/app-shell';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useSessionStore } from '@/stores/session';
 
 /**
@@ -15,6 +16,7 @@ import { useSessionStore } from '@/stores/session';
  * POS deducts earliest expiry first and blocks expired lots by default.
  */
 export default function PharmacyPage() {
+  const { t } = useLang();
   const branchId = useSessionStore((s) => s.branchId) ?? undefined;
   const [days, setDays] = useState(30);
   const batches = useQuery({
@@ -31,34 +33,33 @@ export default function PharmacyPage() {
       <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
         <header>
           <h1 className="flex items-center gap-2 text-xl font-semibold">
-            <Pill className="h-5 w-5" aria-hidden /> Batches &amp; expiry
+            <Pill className="h-5 w-5" aria-hidden /> {t('nav.pharmacy')}
           </h1>
-          <p className="text-sm text-muted-foreground">
-            FEFO order — POS sells the earliest-expiry batch first. Expired batches are blocked
-            unless allowed in Settings.
-          </p>
+          <p className="text-sm text-muted-foreground">{t('pharmacy.subtitle')}</p>
         </header>
 
         <section className="grid gap-4 sm:grid-cols-3">
           <div className="rounded-xl border bg-card p-4">
-            <p className="text-xs text-muted-foreground">Expired batches</p>
+            <p className="text-xs text-muted-foreground">{t('pharmacy.expiredBatches')}</p>
             <p className="text-2xl font-semibold text-destructive">
               {alerts.data?.expiredCount ?? '—'}
             </p>
           </div>
           <div className="rounded-xl border bg-card p-4">
-            <p className="text-xs text-muted-foreground">Expiring within {days} days</p>
+            <p className="text-xs text-muted-foreground">
+              {t('pharmacy.expiringWithin')} {days} {t('pharmacy.days')}
+            </p>
             <p className="text-2xl font-semibold">{alerts.data?.expiringCount ?? '—'}</p>
           </div>
           <div className="rounded-xl border bg-card p-4">
-            <p className="text-xs text-muted-foreground">Value at cost (alerts)</p>
+            <p className="text-xs text-muted-foreground">{t('pharmacy.valueAtCost')}</p>
             <p className="text-2xl font-semibold">৳{alerts.data?.totalValueAtCost ?? '—'}</p>
           </div>
         </section>
 
         <div className="flex items-end gap-3">
           <div>
-            <Label htmlFor="days">Alert window (days)</Label>
+            <Label htmlFor="days">{t('pharmacy.alertWindow')}</Label>
             <Input
               id="days"
               type="number"
@@ -69,19 +70,21 @@ export default function PharmacyPage() {
               className="w-32"
             />
           </div>
-          {alerts.isError && <p className="text-sm text-destructive">Could not load alerts.</p>}
+          {alerts.isError && (
+            <p className="text-sm text-destructive">{t('pharmacy.couldNotLoadAlerts')}</p>
+          )}
         </div>
 
         <section className="overflow-x-auto rounded-xl border bg-card">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b text-left text-xs text-muted-foreground">
-                <th className="p-3">Medicine</th>
-                <th className="p-3">Batch</th>
-                <th className="p-3">Expiry</th>
-                <th className="p-3">Status</th>
-                <th className="p-3 text-right">Qty</th>
-                <th className="p-3">Location</th>
+                <th className="p-3">{t('pharmacy.medicine')}</th>
+                <th className="p-3">{t('pharmacy.batch')}</th>
+                <th className="p-3">{t('pharmacy.expiry')}</th>
+                <th className="p-3">{t('common.status')}</th>
+                <th className="p-3 text-right">{t('pharmacy.qty')}</th>
+                <th className="p-3">{t('pharmacy.location')}</th>
               </tr>
             </thead>
             <tbody>
@@ -97,19 +100,21 @@ export default function PharmacyPage() {
                     </p>
                   </td>
                   <td className="p-3 font-mono text-xs">{batch.batchNo}</td>
-                  <td className="p-3">{batch.expiryDate?.slice(0, 10) ?? 'No expiry'}</td>
+                  <td className="p-3">
+                    {batch.expiryDate?.slice(0, 10) ?? t('pharmacy.noExpiry')}
+                  </td>
                   <td className="p-3">
                     {batch.expired ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
-                        <TriangleAlert className="h-3 w-3" aria-hidden /> Expired
+                        <TriangleAlert className="h-3 w-3" aria-hidden /> {t('pharmacy.expired')}
                       </span>
                     ) : batch.daysToExpiry !== null && batch.daysToExpiry <= days ? (
                       <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400">
-                        {batch.daysToExpiry}d left
+                        {batch.daysToExpiry} {t('pharmacy.daysLeft')}
                       </span>
                     ) : (
                       <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                        OK
+                        {t('pharmacy.ok')}
                       </span>
                     )}
                   </td>
@@ -122,15 +127,14 @@ export default function PharmacyPage() {
               {!batches.isLoading && (batches.data?.items.length ?? 0) === 0 && (
                 <tr>
                   <td colSpan={6} className="p-6 text-center text-muted-foreground">
-                    No batches yet. Receive a purchase or stock-in with a batch number and expiry
-                    date, or add opening batch on a batch-tracked product.
+                    {t('pharmacy.empty')}
                   </td>
                 </tr>
               )}
               {batches.isLoading && (
                 <tr>
                   <td colSpan={6} className="p-6 text-center text-muted-foreground">
-                    Loading batches…
+                    {t('pharmacy.loading')}
                   </td>
                 </tr>
               )}

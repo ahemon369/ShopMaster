@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, type RestaurantOrder } from '@/lib/api';
+import { useLang } from '@/lib/i18n';
 import { useSessionStore } from '@/stores/session';
 
 const selectClass =
@@ -25,7 +26,40 @@ const KITCHEN_COLUMNS = ['PENDING', 'PREPARING', 'READY'] as const;
  * stock deduction, table freed). Menu = products flagged isMenuItem.
  */
 export default function RestaurantPage() {
+  const { t } = useLang();
   const queryClient = useQueryClient();
+  // Enum display labels only — API values stay untouched.
+  const statusLabel = (status: string): string => {
+    switch (status.toUpperCase()) {
+      case 'AVAILABLE':
+        return t('restaurant.statusAvailable');
+      case 'OCCUPIED':
+        return t('restaurant.statusOccupied');
+      case 'RESERVED':
+        return t('restaurant.statusReserved');
+      case 'PENDING':
+        return t('restaurant.statusPending');
+      case 'PREPARING':
+        return t('restaurant.statusPreparing');
+      case 'READY':
+        return t('restaurant.statusReady');
+      case 'SERVED':
+        return t('restaurant.statusServed');
+      case 'BILLED':
+        return t('restaurant.statusBilled');
+      case 'CANCELLED':
+      case 'CANCELED':
+        return t('restaurant.statusCancelled');
+      case 'OPEN':
+        return t('restaurant.statusOpen');
+      case 'CONFIRMED':
+        return t('restaurant.statusConfirmed');
+      case 'COMPLETED':
+        return t('sales.completed');
+      default:
+        return status;
+    }
+  };
   const branchId = useSessionStore((s) => s.branchId) ?? undefined;
   const [tableForm, setTableForm] = useState({ name: '', code: '', seats: 4 });
   const [orderType, setOrderType] = useState<'DINE_IN' | 'TAKEAWAY'>('DINE_IN');
@@ -77,7 +111,7 @@ export default function RestaurantPage() {
     onSuccess: () => {
       setCart({});
       setCustomerName('');
-      setMessage('Order sent to kitchen.');
+      setMessage(t('restaurant.orderSentToKitchen'));
       invalidate();
     },
   });
@@ -97,7 +131,7 @@ export default function RestaurantPage() {
       }),
     onSuccess: (result) => {
       setMessage(
-        `Billed — invoice ${result.sale.invoiceNo}, total ৳${result.sale.totalAmount}. Reprint from Sales.`,
+        `${t('restaurant.billedPrefix')} ${result.sale.invoiceNo}${t('restaurant.billedTotalMid')} ৳${result.sale.totalAmount}${t('restaurant.billedSuffix')}`,
       );
       invalidate();
     },
@@ -125,12 +159,9 @@ export default function RestaurantPage() {
       <div className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
         <header>
           <h1 className="flex items-center gap-2 text-xl font-semibold">
-            <UtensilsCrossed className="h-5 w-5" aria-hidden /> Restaurant
+            <UtensilsCrossed className="h-5 w-5" aria-hidden /> {t('nav.restaurant')}
           </h1>
-          <p className="text-sm text-muted-foreground">
-            Tables, dine-in &amp; takeaway orders, kitchen queue and billing. Billing creates a real
-            POS sale with invoice and stock deduction.
-          </p>
+          <p className="text-sm text-muted-foreground">{t('restaurant.subtitle')}</p>
         </header>
         {message && (
           <p className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm">
@@ -145,7 +176,7 @@ export default function RestaurantPage() {
 
         {/* Tables */}
         <section className="space-y-3">
-          <h2 className="font-semibold">Tables</h2>
+          <h2 className="font-semibold">{t('restaurant.tables')}</h2>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
             {(tables.data?.items ?? []).map((table) => (
               <div
@@ -160,30 +191,32 @@ export default function RestaurantPage() {
               >
                 <p className="font-medium">{table.name}</p>
                 <p className="text-xs text-muted-foreground">
-                  {table.code} · {table.seats} seats
+                  {table.code} · {table.seats} {t('restaurant.seatsSuffix')}
                 </p>
-                <p className="mt-1 text-xs font-medium">{table.status}</p>
+                <p className="mt-1 text-xs font-medium">
+                  {statusLabel(table.status).toUpperCase()}
+                </p>
               </div>
             ))}
             {!tables.isLoading && (tables.data?.items.length ?? 0) === 0 && (
               <p className="col-span-full text-sm text-muted-foreground">
-                No tables yet — add your first table below.
+                {t('restaurant.noTables')}
               </p>
             )}
           </div>
           <form onSubmit={submitTable} className="flex flex-wrap items-end gap-3">
             <div>
-              <Label htmlFor="table-name">Table name</Label>
+              <Label htmlFor="table-name">{t('restaurant.tableName')}</Label>
               <Input
                 id="table-name"
                 value={tableForm.name}
                 onChange={(e) => setTableForm({ ...tableForm, name: e.target.value })}
-                placeholder="Table 1"
+                placeholder={t('restaurant.tableNamePh')}
                 required
               />
             </div>
             <div>
-              <Label htmlFor="table-code">Code</Label>
+              <Label htmlFor="table-code">{t('restaurant.code')}</Label>
               <Input
                 id="table-code"
                 value={tableForm.code}
@@ -193,7 +226,7 @@ export default function RestaurantPage() {
               />
             </div>
             <div>
-              <Label htmlFor="table-seats">Seats</Label>
+              <Label htmlFor="table-seats">{t('restaurant.seats')}</Label>
               <Input
                 id="table-seats"
                 type="number"
@@ -204,31 +237,31 @@ export default function RestaurantPage() {
               />
             </div>
             <Button type="submit" disabled={createTable.isPending || !branchId}>
-              <Plus className="mr-1 h-4 w-4" aria-hidden /> Add table
+              <Plus className="mr-1 h-4 w-4" aria-hidden /> {t('restaurant.addTable')}
             </Button>
           </form>
         </section>
 
         {/* New order */}
         <section className="space-y-3 rounded-xl border bg-card p-4">
-          <h2 className="font-semibold">New order</h2>
+          <h2 className="font-semibold">{t('restaurant.newOrder')}</h2>
           <form onSubmit={submitOrder} className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
-                <Label htmlFor="order-type">Type</Label>
+                <Label htmlFor="order-type">{t('restaurant.type')}</Label>
                 <select
                   id="order-type"
                   className={selectClass}
                   value={orderType}
                   onChange={(e) => setOrderType(e.target.value as 'DINE_IN' | 'TAKEAWAY')}
                 >
-                  <option value="DINE_IN">Dine-in</option>
-                  <option value="TAKEAWAY">Takeaway</option>
+                  <option value="DINE_IN">{t('restaurant.dineIn')}</option>
+                  <option value="TAKEAWAY">{t('restaurant.takeaway')}</option>
                 </select>
               </div>
               {orderType === 'DINE_IN' && (
                 <div>
-                  <Label htmlFor="order-table">Table</Label>
+                  <Label htmlFor="order-table">{t('restaurant.table')}</Label>
                   <select
                     id="order-table"
                     className={selectClass}
@@ -236,7 +269,7 @@ export default function RestaurantPage() {
                     onChange={(e) => setTableId(e.target.value)}
                     required
                   >
-                    <option value="">Select table…</option>
+                    <option value="">{t('restaurant.selectTable')}</option>
                     {(tables.data?.items ?? [])
                       .filter((t) => t.status === 'AVAILABLE')
                       .map((table) => (
@@ -248,12 +281,12 @@ export default function RestaurantPage() {
                 </div>
               )}
               <div>
-                <Label htmlFor="order-customer">Customer (optional)</Label>
+                <Label htmlFor="order-customer">{t('restaurant.customerOptional')}</Label>
                 <Input
                   id="order-customer"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="Walk-in"
+                  placeholder={t('restaurant.walkIn')}
                 />
               </div>
             </div>
@@ -295,13 +328,13 @@ export default function RestaurantPage() {
               ))}
               {!menu.isLoading && (menu.data?.items.length ?? 0) === 0 && (
                 <p className="col-span-full text-sm text-muted-foreground">
-                  No menu items yet. In Products, tick “Menu item” on dishes and keep them
-                  available.
+                  {t('restaurant.noMenuItems')}
                 </p>
               )}
             </div>
             <Button type="submit" disabled={createOrder.isPending || cartCount === 0 || !branchId}>
-              Send to kitchen ({cartCount} item{cartCount === 1 ? '' : 's'})
+              {t('restaurant.sendToKitchen')} ({cartCount}{' '}
+              {cartCount === 1 ? t('restaurant.item') : t('restaurant.items')})
             </Button>
           </form>
         </section>
@@ -309,12 +342,14 @@ export default function RestaurantPage() {
         {/* Kitchen board */}
         <section className="space-y-3">
           <h2 className="flex items-center gap-2 font-semibold">
-            <ChefHat className="h-5 w-5" aria-hidden /> Kitchen board
+            <ChefHat className="h-5 w-5" aria-hidden /> {t('restaurant.kitchenBoard')}
           </h2>
           <div className="grid gap-4 md:grid-cols-3">
             {KITCHEN_COLUMNS.map((column) => (
               <div key={column} className="space-y-2 rounded-xl border bg-card p-3">
-                <h3 className="text-sm font-medium text-muted-foreground">{column}</h3>
+                <h3 className="text-sm font-medium text-muted-foreground">
+                  {statusLabel(column).toUpperCase()}
+                </h3>
                 {activeOrders.flatMap((order) =>
                   order.items
                     .filter((item) => item.status === column)
@@ -324,7 +359,9 @@ export default function RestaurantPage() {
                           {item.quantity} × {item.productName}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          {order.type === 'DINE_IN' ? (order.table?.name ?? 'Table') : 'Takeaway'}
+                          {order.type === 'DINE_IN'
+                            ? (order.table?.name ?? t('restaurant.table'))
+                            : t('restaurant.takeaway')}
                           {item.station ? ` · ${item.station}` : ''}
                           {item.note ? ` · ${item.note}` : ''}
                         </p>
@@ -342,7 +379,8 @@ export default function RestaurantPage() {
                               })
                             }
                           >
-                            Mark {NEXT_ITEM[item.status]}
+                            {t('restaurant.mark')}{' '}
+                            {statusLabel(NEXT_ITEM[item.status]!).toUpperCase()}
                           </Button>
                         )}
                       </div>
@@ -355,9 +393,9 @@ export default function RestaurantPage() {
 
         {/* Active orders + billing */}
         <section className="space-y-3">
-          <h2 className="font-semibold">Active orders</h2>
+          <h2 className="font-semibold">{t('restaurant.activeOrders')}</h2>
           {activeOrders.length === 0 && (
-            <p className="text-sm text-muted-foreground">No active orders.</p>
+            <p className="text-sm text-muted-foreground">{t('restaurant.noActiveOrders')}</p>
           )}
           <div className="grid gap-3 lg:grid-cols-2">
             {activeOrders.map((order) => (
@@ -365,11 +403,14 @@ export default function RestaurantPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="font-medium">
-                      {order.type === 'DINE_IN' ? (order.table?.name ?? 'Dine-in') : 'Takeaway'}
+                      {order.type === 'DINE_IN'
+                        ? (order.table?.name ?? t('restaurant.dineIn'))
+                        : t('restaurant.takeaway')}
                       {order.customerName ? ` · ${order.customerName}` : ''}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {order.status} · {new Date(order.createdAt).toLocaleTimeString()}
+                      {statusLabel(order.status).toUpperCase()} ·{' '}
+                      {new Date(order.createdAt).toLocaleTimeString()}
                     </p>
                   </div>
                   <p className="font-semibold">৳{order.total}</p>
@@ -380,13 +421,15 @@ export default function RestaurantPage() {
                       <span>
                         {item.quantity} × {item.productName}
                       </span>
-                      <span className="text-xs text-muted-foreground">{item.status}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {statusLabel(item.status).toUpperCase()}
+                      </span>
                     </li>
                   ))}
                 </ul>
                 <div className="flex flex-wrap items-end gap-2">
                   <div>
-                    <Label htmlFor={`bill-${order.id}`}>Cash received (৳)</Label>
+                    <Label htmlFor={`bill-${order.id}`}>{t('restaurant.cashReceived')}</Label>
                     <Input
                       id={`bill-${order.id}`}
                       type="number"
@@ -400,14 +443,15 @@ export default function RestaurantPage() {
                     />
                   </div>
                   <Button disabled={bill.isPending} onClick={() => bill.mutate(order)}>
-                    <ReceiptText className="mr-1 h-4 w-4" aria-hidden /> Bill &amp; pay
+                    <ReceiptText className="mr-1 h-4 w-4" aria-hidden />{' '}
+                    {t('restaurant.billAndPay')}
                   </Button>
                   <Button
                     variant="outline"
                     disabled={cancelOrder.isPending}
                     onClick={() => cancelOrder.mutate(order.id)}
                   >
-                    Cancel order
+                    {t('restaurant.cancelOrder')}
                   </Button>
                 </div>
               </article>
