@@ -126,6 +126,7 @@ model Tenant {
   restaurantReservations    RestaurantReservation[]
   warrantyClaims       WarrantyClaim[]
   coupons              Coupon[]
+  dayClosings          DayClosing[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -216,6 +217,7 @@ model Membership {
   incomeCreated    IncomeEntry[]      @relation("IncomeCreatedBy")
   salaryCreated    SalaryPayment[]    @relation("SalaryCreatedBy")
   attendanceMarked Attendance[]       @relation("AttendanceMarkedBy")
+  dayClosingsClosed DayClosing[]      @relation("DayClosingClosedBy")
   employeeRecord   Employee?
 
   @@unique([tenantId, userId])
@@ -256,6 +258,7 @@ model Branch {
   restaurantOrders RestaurantOrder[]
   restaurantReservations RestaurantReservation[]
   warrantyClaims   WarrantyClaim[]
+  dayClosings      DayClosing[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -1654,6 +1657,48 @@ model IncomeEntry {
 /// A tracked bank account. currentBalance is a cache maintained in the
 /// same transaction as every BANK-method Payment/Expense/Income/Salary
 /// that references it: openingBalance + IN - OUT.
+/// Day closing / cash reconciliation (drawer count vs system cash).
+/// One row per tenant+branch+Dhaka business date; figures are a
+/// server-recomputed snapshot at close time (integer-poisha math):
+/// expectedCash = openingCash + cashSales + cashDueCollections
+///   + otherCashIn - cashExpenses - cashRefunds - cashPayouts.
+/// difference = countedCash - expectedCash (negative = shortage).
+model DayClosing {
+  id                   String   @id @default(cuid())
+  tenantId             String
+  branchId             String
+  /// Dhaka calendar date stored date-only (UTC midnight).
+  businessDate         DateTime @db.Date
+  openingCash          Decimal  @default(0) @db.Decimal(14, 2)
+  expectedCash         Decimal  @default(0) @db.Decimal(14, 2)
+  countedCash          Decimal  @default(0) @db.Decimal(14, 2)
+  difference           Decimal  @default(0) @db.Decimal(14, 2)
+  cashSales            Decimal  @default(0) @db.Decimal(14, 2)
+  cashDueCollections   Decimal  @default(0) @db.Decimal(14, 2)
+  otherCashIn          Decimal  @default(0) @db.Decimal(14, 2)
+  cashExpenses         Decimal  @default(0) @db.Decimal(14, 2)
+  cashRefunds          Decimal  @default(0) @db.Decimal(14, 2)
+  cashPayouts          Decimal  @default(0) @db.Decimal(14, 2)
+  cardTotal            Decimal  @default(0) @db.Decimal(14, 2)
+  mobileTotal          Decimal  @default(0) @db.Decimal(14, 2)
+  bankTotal            Decimal  @default(0) @db.Decimal(14, 2)
+  totalSales           Decimal  @default(0) @db.Decimal(14, 2)
+  orders               Int      @default(0)
+  expenses             Decimal  @default(0) @db.Decimal(14, 2)
+  note                 String?
+  closedByMembershipId String?
+  closedAt             DateTime @default(now())
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  tenant   Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch   Branch      @relation(fields: [branchId], references: [id])
+  closedBy Membership? @relation("DayClosingClosedBy", fields: [closedByMembershipId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, branchId, businessDate])
+  @@index([tenantId, businessDate])
+}
+
 model BankAccount {
   id             String    @id @default(cuid())
   tenantId       String

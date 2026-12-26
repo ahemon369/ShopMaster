@@ -14,6 +14,7 @@ import {
   agingBucketIndex,
   assertValidDhakaDate,
   dhakaAgeDays,
+  dhakaDateOnly,
   dhakaDateString,
   dhakaDayStartUtc,
   dhakaToday,
@@ -28,6 +29,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import type {
   AccountingRangeQueryDto,
   ActivityLogsQueryDto,
+  CloseDayDto,
+  DayClosingPreviewQueryDto,
+  ListDayClosingsQueryDto,
   CreateBankAccountDto,
   CreateExpenseCategoryDto,
   CreateExpenseDto,
@@ -1491,6 +1495,354 @@ export class AccountingService {
       formula:
         'netPosition = cash + bank + receivables + supplier advance + inventory at cost − payables',
     };
+  }
+
+  // ---------------------------------------------------------- day closing
+  /** Resolve the branch a closing belongs to: explicit (access-checked)
+   * or the main/first accessible active branch. */
+  private async closingBranch(user: AuthenticatedUser, branchId?: string) {
+    const db = this.tenant(user);
+    if (branchId) {
+      await this.branchAccess.assertBranchAccess(user, branchId);
+      const branch = await db.branch.findFirst({
+        where: { id: branchId, deletedAt: null },
+        select: { id: true, name: true, code: true },
+      });
+      if (!branch) throw new NotFoundException('Branch not found');
+      return branch;
+    }
+    const allowed = await this.branchAccess.allowedBranchIds(user);
+    const branch = await db.branch.findFirst({
+      where: {
+        deletedAt: null,
+        isActive: true,
+        ...(allowed === null ? {} : { id: { in: allowed } }),
+      },
+      orderBy: [{ isMain: 'desc' }, { createdAt: 'asc' }],
+      select: { id: true, name: true, code: true },
+    });
+    if (!branch) throw new UnprocessableEntityException('No active branch to close the day for');
+    return branch;
+  }
+
+  /**
+   * Day-closing figures for one Dhaka date + branch, integer poisha.
+   * expectedCash = opening + cashSales + cashDueCollections + otherCashIn
+   *   - cashExpenses - cashRefunds - cashPayouts
+   * Cash movements come from real Payment rows (attributed via
+   * sale/purchase/expense branch; unattributed baki collections and
+   * supplier payouts count toward the drawer being closed, matching how
+   * a single-counter shop physically holds that cash) plus POSTED cash
+   * expenses/income without a Payment row (salary expenses carry one —
+   * counted there, never twice; same rule as the cashbook).
+   * card/mobile/bank totals are net received (IN - OUT) that day.
+   */
+  private async dayClosingFigures(
+    user: AuthenticatedUser,
+    date: string,
+    branchId: string,
+    openingPoisha: number,
+  ) {
+    const db = this.tenant(user);
+    const start = dhakaDayStartUtc(date);
+    const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+    const at = { gte: start, lt: end };
+    const [payments, cashExpenses, expensesAgg, cashIncome, salesAgg] = await Promise.all([
+      db.payment.findMany({
+        where: { paidAt: at },
+        select: {
+          direction: true,
+          method: true,
+          amount: true,
+          saleId: true,
+          customerId: true,
+          sale: { select: { branchId: true } },
+          purchase: { select: { branchId: true } },
+          expense: { select: { branchId: true } },
+        },
+      }),
+      db.expense.findMany({
+        where: {
+          status: 'POSTED',
+          deletedAt: null,
+          paymentMethod: 'CASH',
+          payments: { none: {} },
+          expenseDate: at,
+          OR: [{ branchId }, { branchId: null }],
+        },
+        select: { amount: true },
+      }),
+      db.expense.aggregate({
+        where: {
+          status: 'POSTED',
+          deletedAt: null,
+          expenseDate: at,
+          OR: [{ branchId }, { branchId: null }],
+        },
+        _sum: { amount: true },
+      }),
+      db.incomeEntry.findMany({
+        where: {
+          status: 'POSTED',
+          method: 'CASH',
+          incomeDate: at,
+          OR: [{ branchId }, { branchId: null }],
+        },
+        select: { amount: true },
+      }),
+      db.sale.aggregate({
+        where: {
+          branchId,
+          deletedAt: null,
+          status: { in: ['COMPLETED', 'PARTIALLY_RETURNED'] },
+          soldAt: at,
+        },
+        _sum: { totalAmount: true },
+        _count: { _all: true },
+      }),
+    ]);
+
+    let cashSales = 0;
+    let cashDueCollections = 0;
+    let otherCashIn = 0;
+    let cashRefunds = 0;
+    let cashPayouts = 0;
+    let cardTotal = 0;
+    let mobileTotal = 0;
+    let bankTotal = 0;
+    for (const p of payments) {
+      const attributed = p.sale?.branchId ?? p.purchase?.branchId ?? p.expense?.branchId ?? null;
+      if (attributed !== null && attributed !== branchId) continue;
+      const amount = poishaOf(p.amount);
+      const signed = p.direction === 'IN' ? amount : -amount;
+      if (p.method === 'CARD') cardTotal += signed;
+      else if (p.method === 'BKASH' || p.method === 'NAGAD' || p.method === 'ROCKET') mobileTotal += signed;
+      else if (p.method === 'BANK') bankTotal += signed;
+      else if (p.method === 'CASH') {
+        if (p.direction === 'IN') {
+          if (p.saleId) cashSales += amount;
+          else if (p.customerId) cashDueCollections += amount;
+          else otherCashIn += amount;
+        } else if (p.saleId) cashRefunds += amount;
+        else cashPayouts += amount;
+      }
+      // CREDIT tenders are baki, not drawer money — excluded everywhere.
+    }
+    const cashExpenseTotal = cashExpenses.reduce((sum, e) => sum + poishaOf(e.amount), 0);
+    otherCashIn += cashIncome.reduce((sum, e) => sum + poishaOf(e.amount), 0);
+    const expectedCash =
+      openingPoisha + cashSales + cashDueCollections + otherCashIn
+      - cashExpenseTotal - cashRefunds - cashPayouts;
+    return {
+      openingCash: openingPoisha,
+      expectedCash,
+      cashSales,
+      cashDueCollections,
+      otherCashIn,
+      cashExpenses: cashExpenseTotal,
+      cashRefunds,
+      cashPayouts,
+      cardTotal,
+      mobileTotal,
+      bankTotal,
+      totalSales: poishaOf(salesAgg._sum.totalAmount ?? 0),
+      orders: salesAgg._count._all,
+      expenses: poishaOf(expensesAgg._sum.amount ?? 0),
+    };
+  }
+
+  private serializeDayClosing(row: Row) {
+    const money = (v: unknown) => dec(poishaOf(v));
+    return {
+      id: row.id,
+      branchId: row.branchId,
+      branch: row.branch ? { id: row.branch.id, name: row.branch.name, code: row.branch.code } : null,
+      businessDate: row.businessDate.toISOString().slice(0, 10),
+      openingCash: money(row.openingCash),
+      expectedCash: money(row.expectedCash),
+      countedCash: money(row.countedCash),
+      difference: money(row.difference),
+      cashSales: money(row.cashSales),
+      cashDueCollections: money(row.cashDueCollections),
+      otherCashIn: money(row.otherCashIn),
+      cashExpenses: money(row.cashExpenses),
+      cashRefunds: money(row.cashRefunds),
+      cashPayouts: money(row.cashPayouts),
+      cardTotal: money(row.cardTotal),
+      mobileTotal: money(row.mobileTotal),
+      bankTotal: money(row.bankTotal),
+      totalSales: money(row.totalSales),
+      orders: row.orders,
+      expenses: money(row.expenses),
+      note: row.note,
+      closedBy: row.closedBy
+        ? { id: row.closedBy.id, name: row.closedBy.user?.fullName ?? null }
+        : null,
+      closedAt: row.closedAt,
+    };
+  }
+
+  private dayClosingInclude = {
+    branch: { select: { id: true, name: true, code: true } },
+    closedBy: { select: { id: true, user: { select: { fullName: true } } } },
+  } as const;
+
+  async dayClosingPreview(user: AuthenticatedUser, query: DayClosingPreviewQueryDto) {
+    const date = query.date ?? dhakaToday();
+    assertValidDhakaDate(date);
+    const branch = await this.closingBranch(user, query.branchId);
+    const db = this.tenant(user);
+    const existing = await db.dayClosing.findFirst({
+      where: { branchId: branch.id, businessDate: dhakaDateOnly(date) },
+      include: this.dayClosingInclude,
+    });
+    let openingPoisha: number;
+    let openingSource: 'input' | 'previousClosing' | 'zero';
+    if (query.openingCash !== undefined) {
+      openingPoisha = poishaOf(query.openingCash);
+      openingSource = 'input';
+    } else {
+      const previous = await db.dayClosing.findFirst({
+        where: { branchId: branch.id, businessDate: { lt: dhakaDateOnly(date) } },
+        orderBy: { businessDate: 'desc' },
+        select: { countedCash: true },
+      });
+      openingPoisha = previous ? poishaOf(previous.countedCash) : 0;
+      openingSource = previous ? 'previousClosing' : 'zero';
+    }
+    const figures = await this.dayClosingFigures(user, date, branch.id, openingPoisha);
+    const money = (v: number) => dec(v);
+    return {
+      date,
+      timezone: 'Asia/Dhaka',
+      branch,
+      openingSource,
+      openingCash: money(figures.openingCash),
+      expectedCash: money(figures.expectedCash),
+      cashSales: money(figures.cashSales),
+      cashDueCollections: money(figures.cashDueCollections),
+      otherCashIn: money(figures.otherCashIn),
+      cashExpenses: money(figures.cashExpenses),
+      cashRefunds: money(figures.cashRefunds),
+      cashPayouts: money(figures.cashPayouts),
+      cardTotal: money(figures.cardTotal),
+      mobileTotal: money(figures.mobileTotal),
+      bankTotal: money(figures.bankTotal),
+      totalSales: money(figures.totalSales),
+      orders: figures.orders,
+      expenses: money(figures.expenses),
+      existingClosing: existing ? this.serializeDayClosing(existing) : null,
+    };
+  }
+
+  async closeDay(user: AuthenticatedUser, dto: CloseDayDto) {
+    const date = dto.date ?? dhakaToday();
+    assertValidDhakaDate(date);
+    if (date > dhakaToday()) {
+      throw new UnprocessableEntityException('Cannot close a future date');
+    }
+    const branch = await this.closingBranch(user, dto.branchId);
+    const openingPoisha = poishaOf(dto.openingCash);
+    const countedPoisha = poishaOf(dto.countedCash);
+    // Recompute server-side at close time; client figures never trusted.
+    const figures = await this.dayClosingFigures(user, date, branch.id, openingPoisha);
+    const db = this.tenant(user);
+    let created: Row;
+    try {
+      created = await db.dayClosing.create({
+        data: {
+          tenantId: user.tenantId,
+          branchId: branch.id,
+          businessDate: dhakaDateOnly(date),
+          openingCash: dec(figures.openingCash),
+          expectedCash: dec(figures.expectedCash),
+          countedCash: dec(countedPoisha),
+          difference: dec(countedPoisha - figures.expectedCash),
+          cashSales: dec(figures.cashSales),
+          cashDueCollections: dec(figures.cashDueCollections),
+          otherCashIn: dec(figures.otherCashIn),
+          cashExpenses: dec(figures.cashExpenses),
+          cashRefunds: dec(figures.cashRefunds),
+          cashPayouts: dec(figures.cashPayouts),
+          cardTotal: dec(figures.cardTotal),
+          mobileTotal: dec(figures.mobileTotal),
+          bankTotal: dec(figures.bankTotal),
+          totalSales: dec(figures.totalSales),
+          orders: figures.orders,
+          expenses: dec(figures.expenses),
+          note: dto.note?.trim() || null,
+          closedByMembershipId: user.membershipId,
+          closedAt: new Date(),
+        },
+        include: this.dayClosingInclude,
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException(
+          `Day ${date} is already closed for this branch — reopen it first to close again`,
+        );
+      }
+      throw error;
+    }
+    await this.prisma.audit({
+      tenantId: user.tenantId,
+      actorUserId: user.userId,
+      action: 'accounting.dayClosing.close',
+      entityType: 'DayClosing',
+      entityId: created.id,
+      metadata: {
+        date,
+        branchId: branch.id,
+        expectedCash: dec(figures.expectedCash),
+        countedCash: dec(countedPoisha),
+        difference: dec(countedPoisha - figures.expectedCash),
+      },
+    });
+    return this.serializeDayClosing(created);
+  }
+
+  async listDayClosings(user: AuthenticatedUser, query: ListDayClosingsQueryDto) {
+    const db = this.tenant(user);
+    let branchId: string | undefined;
+    if (query.branchId) {
+      branchId = (await this.closingBranch(user, query.branchId)).id;
+    }
+    const allowed = await this.branchAccess.allowedBranchIds(user);
+    const rows = await db.dayClosing.findMany({
+      where: {
+        ...(branchId ? { branchId } : {}),
+        ...(!branchId && allowed !== null ? { branchId: { in: allowed } } : {}),
+      },
+      include: this.dayClosingInclude,
+      orderBy: [{ businessDate: 'desc' }, { closedAt: 'desc' }],
+      take: query.limit ?? 30,
+    });
+    return { items: rows.map((r) => this.serializeDayClosing(r)) };
+  }
+
+  /** Reopen = delete the closing snapshot (owner/accountant permission at
+   * the controller) so the day can be closed again with a fresh count. */
+  async reopenDayClosing(user: AuthenticatedUser, id: string) {
+    const db = this.tenant(user);
+    const existing = await db.dayClosing.findFirst({ where: { id } });
+    if (!existing) throw new NotFoundException('Day closing not found');
+    await this.branchAccess.assertBranchAccess(user, existing.branchId);
+    const deleted = await db.dayClosing.deleteMany({ where: { id } });
+    if (deleted.count === 0) throw new NotFoundException('Day closing not found');
+    await this.prisma.audit({
+      tenantId: user.tenantId,
+      actorUserId: user.userId,
+      action: 'accounting.dayClosing.reopen',
+      entityType: 'DayClosing',
+      entityId: id,
+      metadata: {
+        date: existing.businessDate.toISOString().slice(0, 10),
+        branchId: existing.branchId,
+        countedCash: dec(poishaOf(existing.countedCash)),
+        difference: dec(poishaOf(existing.difference)),
+      },
+    });
+    return { reopened: true, id };
   }
 
   // ------------------------------------------------------------ activity log

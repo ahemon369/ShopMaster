@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Banknote,
   Bell,
   Briefcase,
   Building2,
@@ -72,6 +73,7 @@ const NAV: NavItem[] = [
   { href: '/app/purchases', label: 'Purchases', labelKey: 'nav.purchases', icon: ClipboardList },
   { href: '/app/suppliers', label: 'Suppliers', labelKey: 'nav.suppliers', icon: Truck },
   { href: '/app/accounting', label: 'Accounting', labelKey: 'nav.accounting', icon: Calculator },
+  { href: '/app/day-closing', label: 'Day closing', labelKey: 'nav.dayClosing', icon: Banknote },
   { href: '/app/reports', label: 'Reports', labelKey: 'nav.reports', icon: ChartColumn },
   { href: '/app/notifications', label: 'Notifications', labelKey: 'nav.notifications', icon: BellRing },
   { href: '/app/products', label: 'Products', labelKey: 'nav.products', icon: Package },

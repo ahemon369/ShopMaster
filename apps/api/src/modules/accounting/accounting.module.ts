@@ -18,6 +18,9 @@ import { JwtAuthGuard, PermissionsGuard } from '../../common/auth/guards';
 import {
   AccountingRangeQueryDto,
   ActivityLogsQueryDto,
+  CloseDayDto,
+  DayClosingPreviewQueryDto,
+  ListDayClosingsQueryDto,
   CreateBankAccountDto,
   CreateExpenseCategoryDto,
   CreateExpenseDto,
@@ -199,6 +202,42 @@ export class AccountingController {
     @Query() query: AccountingRangeQueryDto,
   ) {
     return this.accounting.bankLedger(user, id, query);
+  }
+
+
+  // ---------------------------------------------------------- day closing
+  @Get('day-closing/preview')
+  @RequirePermissions('accounting.view')
+  @ApiOperation({
+    summary:
+      'Day closing preview (Dhaka date + branch): expected drawer cash from real payments/expenses; opening defaults to previous closing counted cash',
+  })
+  dayClosingPreview(@CurrentUser() user: AuthenticatedUser, @Query() query: DayClosingPreviewQueryDto) {
+    return this.accounting.dayClosingPreview(user, query);
+  }
+
+  @Get('day-closing')
+  @RequirePermissions('accounting.view')
+  @ApiOperation({ summary: 'Day closing history (newest first)' })
+  listDayClosings(@CurrentUser() user: AuthenticatedUser, @Query() query: ListDayClosingsQueryDto) {
+    return this.accounting.listDayClosings(user, query);
+  }
+
+  @Post('day-closing')
+  @RequirePermissions('expense.manage')
+  @ApiOperation({
+    summary:
+      'Close the day with counted cash; figures recomputed server-side, one closing per branch per Dhaka date',
+  })
+  closeDay(@CurrentUser() user: AuthenticatedUser, @Body() dto: CloseDayDto) {
+    return this.accounting.closeDay(user, dto);
+  }
+
+  @Delete('day-closing/:id')
+  @RequirePermissions('accounting.view', 'expense.manage')
+  @ApiOperation({ summary: 'Reopen a closed day (owner/accountant) so it can be closed again' })
+  reopenDayClosing(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.accounting.reopenDayClosing(user, id);
   }
 
   // ------------------------------------------------------------------ reports

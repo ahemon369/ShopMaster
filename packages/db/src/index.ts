@@ -96,6 +96,8 @@ export const TENANT_OWNED_MODELS = [
   'RestaurantReservation',
   // Baki due reminders
   'DueReminderLog',
+  // Day closing / cash reconciliation
+  'DayClosing',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

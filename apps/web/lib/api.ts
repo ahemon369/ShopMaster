@@ -931,6 +931,20 @@ export const api = {
     for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
     return request<ProfitLoss>(`/accounting/profit-loss?${qs.toString()}`, { method: 'GET' }, true);
   },
+  dayClosingPreview: (params: { date?: string; branchId?: string; openingCash?: string } = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<DayClosingPreview>(`/accounting/day-closing/preview?${qs.toString()}`, { method: 'GET' }, true);
+  },
+  dayClosings: (params: { branchId?: string; limit?: string } = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<{ items: DayClosing[] }>(`/accounting/day-closing?${qs.toString()}`, { method: 'GET' }, true);
+  },
+  closeDay: (input: { date?: string; branchId?: string; openingCash: number; countedCash: number; note?: string }) =>
+    request<DayClosing>('/accounting/day-closing', { method: 'POST', body: JSON.stringify(input) }, true),
+  reopenDayClosing: (id: string) =>
+    request<{ reopened: boolean; id: string }>(`/accounting/day-closing/${id}`, { method: 'DELETE' }, true),
   financialSummary: () =>
     request<FinancialSummary>('/accounting/financial-summary', { method: 'GET' }, true),
   activityLogs: (params: Record<string, string | undefined> = {}) => {
@@ -2515,6 +2529,42 @@ export interface BookEntry {
   branchId: string | null;
   runningBalance: string;
 }
+
+export interface DayClosingFigures {
+  openingCash: string;
+  expectedCash: string;
+  cashSales: string;
+  cashDueCollections: string;
+  otherCashIn: string;
+  cashExpenses: string;
+  cashRefunds: string;
+  cashPayouts: string;
+  cardTotal: string;
+  mobileTotal: string;
+  bankTotal: string;
+  totalSales: string;
+  orders: number;
+  expenses: string;
+}
+export interface DayClosing extends DayClosingFigures {
+  id: string;
+  branchId: string;
+  branch: { id: string; name: string; code: string } | null;
+  businessDate: string;
+  countedCash: string;
+  difference: string;
+  note: string | null;
+  closedBy: { id: string; name: string | null } | null;
+  closedAt: string;
+}
+export interface DayClosingPreview extends DayClosingFigures {
+  date: string;
+  timezone: string;
+  branch: { id: string; name: string; code: string };
+  openingSource: 'input' | 'previousClosing' | 'zero';
+  existingClosing: DayClosing | null;
+}
+
 export interface Cashbook {
   range: { from: string; to: string; timezone: string };
   branchId: string | null;

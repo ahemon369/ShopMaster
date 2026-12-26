@@ -477,3 +477,69 @@ export class ActivityLogsQueryDto {
   @Max(200)
   pageSize = 50;
 }
+
+// ---------------------------------------------------------- day closing
+export class DayClosingPreviewQueryDto {
+  @ApiPropertyOptional({ example: '2026-12-27', description: 'Dhaka business date; default today' })
+  @IsOptional()
+  @Matches(DATE_RE)
+  date?: string;
+
+  @ApiPropertyOptional({ description: 'Branch (default: main/first accessible branch)' })
+  @IsOptional()
+  @IsString()
+  branchId?: string;
+
+  @ApiPropertyOptional({ example: 2000, description: 'Opening cash taka; default previous closing counted cash' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100000000)
+  openingCash?: number;
+}
+
+export class CloseDayDto {
+  @ApiPropertyOptional({ example: '2026-12-27', description: 'Dhaka business date; default today' })
+  @IsOptional()
+  @Matches(DATE_RE)
+  date?: string;
+
+  @ApiPropertyOptional({ description: 'Branch (default: main/first accessible branch)' })
+  @IsOptional()
+  @IsString()
+  branchId?: string;
+
+  @ApiProperty({ example: 2000, description: 'Opening cash in drawer, taka' })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100000000)
+  openingCash!: number;
+
+  @ApiProperty({ example: 15450, description: 'Physically counted cash at close, taka' })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100000000)
+  countedCash!: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+export class ListDayClosingsQueryDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  branchId?: string;
+
+  @ApiPropertyOptional({ default: 30, maximum: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit = 30;
+}
