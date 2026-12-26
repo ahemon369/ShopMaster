@@ -2117,6 +2117,8 @@ export interface CreateCustomerInput {
   groupId?: string;
   creditLimit?: number;
   openingBalance?: number;
+  priceTier?: 'RETAIL' | 'WHOLESALE';
+  discountPercent?: number;
 }
 export interface DueReminderItem {
   customerId: string;
@@ -2151,6 +2153,8 @@ export interface Customer {
   openingBalance?: string;
   currentBalance: string;
   loyaltyPoints?: number;
+  priceTier?: 'RETAIL' | 'WHOLESALE';
+  discountPercent?: number;
   isActive: boolean;
   createdAt: string;
 }

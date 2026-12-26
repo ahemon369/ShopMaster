@@ -399,13 +399,6 @@ export class SalesService {
     if (hasDiscount && !options.quotationPricing && !user.permissions.includes('sale.discount')) {
       throw new ForbiddenException('You do not have permission to give discounts');
     }
-    // Phase 8: wholesale pricing is a discount-class privilege.
-    if (
-      dto.items.some((i) => i.priceType === 'WHOLESALE') &&
-      !user.permissions.includes('sale.discount')
-    ) {
-      throw new ForbiddenException('You do not have permission to sell at wholesale prices');
-    }
     const payloadHash = hashSalePayload(dto);
 
     const existing = await this.tenant(user).sale.findFirst({
@@ -445,6 +438,8 @@ export class SalesService {
       id: string;
       name: string;
       loyaltyPoints: unknown;
+      priceTier: 'RETAIL' | 'WHOLESALE';
+      discountPercent: unknown;
       group: { name: string; discountPercent: unknown; isActive: boolean } | null;
     } | null = null;
     if (dto.customerId) {
@@ -454,10 +449,26 @@ export class SalesService {
           id: true,
           name: true,
           loyaltyPoints: true,
+          priceTier: true,
+          discountPercent: true,
           group: { select: { name: true, discountPercent: true, isActive: true } },
         },
       });
       if (!customer) throw new NotFoundException('Customer not found');
+    }
+    // Wholesale pricing: a WHOLESALE-tier customer auto-gets wholesale
+    // prices (owner-configured, no permission needed). Manually forcing
+    // WHOLESALE for a retail/walk-in customer is a discount-class
+    // privilege. Client-sent prices are never trusted either way — the
+    // unit price always comes from product/variant rows below.
+    const customerTier = customer?.priceTier ?? 'RETAIL';
+    if (
+      !options.quotationPricing &&
+      customerTier !== 'WHOLESALE' &&
+      dto.items.some((i) => i.priceType === 'WHOLESALE') &&
+      !user.permissions.includes('sale.discount')
+    ) {
+      throw new ForbiddenException('You do not have permission to sell at wholesale prices');
     }
 
     const business = await this.businessBlock(user.tenantId);
@@ -467,7 +478,7 @@ export class SalesService {
     // ---- Server-side pricing (integer poisha) ----
     const lines = dto.items.map((item, itemIndex) => {
       const product = productById.get(item.productId)!;
-      const priceType = item.priceType ?? 'RETAIL';
+      const priceType = item.priceType ?? customerTier;
       let retailPoisha = product.salePricePoisha;
       let wholesalePoisha: number | null = product.wholesalePricePoisha;
       let costPricePoisha = product.costPricePoisha;
@@ -595,11 +606,13 @@ export class SalesService {
     // discount only when the cashier sent no explicit invoice discount.
     // It is owner-configured (group setup), so no sale.discount permission
     // is required for the automatic part; explicit discounts still are.
+    // Auto discount: higher of personal vs group percent (never stacked).
     const groupDiscountPercent =
-      dto.invoiceDiscountAmount == null &&
-      dto.invoiceDiscountPercent == null &&
-      customer?.group?.isActive
-        ? Number(customer.group.discountPercent ?? 0)
+      dto.invoiceDiscountAmount == null && dto.invoiceDiscountPercent == null
+        ? Math.max(
+            Number(customer?.discountPercent ?? 0),
+            customer?.group?.isActive ? Number(customer.group.discountPercent ?? 0) : 0,
+          )
         : 0;
     const invoiceDiscount =
       options.quotationPricing != null

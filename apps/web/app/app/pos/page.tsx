@@ -193,6 +193,11 @@ export default function PosPage() {
   const [couponApplying, setCouponApplying] = useState(false);
   const [taxRate, setTaxRate] = useState<string>('');
   const [customer, setCustomer] = useState<Customer | null>(null);
+  // Wholesale-tier customer select korlei wholesale price auto; cashier
+  // toggle diye override korte pare (server permission check kore).
+  useEffect(() => {
+    setPriceType(customer?.priceTier === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL');
+  }, [customer?.id, customer?.priceTier]);
   const [customerSearch, setCustomerSearch] = useState('');
   const [newCustomerName, setNewCustomerName] = useState('');
   const [newCustomerPhone, setNewCustomerPhone] = useState('');
@@ -433,6 +438,7 @@ export default function PosPage() {
           c.groupDiscountPercent && c.groupDiscountPercent > 0
             ? { id: '', name: 'Group', discountPercent: c.groupDiscountPercent, isActive: true }
             : null,
+        priceTier: c.priceTier ?? 'RETAIL',
         creditLimit: String(c.creditLimit ?? 0),
         currentBalance: String(c.currentBalance),
         isActive: true,
@@ -1005,14 +1011,13 @@ export default function PosPage() {
                         : 'text-muted-foreground hover:text-foreground'
                     }`}
                   >
-                    {type === 'RETAIL' ? 'Retail' : 'Wholesale'}
+                    {type === 'RETAIL' ? t('pos.retail') : t('pos.wholesale')}
                   </button>
                 ))}
               </div>
               <p className="text-xs text-muted-foreground">
-                {priceType === 'WHOLESALE'
-                  ? 'Wholesale prices apply to the whole cart (retail used where no wholesale price is set).'
-                  : 'Retail prices apply to the whole cart.'}
+                {priceType === 'WHOLESALE' ? t('pos.wholesaleNote') : t('pos.retailNote')}
+                {customer?.priceTier === 'WHOLESALE' ? ` · ${t('pos.wholesaleCustomer')}` : ''}
               </p>
             </div>
             <div className="flex gap-2">
@@ -1302,6 +1307,11 @@ export default function PosPage() {
                 <div className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm">
                   <span className="flex-1">
                     <strong>{customer.name}</strong>
+                    {customer.priceTier === 'WHOLESALE' ? (
+                      <span className="ml-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                        {t('customers.wholesaleBadge')}
+                      </span>
+                    ) : null}
                     {customer.phone ? ` · ${customer.phone}` : ''} · balance{' '}
                     {taka(customer.currentBalance)}
                   </span>
@@ -1364,6 +1374,7 @@ export default function PosPage() {
                               {offlineMode && Number(c.creditLimit) > 0
                                 ? ` · credit limit ${taka(c.creditLimit)}`
                                 : ''}
+                              {c.priceTier === 'WHOLESALE' ? ` · ${t('customers.wholesaleBadge')}` : ''}
                               {c.group && c.group.discountPercent > 0
                                 ? ` · group -${c.group.discountPercent}%`
                                 : ''}

@@ -73,62 +73,62 @@ model Tenant {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
-  memberships        Membership[]
-  roles              Role[]
-  branches           Branch[]
-  refreshTokens      RefreshToken[]
-  auditLogs          AuditLog[]
-  categories         Category[]
-  units              Unit[]
-  products           Product[]
-  branchStocks       BranchStock[]
-  stockMovements     StockMovement[]
-  businessType       BusinessType?       @relation(fields: [businessTypeId], references: [id], onDelete: SetNull)
-  brands             Brand[]
-  productVariants    ProductVariant[]
-  warehouses         Warehouse[]
-  warehouseStocks    WarehouseStock[]
-  customers          Customer[]
-  dueReminderLogs    DueReminderLog[]
-  suppliers          Supplier[]
-  sales              Sale[]
-  saleItems          SaleItem[]
-  purchases          Purchase[]
-  purchaseItems      PurchaseItem[]
-  payments           Payment[]
-  expenses           Expense[]
-  employees          Employee[]
-  subscriptions      Subscription[]
-  invoices           Invoice[]
-  billingPayments    BillingPayment[]
-  notifications      Notification[]
-  notificationPreferences NotificationPreference[]
-  invitations        Invitation[]
-  counters           TenantCounter[]
-  saleReturns        SaleReturn[]
-  purchaseReturns    PurchaseReturn[]
-  stockTransfers     StockTransfer[]
-  stockTransferItems StockTransferItem[]
+  memberships               Membership[]
+  roles                     Role[]
+  branches                  Branch[]
+  refreshTokens             RefreshToken[]
+  auditLogs                 AuditLog[]
+  categories                Category[]
+  units                     Unit[]
+  products                  Product[]
+  branchStocks              BranchStock[]
+  stockMovements            StockMovement[]
+  businessType              BusinessType?              @relation(fields: [businessTypeId], references: [id], onDelete: SetNull)
+  brands                    Brand[]
+  productVariants           ProductVariant[]
+  warehouses                Warehouse[]
+  warehouseStocks           WarehouseStock[]
+  customers                 Customer[]
+  dueReminderLogs           DueReminderLog[]
+  suppliers                 Supplier[]
+  sales                     Sale[]
+  saleItems                 SaleItem[]
+  purchases                 Purchase[]
+  purchaseItems             PurchaseItem[]
+  payments                  Payment[]
+  expenses                  Expense[]
+  employees                 Employee[]
+  subscriptions             Subscription[]
+  invoices                  Invoice[]
+  billingPayments           BillingPayment[]
+  notifications             Notification[]
+  notificationPreferences   NotificationPreference[]
+  invitations               Invitation[]
+  counters                  TenantCounter[]
+  saleReturns               SaleReturn[]
+  purchaseReturns           PurchaseReturn[]
+  stockTransfers            StockTransfer[]
+  stockTransferItems        StockTransferItem[]
   // Phase 10 — accounting / CRM / employees
-  expenseCategories  ExpenseCategory[]
-  incomeEntries      IncomeEntry[]
-  bankAccounts       BankAccount[]
-  customerGroups     CustomerGroup[]
-  attendances        Attendance[]
-  salaryPayments     SalaryPayment[]
+  expenseCategories         ExpenseCategory[]
+  incomeEntries             IncomeEntry[]
+  bankAccounts              BankAccount[]
+  customerGroups            CustomerGroup[]
+  attendances               Attendance[]
+  salaryPayments            SalaryPayment[]
   // Phase 11 — specialized modules
-  stockBatches       StockBatch[]
-  serialUnits        SerialUnit[]
-  restaurantTables   RestaurantTable[]
-  restaurantOrders   RestaurantOrder[]
-  restaurantOrderItems RestaurantOrderItem[]
+  stockBatches              StockBatch[]
+  serialUnits               SerialUnit[]
+  restaurantTables          RestaurantTable[]
+  restaurantOrders          RestaurantOrder[]
+  restaurantOrderItems      RestaurantOrderItem[]
   restaurantBillSplitShares RestaurantBillSplitShare[]
   restaurantReservations    RestaurantReservation[]
-  warrantyClaims       WarrantyClaim[]
-  coupons              Coupon[]
-  dayClosings          DayClosing[]
-  quotations           Quotation[]
-  quotationItems       QuotationItem[]
+  warrantyClaims            WarrantyClaim[]
+  coupons                   Coupon[]
+  dayClosings               DayClosing[]
+  quotations                Quotation[]
+  quotationItems            QuotationItem[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -150,12 +150,12 @@ model User {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
-  memberships   Membership[]
-  refreshTokens RefreshToken[]
-  authTokens    AuthToken[]
-  auditLogs     AuditLog[]
-  employees     Employee[]
-  notifications Notification[]
+  memberships             Membership[]
+  refreshTokens           RefreshToken[]
+  authTokens              AuthToken[]
+  auditLogs               AuditLog[]
+  employees               Employee[]
+  notifications           Notification[]
   notificationPreferences NotificationPreference[]
 }
 
@@ -208,20 +208,20 @@ model Membership {
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
 
-  tenant           Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user             User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role             Role               @relation(fields: [roleId], references: [id])
-  branches         MembershipBranch[]
-  salesAsCashier   Sale[]             @relation("SaleCashier")
-  purchasesCreated Purchase[]         @relation("PurchaseCreatedBy")
-  paymentsCreated  Payment[]          @relation("PaymentCreatedBy")
-  expensesCreated  Expense[]          @relation("ExpenseCreatedBy")
-  incomeCreated    IncomeEntry[]      @relation("IncomeCreatedBy")
-  salaryCreated    SalaryPayment[]    @relation("SalaryCreatedBy")
-  attendanceMarked Attendance[]       @relation("AttendanceMarkedBy")
-  dayClosingsClosed DayClosing[]      @relation("DayClosingClosedBy")
-  quotationsCreated Quotation[]       @relation("QuotationCreatedBy")
-  employeeRecord   Employee?
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role              Role               @relation(fields: [roleId], references: [id])
+  branches          MembershipBranch[]
+  salesAsCashier    Sale[]             @relation("SaleCashier")
+  purchasesCreated  Purchase[]         @relation("PurchaseCreatedBy")
+  paymentsCreated   Payment[]          @relation("PaymentCreatedBy")
+  expensesCreated   Expense[]          @relation("ExpenseCreatedBy")
+  incomeCreated     IncomeEntry[]      @relation("IncomeCreatedBy")
+  salaryCreated     SalaryPayment[]    @relation("SalaryCreatedBy")
+  attendanceMarked  Attendance[]       @relation("AttendanceMarkedBy")
+  dayClosingsClosed DayClosing[]       @relation("DayClosingClosedBy")
+  quotationsCreated Quotation[]        @relation("QuotationCreatedBy")
+  employeeRecord    Employee?
 
   @@unique([tenantId, userId])
   @@index([tenantId, status])
@@ -245,24 +245,24 @@ model Branch {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
-  tenant         Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  memberships    MembershipBranch[]
-  stocks         BranchStock[]
-  stockMovements StockMovement[]
-  warehouses     Warehouse[]
-  sales          Sale[]
-  purchases      Purchase[]
-  expenses       Expense[]
-  employees      Employee[]
-  incomeEntries  IncomeEntry[]
-  serialUnits    SerialUnit[]
-  stockBatches   StockBatch[]
-  restaurantTables RestaurantTable[]
-  restaurantOrders RestaurantOrder[]
+  tenant                 Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberships            MembershipBranch[]
+  stocks                 BranchStock[]
+  stockMovements         StockMovement[]
+  warehouses             Warehouse[]
+  sales                  Sale[]
+  purchases              Purchase[]
+  expenses               Expense[]
+  employees              Employee[]
+  incomeEntries          IncomeEntry[]
+  serialUnits            SerialUnit[]
+  stockBatches           StockBatch[]
+  restaurantTables       RestaurantTable[]
+  restaurantOrders       RestaurantOrder[]
   restaurantReservations RestaurantReservation[]
-  warrantyClaims   WarrantyClaim[]
-  dayClosings      DayClosing[]
-  quotations       Quotation[]
+  warrantyClaims         WarrantyClaim[]
+  dayClosings            DayClosing[]
+  quotations             Quotation[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -405,13 +405,13 @@ model Unit {
   /// 1000 x g via the shared conversion table).
   baseUnitId   String?
   factorToBase Decimal? @db.Decimal(14, 4)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
-  tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  baseUnit   Unit?     @relation("UnitConversion", fields: [baseUnitId], references: [id], onDelete: SetNull)
-  derivedUnits Unit[]  @relation("UnitConversion")
-  products   Product[]
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  baseUnit     Unit?     @relation("UnitConversion", fields: [baseUnitId], references: [id], onDelete: SetNull)
+  derivedUnits Unit[]    @relation("UnitConversion")
+  products     Product[]
 
   @@unique([tenantId, shortCode])
   @@index([tenantId])
@@ -457,21 +457,21 @@ model Product {
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
-  tenant          Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  category        Category?           @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  brand           Brand?              @relation(fields: [brandId], references: [id], onDelete: SetNull)
-  unit            Unit                @relation(fields: [unitId], references: [id])
-  stocks          BranchStock[]
-  movements       StockMovement[]
-  variants        ProductVariant[]
-  warehouseStocks WarehouseStock[]
-  saleItems       SaleItem[]
-  purchaseItems   PurchaseItem[]
-  transferItems   StockTransferItem[]
-  stockBatches    StockBatch[]
-  serialUnits     SerialUnit[]
+  tenant               Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category             Category?             @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  brand                Brand?                @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  unit                 Unit                  @relation(fields: [unitId], references: [id])
+  stocks               BranchStock[]
+  movements            StockMovement[]
+  variants             ProductVariant[]
+  warehouseStocks      WarehouseStock[]
+  saleItems            SaleItem[]
+  purchaseItems        PurchaseItem[]
+  transferItems        StockTransferItem[]
+  stockBatches         StockBatch[]
+  serialUnits          SerialUnit[]
   restaurantOrderItems RestaurantOrderItem[]
-  quotationItems  QuotationItem[]
+  quotationItems       QuotationItem[]
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
@@ -744,16 +744,16 @@ model ProductVariant {
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
-  tenant          Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  product         Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
-  saleItems       SaleItem[]
-  purchaseItems   PurchaseItem[]
-  branchStocks    BranchStock[]
-  warehouseStocks WarehouseStock[]
-  movements       StockMovement[]
-  transferItems   StockTransferItem[]
-  stockBatches    StockBatch[]
-  serialUnits     SerialUnit[]
+  tenant               Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  product              Product               @relation(fields: [productId], references: [id], onDelete: Cascade)
+  saleItems            SaleItem[]
+  purchaseItems        PurchaseItem[]
+  branchStocks         BranchStock[]
+  warehouseStocks      WarehouseStock[]
+  movements            StockMovement[]
+  transferItems        StockTransferItem[]
+  stockBatches         StockBatch[]
+  serialUnits          SerialUnit[]
   restaurantOrderItems RestaurantOrderItem[]
   quotationItems       QuotationItem[]
 
@@ -778,11 +778,11 @@ model Warehouse {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
-  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch    Branch?          @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  stocks    WarehouseStock[]
-  purchases Purchase[]
-  movements StockMovement[]
+  tenant       Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch       Branch?          @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  stocks       WarehouseStock[]
+  purchases    Purchase[]
+  movements    StockMovement[]
   stockBatches StockBatch[]
   serialUnits  SerialUnit[]
 
@@ -818,36 +818,42 @@ model WarehouseStock {
 }
 
 model Customer {
-  id             String    @id @default(cuid())
-  tenantId       String
+  id              String        @id @default(cuid())
+  tenantId        String
   /// Phase 10 CRM: optional group (e.g. VIP/Wholesale) with POS discount.
-  groupId        String?
-  name           String
-  phone          String?
-  email          String?
-  address        String?
-  area           String?
-  city           String?
-  birthday       DateTime?
-  note           String?
-  creditLimit    Decimal   @default(0) @db.Decimal(14, 2)
-  openingBalance Decimal   @default(0) @db.Decimal(14, 2)
+  groupId         String?
+  name            String
+  phone           String?
+  email           String?
+  address         String?
+  area            String?
+  city            String?
+  birthday        DateTime?
+  note            String?
+  creditLimit     Decimal       @default(0) @db.Decimal(14, 2)
+  openingBalance  Decimal       @default(0) @db.Decimal(14, 2)
   /// Baki (credit) receivable: positive = customer owes the shop.
-  currentBalance Decimal   @default(0) @db.Decimal(14, 2)
+  currentBalance  Decimal       @default(0) @db.Decimal(14, 2)
   /// Loyalty points balance (earn on paid sales, redeem as discount).
-  loyaltyPoints  Decimal   @default(0) @db.Decimal(12, 2)
-  isActive       Boolean   @default(true)
-  deletedAt      DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  loyaltyPoints   Decimal       @default(0) @db.Decimal(12, 2)
+  /// Customer-wise pricing: WHOLESALE customers auto-get wholesale
+  /// product prices at POS (retail fallback when unset).
+  priceTier       SalePriceType @default(RETAIL)
+  /// Optional personal POS discount % (auto invoice discount; the
+  /// higher of this and the group discount applies, never stacked).
+  discountPercent Decimal       @default(0) @db.Decimal(5, 2)
+  isActive        Boolean       @default(true)
+  deletedAt       DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
 
-  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  group    CustomerGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
-  sales    Sale[]
-  payments Payment[]
-  warrantyClaims WarrantyClaim[]
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  group           CustomerGroup?   @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  sales           Sale[]
+  payments        Payment[]
+  warrantyClaims  WarrantyClaim[]
   dueReminderLogs DueReminderLog[]
-  quotations     Quotation[]
+  quotations      Quotation[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -886,69 +892,69 @@ model Supplier {
 /// One POS/credit sale at a branch. idempotencyKey is the client-generated
 /// UUID from offline POS so a retried sync can never double-post a sale.
 model Sale {
-  id                     String        @id @default(cuid())
-  tenantId               String
-  branchId               String
-  customerId             String?
-  cashierMembershipId    String?
-  invoiceNo              String
-  status                 SaleStatus    @default(COMPLETED)
-  paymentStatus          PaymentStatus @default(UNPAID)
-  subtotal               Decimal       @default(0) @db.Decimal(14, 2)
-  discountAmount         Decimal       @default(0) @db.Decimal(14, 2)
-  taxAmount              Decimal       @default(0) @db.Decimal(14, 2)
-  totalAmount            Decimal       @default(0) @db.Decimal(14, 2)
-  paidAmount             Decimal       @default(0) @db.Decimal(14, 2)
-  dueAmount              Decimal       @default(0) @db.Decimal(14, 2)
-  note                   String?
-  idempotencyKey         String?
+  id                         String        @id @default(cuid())
+  tenantId                   String
+  branchId                   String
+  customerId                 String?
+  cashierMembershipId        String?
+  invoiceNo                  String
+  status                     SaleStatus    @default(COMPLETED)
+  paymentStatus              PaymentStatus @default(UNPAID)
+  subtotal                   Decimal       @default(0) @db.Decimal(14, 2)
+  discountAmount             Decimal       @default(0) @db.Decimal(14, 2)
+  taxAmount                  Decimal       @default(0) @db.Decimal(14, 2)
+  totalAmount                Decimal       @default(0) @db.Decimal(14, 2)
+  paidAmount                 Decimal       @default(0) @db.Decimal(14, 2)
+  dueAmount                  Decimal       @default(0) @db.Decimal(14, 2)
+  note                       String?
+  idempotencyKey             String?
   /// SHA-256 of the canonical create-sale payload; same key + different
   /// payload is a 409 (Phase 7 duplicate-sale prevention).
-  idempotencyPayloadHash String?
+  idempotencyPayloadHash     String?
   /// VAT/tax rate applied at sale time (settings snapshot / override).
-  taxRatePercent         Decimal       @default(0) @db.Decimal(5, 2)
+  taxRatePercent             Decimal       @default(0) @db.Decimal(5, 2)
   /// Cash change handed back (overpay is never recorded as a payment).
-  changeAmount           Decimal       @default(0) @db.Decimal(14, 2)
+  changeAmount               Decimal       @default(0) @db.Decimal(14, 2)
   /// Cumulative value of accepted returns against this sale.
-  returnedAmount         Decimal       @default(0) @db.Decimal(14, 2)
+  returnedAmount             Decimal       @default(0) @db.Decimal(14, 2)
   /// Loyalty: points earned (on paid amount) / redeemed on this sale.
   /// loyaltyDiscountAmount is included inside discountAmount.
-  loyaltyPointsEarned    Decimal       @default(0) @db.Decimal(12, 2)
+  loyaltyPointsEarned        Decimal       @default(0) @db.Decimal(12, 2)
   /// Snapshot of full category earn if sale were fully paid (rates at sale
   /// time). Due collections award incrementally up to this potential.
   /// Null for sales created before this snapshot existed.
-  loyaltyPointsPotential Decimal?      @db.Decimal(12, 2)
+  loyaltyPointsPotential     Decimal?      @db.Decimal(12, 2)
   /// Cumulative paid poisha already counted toward loyalty earn.
-  loyaltyEarnPaidBasisPoisha Int       @default(0)
-  loyaltyPointsRedeemed  Decimal       @default(0) @db.Decimal(12, 2)
-  loyaltyDiscountAmount  Decimal       @default(0) @db.Decimal(14, 2)
+  loyaltyEarnPaidBasisPoisha Int           @default(0)
+  loyaltyPointsRedeemed      Decimal       @default(0) @db.Decimal(12, 2)
+  loyaltyDiscountAmount      Decimal       @default(0) @db.Decimal(14, 2)
   /// Coupon applied at checkout: FK + code snapshot (survives coupon
   /// delete/rename). couponDiscountAmount is included in discountAmount.
-  couponId               String?
-  couponCode             String?
-  couponDiscountAmount   Decimal       @default(0) @db.Decimal(14, 2)
+  couponId                   String?
+  couponCode                 String?
+  couponDiscountAmount       Decimal       @default(0) @db.Decimal(14, 2)
   /// Phase 14 offline POS: device that captured the sale offline, the
   /// on-device completion time (also used as soldAt), and the
   /// idempotency key of the conflicted entry this sale supersedes.
   /// All null for ordinary online sales.
-  deviceId               String?
-  clientCreatedAt        DateTime?
-  supersedesKey          String?
-  soldAt                 DateTime      @default(now())
-  deletedAt              DateTime?
-  createdAt              DateTime      @default(now())
-  updatedAt              DateTime      @updatedAt
+  deviceId                   String?
+  clientCreatedAt            DateTime?
+  supersedesKey              String?
+  soldAt                     DateTime      @default(now())
+  deletedAt                  DateTime?
+  createdAt                  DateTime      @default(now())
+  updatedAt                  DateTime      @updatedAt
 
-  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch   Branch       @relation(fields: [branchId], references: [id])
-  customer Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  cashier  Membership?  @relation("SaleCashier", fields: [cashierMembershipId], references: [id], onDelete: SetNull)
-  coupon   Coupon?      @relation(fields: [couponId], references: [id], onDelete: SetNull)
-  items    SaleItem[]
-  payments Payment[]
-  invoice  Invoice?
-  returns  SaleReturn[]
-  convertedFromQuotation Quotation? @relation("QuotationConvertedSale")
+  tenant                 Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch                 Branch       @relation(fields: [branchId], references: [id])
+  customer               Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  cashier                Membership?  @relation("SaleCashier", fields: [cashierMembershipId], references: [id], onDelete: SetNull)
+  coupon                 Coupon?      @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  items                  SaleItem[]
+  payments               Payment[]
+  invoice                Invoice?
+  returns                SaleReturn[]
+  convertedFromQuotation Quotation?   @relation("QuotationConvertedSale")
 
   @@unique([tenantId, invoiceNo])
   @@unique([tenantId, idempotencyKey])
@@ -1017,21 +1023,21 @@ enum CouponType {
 /// usedCount is incremented atomically inside the sale transaction and
 /// decremented (floor 0) when that sale is voided.
 model Coupon {
-  id           String     @id @default(cuid())
-  tenantId     String
-  code         String
-  description  String?
-  type         CouponType @default(PERCENT)
-  value        Decimal    @default(0) @db.Decimal(14, 2)
-  minSubtotal  Decimal?   @db.Decimal(14, 2)
-  maxDiscount  Decimal?   @db.Decimal(14, 2)
-  startsAt     DateTime?
-  endsAt       DateTime?
-  usageLimit   Int?
-  usedCount    Int        @default(0)
-  active       Boolean    @default(true)
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  id          String     @id @default(cuid())
+  tenantId    String
+  code        String
+  description String?
+  type        CouponType @default(PERCENT)
+  value       Decimal    @default(0) @db.Decimal(14, 2)
+  minSubtotal Decimal?   @db.Decimal(14, 2)
+  maxDiscount Decimal?   @db.Decimal(14, 2)
+  startsAt    DateTime?
+  endsAt      DateTime?
+  usageLimit  Int?
+  usedCount   Int        @default(0)
+  active      Boolean    @default(true)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   sales  Sale[]
@@ -1054,35 +1060,35 @@ enum QuotationStatus {
 /// prices honoured via a server-only pricing override). number is
 /// QT-000001 per tenant from TenantCounter key=QUOTATION.
 model Quotation {
-  id                  String          @id @default(cuid())
-  tenantId            String
-  branchId            String
-  customerId          String?
+  id                    String          @id @default(cuid())
+  tenantId              String
+  branchId              String
+  customerId            String?
   /// Snapshot so a quote for a walk-in / not-yet-customer still prints
   /// and can be WhatsApp-shared; filled from the customer when linked.
-  customerName        String?
-  customerPhone       String?
-  number              String
-  status              QuotationStatus @default(DRAFT)
-  validUntil          DateTime?
-  subtotal            Decimal         @default(0) @db.Decimal(14, 2)
-  discountAmount      Decimal         @default(0) @db.Decimal(14, 2)
-  taxRatePercent      Decimal         @default(0) @db.Decimal(5, 2)
-  taxAmount           Decimal         @default(0) @db.Decimal(14, 2)
-  totalAmount         Decimal         @default(0) @db.Decimal(14, 2)
-  note                String?
-  convertedSaleId     String?         @unique
-  convertedAt         DateTime?
+  customerName          String?
+  customerPhone         String?
+  number                String
+  status                QuotationStatus @default(DRAFT)
+  validUntil            DateTime?
+  subtotal              Decimal         @default(0) @db.Decimal(14, 2)
+  discountAmount        Decimal         @default(0) @db.Decimal(14, 2)
+  taxRatePercent        Decimal         @default(0) @db.Decimal(5, 2)
+  taxAmount             Decimal         @default(0) @db.Decimal(14, 2)
+  totalAmount           Decimal         @default(0) @db.Decimal(14, 2)
+  note                  String?
+  convertedSaleId       String?         @unique
+  convertedAt           DateTime?
   createdByMembershipId String?
-  deletedAt           DateTime?
-  createdAt           DateTime        @default(now())
-  updatedAt           DateTime        @updatedAt
+  deletedAt             DateTime?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch        Branch         @relation(fields: [branchId], references: [id])
-  customer      Customer?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  convertedSale Sale?          @relation("QuotationConvertedSale", fields: [convertedSaleId], references: [id], onDelete: SetNull)
-  createdBy     Membership?    @relation("QuotationCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+  tenant        Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch        Branch          @relation(fields: [branchId], references: [id])
+  customer      Customer?       @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  convertedSale Sale?           @relation("QuotationConvertedSale", fields: [convertedSaleId], references: [id], onDelete: SetNull)
+  createdBy     Membership?     @relation("QuotationCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
   items         QuotationItem[]
 
   @@unique([tenantId, number])
@@ -1116,7 +1122,6 @@ model QuotationItem {
   @@index([tenantId, quotationId])
   @@index([tenantId, productId])
 }
-
 
 model Purchase {
   id                    String         @id @default(cuid())
@@ -1341,7 +1346,7 @@ model SubscriptionPlan {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  subscriptions Subscription[]
+  subscriptions        Subscription[]
   pendingSubscriptions Subscription[] @relation("PendingPlan")
 
   @@index([isActive, sortOrder])
@@ -1363,10 +1368,10 @@ model Subscription {
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
-  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  plan     SubscriptionPlan @relation(fields: [planId], references: [id])
-  pendingPlan SubscriptionPlan? @relation("PendingPlan", fields: [pendingPlanId], references: [id], onDelete: SetNull)
-  invoices Invoice[]
+  tenant          Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plan            SubscriptionPlan  @relation(fields: [planId], references: [id])
+  pendingPlan     SubscriptionPlan? @relation("PendingPlan", fields: [pendingPlanId], references: [id], onDelete: SetNull)
+  invoices        Invoice[]
   billingPayments BillingPayment[]
 
   @@index([tenantId, status])
@@ -1399,9 +1404,9 @@ model Invoice {
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  sale         Sale?         @relation(fields: [saleId], references: [id], onDelete: SetNull)
-  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sale            Sale?            @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  subscription    Subscription?    @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
   billingPayments BillingPayment[]
 
   @@unique([tenantId, invoiceNo])
@@ -1414,27 +1419,27 @@ model Invoice {
 /// (or explicit Super Admin manual recording) — never from a browser
 /// callback alone. tranId is our idempotency/reference key.
 model BillingPayment {
-  id             String               @id @default(cuid())
-  tenantId       String
-  subscriptionId String?
-  invoiceId      String?
-  planCode       String
-  billingCycle   String               @default("MONTHLY")
-  gateway        String // SSLCOMMERZ | BKASH | NAGAD | MANUAL
-  amount         Decimal              @db.Decimal(14, 2)
-  currency       String               @default("BDT")
-  status         BillingPaymentStatus @default(PENDING)
-  tranId         String               @unique
-  gatewayTxnId   String?
-  periodStart    DateTime?
-  periodEnd      DateTime?
-  paidAt         DateTime?
-  manual         Boolean              @default(false)
+  id               String               @id @default(cuid())
+  tenantId         String
+  subscriptionId   String?
+  invoiceId        String?
+  planCode         String
+  billingCycle     String               @default("MONTHLY")
+  gateway          String // SSLCOMMERZ | BKASH | NAGAD | MANUAL
+  amount           Decimal              @db.Decimal(14, 2)
+  currency         String               @default("BDT")
+  status           BillingPaymentStatus @default(PENDING)
+  tranId           String               @unique
+  gatewayTxnId     String?
+  periodStart      DateTime?
+  periodEnd        DateTime?
+  paidAt           DateTime?
+  manual           Boolean              @default(false)
   recordedByUserId String?
-  note           String?
-  rawResponse    Json?
-  createdAt      DateTime             @default(now())
-  updatedAt      DateTime             @updatedAt
+  note             String?
+  rawResponse      Json?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
 
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
@@ -1571,21 +1576,21 @@ model TenantCounter {
 /// dueReduced is applied against the sale due / customer baki first, the
 /// remainder (refundAmount) is paid out via a Payment OUT row.
 model SaleReturn {
-  id                    String         @id @default(cuid())
-  tenantId              String
-  saleId                String
-  amount                Decimal        @db.Decimal(14, 2)
-  dueReduced            Decimal        @default(0) @db.Decimal(14, 2)
-  refundAmount          Decimal        @default(0) @db.Decimal(14, 2)
-  refundMethod          PaymentMethod?
-  reason                String?
+  id                     String         @id @default(cuid())
+  tenantId               String
+  saleId                 String
+  amount                 Decimal        @db.Decimal(14, 2)
+  dueReduced             Decimal        @default(0) @db.Decimal(14, 2)
+  refundAmount           Decimal        @default(0) @db.Decimal(14, 2)
+  refundMethod           PaymentMethod?
+  reason                 String?
   /// [{saleItemId, productId, quantity, amount}] snapshot of returned lines.
-  items                 Json
-  createdByMembershipId String?
+  items                  Json
+  createdByMembershipId  String?
   /// Offline-return sync idempotency (client UUID); null for online returns.
-  idempotencyKey        String?
+  idempotencyKey         String?
   idempotencyPayloadHash String?
-  createdAt             DateTime       @default(now())
+  createdAt              DateTime       @default(now())
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   sale   Sale   @relation(fields: [saleId], references: [id], onDelete: Cascade)
@@ -1901,19 +1906,19 @@ model SalaryPayment {
 /// (location, product, variant) must equal the stock-row quantity;
 /// POS deducts FEFO (earliest expiry first).
 model StockBatch {
-  id           String    @id @default(cuid())
-  tenantId     String
-  productId    String
-  variantId    String?
-  branchId     String?
-  warehouseId  String?
-  batchNo      String
-  expiryDate   DateTime?
-  quantity     Int       @default(0)
-  costPrice    Decimal?  @db.Decimal(14, 2)
-  receivedAt   DateTime  @default(now())
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id          String    @id @default(cuid())
+  tenantId    String
+  productId   String
+  variantId   String?
+  branchId    String?
+  warehouseId String?
+  batchNo     String
+  expiryDate  DateTime?
+  quantity    Int       @default(0)
+  costPrice   Decimal?  @db.Decimal(14, 2)
+  receivedAt  DateTime  @default(now())
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   product   Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
@@ -1957,18 +1962,18 @@ model SerialUnit {
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
 
-  tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
-  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
-  branch  Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  warehouse Warehouse?    @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  product   Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant   ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  branch    Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  warehouse Warehouse?      @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+
+  warrantyClaims WarrantyClaim[]
 
   @@unique([tenantId, serialNo])
   @@index([tenantId, productId, status])
   @@index([tenantId, branchId, status])
   @@index([tenantId, saleId])
-
-  warrantyClaims WarrantyClaim[]
 }
 
 enum WarrantyClaimStatus {
@@ -2038,9 +2043,9 @@ model RestaurantTable {
   createdAt DateTime              @default(now())
   updatedAt DateTime              @updatedAt
 
-  tenant Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  orders RestaurantOrder[]
+  tenant       Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch       Branch                  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  orders       RestaurantOrder[]
   reservations RestaurantReservation[]
 
   @@unique([tenantId, branchId, code])
@@ -2073,26 +2078,26 @@ enum RestaurantOrderItemStatus {
 /// real Sale through the shared sales service (saleId set, table freed) —
 /// stock/invoice/payment logic is never duplicated here.
 model RestaurantOrder {
-  id            String                @id @default(cuid())
-  tenantId      String
-  branchId      String
-  tableId       String?
-  type          RestaurantOrderType
-  status        RestaurantOrderStatus @default(OPEN)
-  customerName  String?
-  customerPhone String?
-  customerId    String?
-  note          String?
-  saleId        String?
+  id                   String                @id @default(cuid())
+  tenantId             String
+  branchId             String
+  tableId              String?
+  type                 RestaurantOrderType
+  status               RestaurantOrderStatus @default(OPEN)
+  customerName         String?
+  customerPhone        String?
+  customerId           String?
+  note                 String?
+  saleId               String?
   openedByMembershipId String?
-  billedAt      DateTime?
-  createdAt     DateTime              @default(now())
-  updatedAt     DateTime              @updatedAt
+  billedAt             DateTime?
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
 
-  tenant Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  table  RestaurantTable?      @relation(fields: [tableId], references: [id], onDelete: SetNull)
-  items  RestaurantOrderItem[]
+  tenant      Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch      Branch                     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  table       RestaurantTable?           @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  items       RestaurantOrderItem[]
   splitShares RestaurantBillSplitShare[]
 
   @@index([tenantId, branchId, status, createdAt])
@@ -2135,17 +2140,17 @@ enum RestaurantSplitShareStatus {
 /// billed into ONE Sale whose Payment rows are created from the shares, so
 /// revenue/collected are counted exactly once.
 model RestaurantBillSplitShare {
-  id         String                       @id @default(cuid())
+  id         String                     @id @default(cuid())
   tenantId   String
   orderId    String
   shareIndex Int
-  amount     Decimal                      @db.Decimal(14, 2)
-  status     RestaurantSplitShareStatus   @default(UNPAID)
+  amount     Decimal                    @db.Decimal(14, 2)
+  status     RestaurantSplitShareStatus @default(UNPAID)
   method     PaymentMethod?
   reference  String?
   paidAt     DateTime?
-  createdAt  DateTime                     @default(now())
-  updatedAt  DateTime                     @updatedAt
+  createdAt  DateTime                   @default(now())
+  updatedAt  DateTime                   @updatedAt
 
   tenant Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   order  RestaurantOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
@@ -2165,20 +2170,20 @@ enum RestaurantReservationStatus {
 /// Table reservation. Overlap for the same table among BOOKED/SEATED rows
 /// is rejected server-side (409) using reservedAt + durationMinutes.
 model RestaurantReservation {
-  id              String                      @id @default(cuid())
-  tenantId        String
-  branchId        String
-  tableId         String?
-  customerName    String
-  customerPhone   String?
-  partySize       Int                         @default(2)
-  reservedAt      DateTime
-  durationMinutes Int                         @default(90)
-  status          RestaurantReservationStatus @default(BOOKED)
-  notes           String?
+  id                    String                      @id @default(cuid())
+  tenantId              String
+  branchId              String
+  tableId               String?
+  customerName          String
+  customerPhone         String?
+  partySize             Int                         @default(2)
+  reservedAt            DateTime
+  durationMinutes       Int                         @default(90)
+  status                RestaurantReservationStatus @default(BOOKED)
+  notes                 String?
   createdByMembershipId String?
-  createdAt       DateTime                    @default(now())
-  updatedAt       DateTime                    @updatedAt
+  createdAt             DateTime                    @default(now())
+  updatedAt             DateTime                    @updatedAt
 
   tenant Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)

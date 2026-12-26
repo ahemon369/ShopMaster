@@ -290,6 +290,8 @@ export class OfflinePosService {
           phone: true,
           currentBalance: true,
           creditLimit: true,
+          priceTier: true,
+          discountPercent: true,
           group: { select: { discountPercent: true, isActive: true } },
         },
       }),
@@ -358,7 +360,11 @@ export class OfflinePosService {
         phone: c.phone,
         currentBalance: Number(c.currentBalance ?? 0).toFixed(2),
         creditLimit: Number(c.creditLimit ?? 0).toFixed(2),
-        groupDiscountPercent: c.group?.isActive ? Number(c.group.discountPercent ?? 0) : 0,
+        groupDiscountPercent: Math.max(
+          Number(c.discountPercent ?? 0),
+          c.group?.isActive ? Number(c.group.discountPercent ?? 0) : 0,
+        ),
+        priceTier: c.priceTier ?? 'RETAIL',
       })),
     };
   }

@@ -76,6 +76,7 @@ export interface SnapshotCustomer {
   currentBalance: string | number;
   creditLimit: string | number | null;
   groupDiscountPercent: number | null;
+  priceTier?: 'RETAIL' | 'WHOLESALE';
 }
 
 export interface PosSnapshot {

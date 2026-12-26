@@ -550,6 +550,18 @@ export class CreateCustomerDto {
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   openingBalance?: number;
+
+  @ApiPropertyOptional({ enum: ['RETAIL', 'WHOLESALE'], default: 'RETAIL', description: 'WHOLESALE = auto wholesale prices at POS' })
+  @IsOptional()
+  @IsEnum(['RETAIL', 'WHOLESALE'])
+  priceTier?: 'RETAIL' | 'WHOLESALE';
+
+  @ApiPropertyOptional({ example: 5, description: 'Personal POS discount percent 0-100' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  discountPercent?: number;
 }
 
 export class UpdateCustomerDto {
@@ -617,6 +629,18 @@ export class UpdateCustomerDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @ApiPropertyOptional({ enum: ['RETAIL', 'WHOLESALE'] })
+  @IsOptional()
+  @IsEnum(['RETAIL', 'WHOLESALE'])
+  priceTier?: 'RETAIL' | 'WHOLESALE';
+
+  @ApiPropertyOptional({ description: 'Personal POS discount percent 0-100' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  discountPercent?: number;
 }
 
 export class CreateCustomerGroupDto {

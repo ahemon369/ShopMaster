@@ -30,6 +30,8 @@ export default function CustomersPage() {
   const [area, setArea] = useState('');
   const [city, setCity] = useState('');
   const [groupId, setGroupId] = useState('');
+  const [priceTier, setPriceTier] = useState<'RETAIL' | 'WHOLESALE'>('RETAIL');
+  const [discountPercent, setDiscountPercent] = useState('');
   const [creditLimit, setCreditLimit] = useState('');
   const [openingBalance, setOpeningBalance] = useState('');
   const [collectAmount, setCollectAmount] = useState<Record<string, string>>({});
@@ -87,6 +89,8 @@ export default function CustomersPage() {
         area: area.trim() || undefined,
         city: city.trim() || undefined,
         groupId: groupId || undefined,
+        priceTier,
+        discountPercent: discountPercent ? Number(discountPercent) : undefined,
         creditLimit: creditLimit ? Number(creditLimit) : undefined,
         openingBalance: openingBalance ? Number(openingBalance) : undefined,
       }),
@@ -97,6 +101,8 @@ export default function CustomersPage() {
       setArea('');
       setCity('');
       setGroupId('');
+      setPriceTier('RETAIL');
+      setDiscountPercent('');
       setCreditLimit('');
       setOpeningBalance('');
       setError(null);
@@ -152,6 +158,15 @@ export default function CustomersPage() {
   const archiveGroup = useMutation({
     mutationFn: (id: string) => api.archiveCustomerGroup(id),
     onSuccess: () => invalidate(),
+    onError: fail,
+  });
+  const assignTier = useMutation({
+    mutationFn: (input: { customerId: string; priceTier: 'RETAIL' | 'WHOLESALE' }) =>
+      api.updateCustomer(input.customerId, { priceTier: input.priceTier }),
+    onSuccess: () => {
+      setNotice('Customer price type updated.');
+      invalidate();
+    },
     onError: fail,
   });
   const assignGroup = useMutation({
@@ -218,6 +233,22 @@ export default function CustomersPage() {
           <div className="space-y-1">
             <Label htmlFor="customer-city">{t('common.city')}</Label>
             <Input id="customer-city" value={city} onChange={(e) => setCity(e.target.value)} className="w-32" />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="customer-tier">{t('customers.priceTier')}</Label>
+            <select
+              id="customer-tier"
+              className={selectClass}
+              value={priceTier}
+              onChange={(e) => setPriceTier(e.target.value as 'RETAIL' | 'WHOLESALE')}
+            >
+              <option value="RETAIL">{t('customers.retail')}</option>
+              <option value="WHOLESALE">{t('customers.wholesale')}</option>
+            </select>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="customer-discount">{t('customers.discountPercent')}</Label>
+            <Input id="customer-discount" value={discountPercent} inputMode="decimal" placeholder="0" onChange={(e) => setDiscountPercent(e.target.value)} className="w-28" />
           </div>
           <div className="space-y-1">
             <Label htmlFor="customer-limit">Credit limit (৳)</Label>
@@ -337,6 +368,8 @@ export default function CustomersPage() {
                     </button>
                     <span className="block text-xs text-muted-foreground">
                       {c.phone ?? 'no phone'}
+                      {c.priceTier === 'WHOLESALE' ? ` · ${t('customers.wholesaleBadge')}` : ''}
+                      {c.discountPercent ? ` · -${c.discountPercent}%` : ''}
                       {c.group ? ` · ${c.group.name}${c.group.discountPercent ? ` (${c.group.discountPercent}% off)` : ''}` : ''}
                       {[c.area, c.city].filter(Boolean).length
                         ? ` · ${[c.area, c.city].filter(Boolean).join(', ')}`
@@ -346,6 +379,21 @@ export default function CustomersPage() {
                       {Number(c.creditLimit) > 0 ? ` · limit ${taka(c.creditLimit)}` : ''}
                     </span>
                   </span>
+                  <select
+                    className={`${selectClass} h-9`}
+                    aria-label={`${t('customers.priceTier')} — ${c.name}`}
+                    value={c.priceTier ?? 'RETAIL'}
+                    disabled={assignTier.isPending}
+                    onChange={(e) =>
+                      assignTier.mutate({
+                        customerId: c.id,
+                        priceTier: e.target.value as 'RETAIL' | 'WHOLESALE',
+                      })
+                    }
+                  >
+                    <option value="RETAIL">{t('customers.retail')}</option>
+                    <option value="WHOLESALE">{t('customers.wholesale')}</option>
+                  </select>
                   <select
                     className={`${selectClass} h-9`}
                     aria-label={`Group for ${c.name}`}

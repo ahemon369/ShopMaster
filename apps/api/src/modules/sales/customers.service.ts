@@ -37,6 +37,8 @@ function serializeCustomer(c: any) {
     openingBalance: dec(poishaOf(c.openingBalance)),
     currentBalance: dec(poishaOf(c.currentBalance)),
     loyaltyPoints: Number(c.loyaltyPoints ?? 0),
+    priceTier: c.priceTier ?? 'RETAIL',
+    discountPercent: Number(c.discountPercent ?? 0),
     birthday: c.birthday ? c.birthday.toISOString().slice(0, 10) : null,
     group: c.group
       ? {
@@ -134,6 +136,8 @@ export class CustomersService {
         birthday: dto.birthday ? dhakaDateOnly(dto.birthday) : null,
         note: dto.note?.trim() || null,
         creditLimit: dec(poishaOf(dto.creditLimit ?? 0)),
+        priceTier: dto.priceTier ?? 'RETAIL',
+        discountPercent: (dto.discountPercent ?? 0).toFixed(2),
         openingBalance: dec(opening),
         currentBalance: dec(opening),
       },
@@ -495,6 +499,10 @@ export class CustomersService {
           ? { creditLimit: dec(poishaOf(dto.creditLimit)) }
           : {}),
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        ...(dto.priceTier !== undefined ? { priceTier: dto.priceTier } : {}),
+        ...(dto.discountPercent !== undefined
+          ? { discountPercent: dto.discountPercent.toFixed(2) }
+          : {}),
       },
     });
     await this.prisma.audit({
