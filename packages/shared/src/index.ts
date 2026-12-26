@@ -6,3 +6,4 @@ export * from './loyalty';
 export * from './coupon';
 export * from './restaurant';
 export * from './scale-barcode';
+export * from './installment';

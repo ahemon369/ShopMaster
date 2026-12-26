@@ -101,6 +101,9 @@ export const TENANT_OWNED_MODELS = [
   // Quotation / estimate
   'Quotation',
   'QuotationItem',
+  // Installment (kisti) plans
+  'InstallmentPlan',
+  'InstallmentSchedule',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

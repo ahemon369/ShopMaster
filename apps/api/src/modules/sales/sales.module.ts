@@ -22,6 +22,13 @@ import { JwtAuthGuard, PermissionsGuard } from '../../common/auth/guards';
 import { CreateCouponDto, UpdateCouponDto, ValidateCouponDto } from './coupons.dto';
 import { CouponsService } from './coupons.service';
 import { CustomersService } from './customers.service';
+import {
+  CreateInstallmentPlanDto,
+  EligibleSalesQueryDto,
+  ListInstallmentsQueryDto,
+  PayInstallmentDto,
+} from './installments.dto';
+import { InstallmentsService } from './installments.service';
 import { OfflinePosService } from './offline-pos.service';
 import {
   ConvertQuotationDto,
@@ -413,6 +420,68 @@ export class QuotationsController {
   }
 }
 
+@ApiTags('installments')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller({ path: 'installments', version: '1' })
+export class InstallmentsController {
+  constructor(private readonly installments: InstallmentsService) {}
+
+  @Get('eligible-sales')
+  @RequirePermissions('customer.view')
+  @ApiOperation({ summary: 'Customer sales with due and no active kisti plan' })
+  eligibleSales(@CurrentUser() user: AuthenticatedUser, @Query() query: EligibleSalesQueryDto) {
+    return this.installments.eligibleSales(user, query);
+  }
+
+  @Get()
+  @RequirePermissions('customer.view')
+  @ApiOperation({
+    summary: 'Installment (kisti) plans, overdue first (?status=OVERDUE for overdue only)',
+  })
+  list(@CurrentUser() user: AuthenticatedUser, @Query() query: ListInstallmentsQueryDto) {
+    return this.installments.list(user, query);
+  }
+
+  @Post()
+  @RequirePermissions('customer.manage')
+  @ApiOperation({
+    summary:
+      'Start kisti plan on a sale due: financed = current due, down payment = already paid, equal monthly schedule (remainder on last)',
+  })
+  create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateInstallmentPlanDto) {
+    return this.installments.create(user, dto);
+  }
+
+  @Get(':id')
+  @RequirePermissions('customer.view')
+  @ApiOperation({ summary: 'Installment plan detail + schedule (OVERDUE computed)' })
+  get(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.installments.get(user, id);
+  }
+
+  @Post(':id/payments')
+  @RequirePermissions('customer.credit.collect')
+  @ApiOperation({
+    summary:
+      'Record kisti payment: one Payment row targeted at the plan sale (due/balance/loyalty updated), schedule allocated oldest-first',
+  })
+  pay(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: PayInstallmentDto,
+  ) {
+    return this.installments.pay(user, id, dto);
+  }
+
+  @Post(':id/cancel')
+  @RequirePermissions('customer.manage')
+  @ApiOperation({ summary: 'Cancel active kisti plan (sale due remains as normal baki)' })
+  cancel(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.installments.cancel(user, id);
+  }
+}
+
 @Module({
   controllers: [
     PosController,
@@ -421,6 +490,7 @@ export class QuotationsController {
     CustomerGroupsController,
     CouponsController,
     QuotationsController,
+    InstallmentsController,
   ],
   providers: [
     SalesService,
@@ -429,6 +499,7 @@ export class QuotationsController {
     BranchAccessService,
     CouponsService,
     QuotationsService,
+    InstallmentsService,
   ],
   exports: [SalesService],
 })

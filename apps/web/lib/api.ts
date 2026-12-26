@@ -655,6 +655,39 @@ export const api = {
       true,
     ),
 
+  installments: (params: { status?: string; branchId?: string; search?: string } = {}) => {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<InstallmentsResponse>(`/installments?${qs.toString()}`, { method: 'GET' }, true);
+  },
+  installment: (id: string) =>
+    request<InstallmentPlan>(`/installments/${id}`, { method: 'GET' }, true),
+  installmentEligibleSales: (search?: string) =>
+    request<{ items: EligibleSale[] }>(
+      `/installments/eligible-sales${search ? `?search=${encodeURIComponent(search)}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  createInstallment: (input: {
+    saleId: string;
+    months: number;
+    startDate: string;
+    note?: string;
+  }) =>
+    request<InstallmentPlan>('/installments', { method: 'POST', body: JSON.stringify(input) }, true),
+  payInstallment: (
+    id: string,
+    input: { amount: number; method?: string; reference?: string; bankAccountId?: string },
+  ) =>
+    request<{
+      plan: InstallmentPlan;
+      paymentId: string;
+      allocations: { sequence: number; amount: string }[];
+      loyaltyPointsAwarded: number;
+    }>(`/installments/${id}/payments`, { method: 'POST', body: JSON.stringify(input) }, true),
+  cancelInstallment: (id: string) =>
+    request<InstallmentPlan>(`/installments/${id}/cancel`, { method: 'POST', body: '{}' }, true),
+
   // ------------------------------------- Phase 8 brands/variants/inventory
   brands: () => request<Brand[]>('/brands', { method: 'GET' }, true),
   createBrand: (input: { name: string; description?: string }) =>
@@ -2095,6 +2128,75 @@ export interface QuotationInput {
   discountAmount?: number;
   taxRatePercent?: number;
   note?: string;
+}
+
+
+export interface InstallmentScheduleRow {
+  id: string;
+  sequence: number;
+  dueDate: string;
+  amount: string;
+  paidAmount: string;
+  remainingAmount: string;
+  status: 'PENDING' | 'PARTIAL' | 'PAID' | 'OVERDUE';
+  overdueDays: number;
+  paidAt: string | null;
+}
+export interface InstallmentPlan {
+  id: string;
+  branchId: string;
+  saleId: string;
+  customerId: string;
+  status: 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
+  totalAmount: string;
+  downPaymentAmount: string;
+  financedAmount: string;
+  months: number;
+  monthlyAmount: string;
+  startDate: string;
+  note: string | null;
+  paidAmount: string;
+  remainingAmount: string;
+  overdueAmount: string;
+  overdueCount: number;
+  nextDueDate: string | null;
+  nextDueAmount: string | null;
+  createdAt: string;
+  sale: {
+    id: string;
+    invoiceNo: string;
+    totalAmount: string;
+    paidAmount: string;
+    dueAmount: string;
+    soldAt: string;
+  } | null;
+  customer: { id: string; name: string; phone: string | null } | null;
+  branch: { id: string; name: string; code: string } | null;
+  schedule: InstallmentScheduleRow[];
+}
+export interface InstallmentsResponse {
+  items: InstallmentPlan[];
+  total: number;
+  summary: {
+    activePlans: number;
+    overduePlans: number;
+    overdueAmount: string;
+    outstandingAmount: string;
+  };
+}
+export interface EligibleSale {
+  id: string;
+  invoiceNo: string;
+  branchId: string;
+  branchName: string;
+  customerId: string | null;
+  customerName: string | null;
+  customerPhone: string | null;
+  totalAmount: string;
+  paidAmount: string;
+  dueAmount: string;
+  soldAt: string;
+  soldDate: string;
 }
 
 export interface CustomerGroup {

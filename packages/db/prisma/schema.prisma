@@ -129,6 +129,8 @@ model Tenant {
   dayClosings               DayClosing[]
   quotations                Quotation[]
   quotationItems            QuotationItem[]
+  installmentPlans          InstallmentPlan[]
+  installmentSchedules      InstallmentSchedule[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -221,6 +223,7 @@ model Membership {
   attendanceMarked  Attendance[]       @relation("AttendanceMarkedBy")
   dayClosingsClosed DayClosing[]       @relation("DayClosingClosedBy")
   quotationsCreated Quotation[]        @relation("QuotationCreatedBy")
+  installmentPlansCreated InstallmentPlan[] @relation("InstallmentPlanCreatedBy")
   employeeRecord    Employee?
 
   @@unique([tenantId, userId])
@@ -263,6 +266,7 @@ model Branch {
   warrantyClaims         WarrantyClaim[]
   dayClosings            DayClosing[]
   quotations             Quotation[]
+  installmentPlans       InstallmentPlan[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -854,6 +858,7 @@ model Customer {
   warrantyClaims  WarrantyClaim[]
   dueReminderLogs DueReminderLog[]
   quotations      Quotation[]
+  installmentPlans InstallmentPlan[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -955,6 +960,7 @@ model Sale {
   invoice                Invoice?
   returns                SaleReturn[]
   convertedFromQuotation Quotation?   @relation("QuotationConvertedSale")
+  installmentPlans       InstallmentPlan[]
 
   @@unique([tenantId, invoiceNo])
   @@unique([tenantId, idempotencyKey])
@@ -1121,6 +1127,81 @@ model QuotationItem {
 
   @@index([tenantId, quotationId])
   @@index([tenantId, productId])
+}
+
+enum InstallmentPlanStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+/// Stored schedule status. OVERDUE is computed at read time from dueDate
+/// vs the Dhaka business date, never stored (it would go stale).
+enum InstallmentScheduleStatus {
+  PENDING
+  PARTIAL
+  PAID
+}
+
+/// Kisti plan over a sale's outstanding due. Tracking only: money moves
+/// exclusively through Payment rows (targeted due collection on the sale),
+/// so accounting/day-closing/loyalty see each taka exactly once.
+/// totalAmount/downPaymentAmount snapshot the sale at plan creation;
+/// financedAmount = sale due then, split across schedule rows.
+model InstallmentPlan {
+  id                    String                @id @default(cuid())
+  tenantId              String
+  branchId              String
+  saleId                String
+  customerId            String
+  status                InstallmentPlanStatus @default(ACTIVE)
+  totalAmount           Decimal               @db.Decimal(14, 2)
+  downPaymentAmount     Decimal               @default(0) @db.Decimal(14, 2)
+  financedAmount        Decimal               @db.Decimal(14, 2)
+  months                Int
+  /// Regular monthly amount (last row may carry the poisha remainder).
+  monthlyAmount         Decimal               @db.Decimal(14, 2)
+  /// First installment due date (Dhaka calendar date, UTC midnight).
+  startDate             DateTime              @db.Date
+  note                  String?
+  createdByMembershipId String?
+  completedAt           DateTime?
+  cancelledAt           DateTime?
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  tenant    Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch    Branch                @relation(fields: [branchId], references: [id])
+  sale      Sale                  @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  customer  Customer              @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  createdBy Membership?           @relation("InstallmentPlanCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+  schedule  InstallmentSchedule[]
+
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, customerId])
+  @@index([tenantId, saleId])
+  @@index([tenantId, branchId, status])
+}
+
+model InstallmentSchedule {
+  id         String                    @id @default(cuid())
+  tenantId   String
+  planId     String
+  sequence   Int
+  dueDate    DateTime                  @db.Date
+  amount     Decimal                   @db.Decimal(14, 2)
+  paidAmount Decimal                   @default(0) @db.Decimal(14, 2)
+  status     InstallmentScheduleStatus @default(PENDING)
+  paidAt     DateTime?
+  createdAt  DateTime                  @default(now())
+  updatedAt  DateTime                  @updatedAt
+
+  tenant Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plan   InstallmentPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@unique([planId, sequence])
+  @@index([tenantId, planId])
+  @@index([tenantId, dueDate, status])
 }
 
 model Purchase {
