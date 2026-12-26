@@ -19,6 +19,7 @@ import type {
   UpdateCustomerDto,
   UpdateCustomerGroupDto,
 } from './sales.dto';
+import { roundPoints } from '@shopmaster/shared';
 import { dec, poishaOf, serializeSale } from './sales.service';
 
 /**
@@ -220,8 +221,10 @@ export class CustomersService {
     if (amount <= 0) throw new BadRequestException('Amount must be positive');
 
     const allocations = await this.prisma.db.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<{ currentBalance: string; name: string }[]>`
-        SELECT "currentBalance"::text AS "currentBalance", "name" FROM "Customer"
+      const rows = await tx.$queryRaw<
+        { currentBalance: string; name: string; loyaltyPoints: string }[]
+      >`
+        SELECT "currentBalance"::text AS "currentBalance", "name", "loyaltyPoints"::text AS "loyaltyPoints" FROM "Customer"
         WHERE "id" = ${customerId} AND "tenantId" = ${user.tenantId} AND "deletedAt" IS NULL
         FOR UPDATE`;
       const row = rows[0];
@@ -258,23 +261,67 @@ export class CustomersService {
           dueAmount: { gt: 0 },
         },
         orderBy: { soldAt: 'asc' },
-        select: { id: true, invoiceNo: true, paidAmount: true, dueAmount: true },
+        select: {
+          id: true,
+          invoiceNo: true,
+          paidAmount: true,
+          dueAmount: true,
+          totalAmount: true,
+          returnedAmount: true,
+          loyaltyPointsEarned: true,
+          loyaltyPointsPotential: true,
+          loyaltyEarnPaidBasisPoisha: true,
+        },
       });
       let left = amount;
-      const allocated: { saleId: string; invoiceNo: string; amount: string }[] = [];
+      let loyaltyAwardedTotal = 0;
+      const allocated: {
+        saleId: string;
+        invoiceNo: string;
+        amount: string;
+        loyaltyPointsAwarded: number;
+      }[] = [];
       for (const sale of dueSales) {
         if (left <= 0) break;
         const applied = Math.min(left, poishaOf(sale.dueAmount));
         const dueAfter = poishaOf(sale.dueAmount) - applied;
         const paidAfter = poishaOf(sale.paidAmount) + applied;
+        // Retroactive loyalty: award incremental points for the newly-paid
+        // proportion, capped at the sale-time potential snapshot. Legacy
+        // sales without a snapshot derive potential from earned/paid basis
+        // when possible; otherwise no award (never guess rates).
+        const totalPoisha = poishaOf(sale.totalAmount);
+        const alreadyAwarded = Number(sale.loyaltyPointsEarned ?? 0);
+        let potential =
+          sale.loyaltyPointsPotential == null ? null : Number(sale.loyaltyPointsPotential);
+        if (potential == null && alreadyAwarded > 0 && poishaOf(sale.paidAmount) > 0 && totalPoisha > 0) {
+          potential = roundPoints((alreadyAwarded * totalPoisha) / poishaOf(sale.paidAmount));
+        }
+        let award = 0;
+        if (potential != null && potential > 0 && totalPoisha > 0) {
+          const returnedPoisha = poishaOf(sale.returnedAmount);
+          const earnablePaid = Math.min(paidAfter, Math.max(0, totalPoisha - returnedPoisha));
+          const target = roundPoints((potential * earnablePaid) / totalPoisha);
+          award = Math.max(0, roundPoints(target - alreadyAwarded));
+        }
         await tx.sale.update({
           where: { id: sale.id },
           data: {
             paidAmount: dec(paidAfter),
             dueAmount: dec(dueAfter),
             paymentStatus: dueAfter === 0 ? 'PAID' : 'PARTIALLY_PAID',
+            ...(award > 0
+              ? {
+                  loyaltyPointsEarned: roundPoints(alreadyAwarded + award),
+                  loyaltyEarnPaidBasisPoisha: paidAfter,
+                  ...(sale.loyaltyPointsPotential == null && potential != null
+                    ? { loyaltyPointsPotential: potential }
+                    : {}),
+                }
+              : {}),
           },
         });
+        loyaltyAwardedTotal = roundPoints(loyaltyAwardedTotal + award);
         await tx.invoice.updateMany({
           where: { saleId: sale.id, tenantId: user.tenantId },
           data: {
@@ -283,12 +330,22 @@ export class CustomersService {
             status: dueAfter === 0 ? 'PAID' : 'ISSUED',
           },
         });
-        allocated.push({ saleId: sale.id, invoiceNo: sale.invoiceNo, amount: dec(applied) });
+        allocated.push({
+          saleId: sale.id,
+          invoiceNo: sale.invoiceNo,
+          amount: dec(applied),
+          loyaltyPointsAwarded: award,
+        });
         left -= applied;
       }
       await tx.customer.update({
         where: { id: customerId },
-        data: { currentBalance: dec(balance - amount) },
+        data: {
+          currentBalance: dec(balance - amount),
+          ...(loyaltyAwardedTotal > 0
+            ? { loyaltyPoints: roundPoints(Number(row.loyaltyPoints) + loyaltyAwardedTotal) }
+            : {}),
+        },
       });
       await tx.auditLog.create({
         data: {
@@ -297,10 +354,10 @@ export class CustomersService {
           action: 'customer.due.collect',
           entityType: 'Customer',
           entityId: customerId,
-          metadata: { amount: dec(amount), method, paymentId: payment.id, allocated },
+          metadata: { amount: dec(amount), method, paymentId: payment.id, allocated, loyaltyPointsAwarded: loyaltyAwardedTotal },
         },
       });
-      return { allocated, paymentId: payment.id, customerName: row.name };
+      return { allocated, paymentId: payment.id, customerName: row.name, loyaltyAwardedTotal };
     });
 
     await this.notifications.notifyRolesSafe(user.tenantId, ['OWNER', 'ADMIN', 'MANAGER'], {
@@ -314,7 +371,11 @@ export class CustomersService {
       metadata: { amount: dec(amount), method, paymentId: allocations.paymentId },
     });
     const customer = await this.get(user, customerId);
-    return { customer, allocations: allocations.allocated };
+    return {
+      customer,
+      allocations: allocations.allocated,
+      loyaltyPointsAwarded: allocations.loyaltyAwardedTotal,
+    };
   }
 
   // ------------------------------------------------------------ CRM groups

@@ -604,7 +604,8 @@ export const api = {
   ) =>
     request<{
       customer: CustomerDetail;
-      allocations: { saleId: string; invoiceNo: string; amount: string }[];
+      allocations: { saleId: string; invoiceNo: string; amount: string; loyaltyPointsAwarded?: number }[];
+      loyaltyPointsAwarded?: number;
     }>(`/customers/${id}/payments`, { method: 'POST', body: JSON.stringify(input) }, true),
 
   // ------------------------------------- Phase 8 brands/variants/inventory

@@ -134,4 +134,53 @@ describeLocal('Category-wise loyalty earn (integration)', () => {
     const after = await http().get(`/api/v1/customers/${customerId}`).set(auth()).expect(200);
     expect(after.body.loyaltyPoints).toBe(0);
   });
+
+  it('awards retroactive points on due collection, no double, void claws all', async () => {
+    // ৳500 grocery, pay half now: earn 2.5 of potential 5.
+    const sale = await http()
+      .post('/api/v1/sales')
+      .set(auth())
+      .set('Idempotency-Key', `lc-partial-${stamp}`)
+      .send({
+        branchId,
+        customerId,
+        items: [{ productId: groceryId, quantity: 1 }],
+        payments: [
+          { method: 'CASH', amount: 250 },
+          { method: 'CREDIT', amount: 250 },
+        ],
+      })
+      .expect(201);
+    expect(sale.body.loyaltyPointsEarned).toBe(2.5);
+    expect(sale.body.loyaltyPointsPotential).toBe(5);
+    let customer = await http().get(`/api/v1/customers/${customerId}`).set(auth()).expect(200);
+    expect(customer.body.loyaltyPoints).toBe(2.5);
+
+    // Collect the rest: +2.5, total exactly 5.
+    const collect = await http()
+      .post(`/api/v1/customers/${customerId}/payments`)
+      .set(auth())
+      .send({ amount: 250, method: 'CASH' })
+      .expect(201);
+    expect(collect.body.loyaltyPointsAwarded).toBe(2.5);
+    customer = await http().get(`/api/v1/customers/${customerId}`).set(auth()).expect(200);
+    expect(customer.body.loyaltyPoints).toBe(5);
+    const saleAfter = await http().get(`/api/v1/sales/${sale.body.id}`).set(auth()).expect(200);
+    expect(saleAfter.body.loyaltyPointsEarned).toBe(5);
+    expect(saleAfter.body.paymentStatus).toBe('PAID');
+
+    // Collecting again is rejected (no balance) — no double award.
+    await http()
+      .post(`/api/v1/customers/${customerId}/payments`)
+      .set(auth())
+      .send({ amount: 250, method: 'CASH' })
+      .expect(422);
+    customer = await http().get(`/api/v1/customers/${customerId}`).set(auth()).expect(200);
+    expect(customer.body.loyaltyPoints).toBe(5);
+
+    // Void after full award claws back everything.
+    await http().post(`/api/v1/sales/${sale.body.id}/void`).set(auth()).send({}).expect(201);
+    customer = await http().get(`/api/v1/customers/${customerId}`).set(auth()).expect(200);
+    expect(customer.body.loyaltyPoints).toBe(0);
+  });
 });

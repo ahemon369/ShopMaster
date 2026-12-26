@@ -902,6 +902,12 @@ model Sale {
   /// Loyalty: points earned (on paid amount) / redeemed on this sale.
   /// loyaltyDiscountAmount is included inside discountAmount.
   loyaltyPointsEarned    Decimal       @default(0) @db.Decimal(12, 2)
+  /// Snapshot of full category earn if sale were fully paid (rates at sale
+  /// time). Due collections award incrementally up to this potential.
+  /// Null for sales created before this snapshot existed.
+  loyaltyPointsPotential Decimal?      @db.Decimal(12, 2)
+  /// Cumulative paid poisha already counted toward loyalty earn.
+  loyaltyEarnPaidBasisPoisha Int       @default(0)
   loyaltyPointsRedeemed  Decimal       @default(0) @db.Decimal(12, 2)
   loyaltyDiscountAmount  Decimal       @default(0) @db.Decimal(14, 2)
   /// Coupon applied at checkout: FK + code snapshot (survives coupon

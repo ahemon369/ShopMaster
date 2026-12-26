@@ -92,6 +92,8 @@ export function serializeSale(sale: any) {
   out.taxRatePercent = Number(sale.taxRatePercent ?? 0);
   out.loyaltyPointsEarned = Number(sale.loyaltyPointsEarned ?? 0);
   out.loyaltyPointsRedeemed = Number(sale.loyaltyPointsRedeemed ?? 0);
+  out.loyaltyPointsPotential =
+    sale.loyaltyPointsPotential == null ? null : Number(sale.loyaltyPointsPotential);
   if (Array.isArray(sale.items)) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     out.items = sale.items.map((item: any) => ({
@@ -646,21 +648,27 @@ export class SalesService {
     const paymentStatus = due === 0 ? 'PAID' : paid > 0 ? 'PARTIALLY_PAID' : 'UNPAID';
     // Category-wise earn on net line amounts, scaled by invoice discounts
     // and paid proportion (unpaid portion earns nothing).
-    const loyaltyScale =
-      afterLineDiscount > 0 && total > 0
-        ? Math.max(0, (afterLineDiscount - (coupon?.discountPoisha ?? 0) - invoiceDiscount - loyalty.discountPoisha) / afterLineDiscount) *
-          (paid / total)
+    const loyaltyDiscountScale =
+      afterLineDiscount > 0
+        ? Math.max(
+            0,
+            (afterLineDiscount - (coupon?.discountPoisha ?? 0) - invoiceDiscount - loyalty.discountPoisha) /
+              afterLineDiscount,
+          )
         : 0;
-    const loyaltyEarned = customer
-      ? loyaltyEarnCategory(
-          lines.map((l) => ({
-            categoryName: l.product.category?.name ?? null,
-            amountPoisha: l.lineTotalPoisha,
-          })),
-          loyaltyScale,
-          settings,
-        )
+    const loyaltyLines = lines.map((l) => ({
+      categoryName: l.product.category?.name ?? null,
+      amountPoisha: l.lineTotalPoisha,
+    }));
+    // Snapshot full earn potential (rates at sale time); due collections
+    // later award the unpaid proportion incrementally up to this cap.
+    const loyaltyPotential = customer
+      ? loyaltyEarnCategory(loyaltyLines, loyaltyDiscountScale, settings)
       : 0;
+    const loyaltyEarned =
+      customer && total > 0
+        ? loyaltyEarnCategory(loyaltyLines, loyaltyDiscountScale * (paid / total), settings)
+        : 0;
 
     // Aggregate tracked stock need per (product, variant) identity
     // (branch-specific). A variant line deducts ONLY the variant row; a
@@ -870,6 +878,8 @@ export class SalesService {
             dueAmount: dec(due),
             changeAmount: dec(change),
             loyaltyPointsEarned: loyaltyEarned,
+            loyaltyPointsPotential: loyaltyPotential,
+            loyaltyEarnPaidBasisPoisha: paid,
             loyaltyPointsRedeemed: loyalty.points,
             loyaltyDiscountAmount: dec(loyalty.discountPoisha),
             couponId: coupon?.id ?? null,

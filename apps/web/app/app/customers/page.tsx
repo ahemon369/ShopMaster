@@ -122,6 +122,9 @@ export default function CustomersPage() {
         `Collected from ${res.customer.name}. Balance now ${taka(res.customer.currentBalance)}` +
           (res.allocations.length
             ? ` (applied to ${res.allocations.map((a) => a.invoiceNo).join(', ')})`
+            : '') +
+          (res.loyaltyPointsAwarded
+            ? ` · +${res.loyaltyPointsAwarded} loyalty points`
             : ''),
       );
       invalidate();
