@@ -3,6 +3,8 @@
 import { formatBDT, formatPoints } from '@shopmaster/shared';
 import { Printer, X } from 'lucide-react';
 import { useState } from 'react';
+import QRCode from 'react-qr-code';
+import { useLang } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import type { SaleDetail } from '@/lib/api';
 
@@ -11,6 +13,36 @@ export type ReceiptFormat = '58mm' | '80mm' | 'A4';
 /** Taka string ("1234.50") -> ৳ lakh-grouped display via shared poisha helper. */
 export function taka(value: string | number): string {
   return formatBDT(Math.round(Number(value) * 100));
+}
+
+/** Plain-text invoice summary encoded in the receipt QR (phone-scannable,
+ * no sensitive data, no URL). */
+export function invoiceQrPayload(sale: SaleDetail): string {
+  const lines = [
+    sale.business.name,
+    `Invoice: ${sale.invoiceNo}`,
+    `Date: ${new Date(sale.soldAt).toLocaleString('en-GB')}`,
+    `Total: ${taka(sale.totalAmount)}`,
+    `Paid: ${taka(sale.paidAmount)}`,
+  ];
+  if (Number(sale.dueAmount) > 0) lines.push(`Due: ${taka(sale.dueAmount)}`);
+  return lines.join('\n');
+}
+
+function InvoiceQr({ sale, sizeMm }: { sale: SaleDetail; sizeMm: number }) {
+  const { t } = useLang();
+  return (
+    <div className="flex flex-col items-center gap-1 pt-2">
+      <QRCode
+        value={invoiceQrPayload(sale)}
+        size={160}
+        style={{ width: `${sizeMm}mm`, height: `${sizeMm}mm` }}
+        aria-label={`Invoice QR ${sale.invoiceNo}`}
+        role="img"
+      />
+      <p className="text-center text-[9px]">{t('receipt.scanQr')}</p>
+    </div>
+  );
 }
 
 function businessAddress(sale: SaleDetail): string {
@@ -99,6 +131,7 @@ function ThermalReceipt({ sale, widthMm }: { sale: SaleDetail; widthMm: 58 | 80 
         <Row label="Loyalty points earned" value={`${formatPoints(sale.loyaltyPointsEarned ?? 0)} pts`} />
       ) : null}
       <p>{line}</p>
+      <InvoiceQr sale={sale} sizeMm={widthMm === 58 ? 20 : 24} />
       <p className="text-center">{b.settings.receiptFooter || 'Thank you!'}</p>
       <p className="text-center">Powered by ShopMaster</p>
     </div>
@@ -204,7 +237,8 @@ function A4Invoice({ sale }: { sale: SaleDetail }) {
           </p>
         ) : null}
       </div>
-      <p className="pt-8 text-center text-neutral-600">
+      <InvoiceQr sale={sale} sizeMm={28} />
+      <p className="pt-4 text-center text-neutral-600">
         {b.settings.receiptFooter || 'Thank you for your business!'}
       </p>
     </div>

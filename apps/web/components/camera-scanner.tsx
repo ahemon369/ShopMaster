@@ -53,7 +53,7 @@ export function CameraScannerModal({
 
     async function start() {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setError('No camera access in this browser. Type the barcode below instead.');
+        setError('No camera access in this browser. Type the code below instead.');
         return;
       }
       const video = videoRef.current;
@@ -63,9 +63,19 @@ export function CameraScannerModal({
       if (!Detector) {
         // ZXing fallback (desktop Chrome, iOS Safari): opens camera itself.
         try {
-          const { BrowserMultiFormatReader } = await import('@zxing/browser');
+          const { BrowserMultiFormatReader, BarcodeFormat } = await import('@zxing/browser');
           if (cancelled) return;
           const reader = new BrowserMultiFormatReader();
+          // Explicit formats incl. QR (default would also cover it).
+          reader.possibleFormats = [
+            BarcodeFormat.EAN_13,
+            BarcodeFormat.EAN_8,
+            BarcodeFormat.UPC_A,
+            BarcodeFormat.UPC_E,
+            BarcodeFormat.CODE_128,
+            BarcodeFormat.CODE_39,
+            BarcodeFormat.QR_CODE,
+          ];
           const controls = await reader.decodeFromConstraints(
             { video: { facingMode: 'environment' }, audio: false },
             video,
@@ -79,7 +89,7 @@ export function CameraScannerModal({
         } catch {
           if (!cancelled) {
             setError(
-              'Camera permission denied or no camera found. Allow camera access in the browser, or type the barcode below.',
+              'Camera permission denied or no camera found. Allow camera access in the browser, or type the code below.',
             );
           }
         }
@@ -94,7 +104,7 @@ export function CameraScannerModal({
       } catch {
         if (!cancelled) {
           setError(
-            'Camera permission denied or no camera found. Allow camera access in the browser, or type the barcode below.',
+            'Camera permission denied or no camera found. Allow camera access in the browser, or type the code below.',
           );
         }
         return;
@@ -136,12 +146,12 @@ export function CameraScannerModal({
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Scan barcode with camera"
+      aria-label="Scan barcode or QR code with camera"
     >
       <div className="w-full max-w-md rounded-xl bg-background p-4 shadow-xl">
         <div className="mb-3 flex items-center gap-2">
           <p className="mr-auto flex items-center gap-2 font-semibold">
-            <Camera className="h-4 w-4" aria-hidden /> Scan barcode
+            <Camera className="h-4 w-4" aria-hidden /> Scan barcode / QR
           </p>
           <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close scanner">
             <X className="h-4 w-4" aria-hidden />
@@ -160,7 +170,7 @@ export function CameraScannerModal({
               aria-hidden
             />
             <p className="absolute inset-x-0 bottom-2 text-center text-xs text-white">
-              Point the camera at the barcode
+              Point the camera at the barcode or QR code
             </p>
           </div>
         )}
@@ -176,7 +186,7 @@ export function CameraScannerModal({
           <Input
             value={manual}
             onChange={(e) => setManual(e.target.value)}
-            placeholder="Or type barcode / SKU…"
+            placeholder="Or type barcode / QR code / SKU…"
             aria-label="Type barcode manually"
           />
           <Button type="submit" disabled={!manual.trim()}>

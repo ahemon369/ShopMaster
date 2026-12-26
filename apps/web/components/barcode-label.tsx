@@ -4,6 +4,8 @@ import { formatBDT } from '@shopmaster/shared';
 import JsBarcode from 'jsbarcode';
 import { Printer, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import QRCode from 'react-qr-code';
+import { useLang } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -48,8 +50,24 @@ export function BarcodeSvg({ value, height = 36 }: { value: string; height?: num
   return <svg ref={ref} role="img" aria-label={`Barcode ${value}`} className="max-w-full" />;
 }
 
+/** QR code as inline SVG encoding the same barcode/SKU value. */
+export function QrSvg({ value, sizeMm = 14 }: { value: string; sizeMm?: number }) {
+  return (
+    <QRCode
+      value={value}
+      size={128}
+      style={{ width: `${sizeMm}mm`, height: `${sizeMm}mm` }}
+      aria-label={`QR code ${value}`}
+      role="img"
+    />
+  );
+}
+
+export type LabelFormat = 'barcode' | 'qr';
+const FORMAT_KEY = 'shopmaster.labelFormat';
+
 /**
- * Barcode label printing: pick copies + label size, print a sheet/roll of
+ * Barcode/QR label printing: pick copies + label size, print a sheet/roll of
  * labels (shop name optional, product name, price, Code128 barcode).
  * Printing uses #label-print + @media print CSS in globals.css.
  */
@@ -62,7 +80,24 @@ export function LabelPrintModal({
   shopName?: string;
   onClose: () => void;
 }) {
+  const { t } = useLang();
   const [copies, setCopies] = useState('12');
+  const [format, setFormat] = useState<LabelFormat>('barcode');
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(FORMAT_KEY) === 'qr') setFormat('qr');
+    } catch {
+      // storage unavailable — default barcode
+    }
+  }, []);
+  function chooseFormat(next: LabelFormat) {
+    setFormat(next);
+    try {
+      window.localStorage.setItem(FORMAT_KEY, next);
+    } catch {
+      // ignore
+    }
+  }
   const [sizeId, setSizeId] = useState<(typeof SIZES)[number]['id']>('50x30');
   const [showPrice, setShowPrice] = useState(true);
   const [showShop, setShowShop] = useState(true);
@@ -75,13 +110,15 @@ export function LabelPrintModal({
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={`Print barcode labels for ${product.name}`}
+      aria-label={`Print labels for ${product.name}`}
     >
       <div className="w-full max-w-3xl rounded-xl bg-background p-4 shadow-xl">
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <p className="mr-auto font-semibold">Barcode labels — {product.name}</p>
+          <p className="mr-auto font-semibold">
+            {t('label.title')} — {product.name}
+          </p>
           <Button size="sm" onClick={() => window.print()} disabled={!value}>
-            <Printer className="mr-1 h-4 w-4" aria-hidden /> Print labels
+            <Printer className="mr-1 h-4 w-4" aria-hidden /> {t('label.print')}
           </Button>
           <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close label printing">
             <X className="h-4 w-4" aria-hidden />
@@ -90,14 +127,13 @@ export function LabelPrintModal({
 
         {!value ? (
           <p className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-            This product has no barcode or SKU yet. Edit the product and add a SKU/barcode first,
-            then print labels.
+{t('label.noCode')}
           </p>
         ) : (
           <>
             <div className="mb-3 flex flex-wrap items-end gap-3">
               <div className="space-y-1">
-                <Label htmlFor="label-copies">Copies</Label>
+                <Label htmlFor="label-copies">{t('label.copies')}</Label>
                 <Input
                   id="label-copies"
                   type="number"
@@ -109,7 +145,7 @@ export function LabelPrintModal({
                 />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="label-size">Label size</Label>
+                <Label htmlFor="label-size">{t('label.size')}</Label>
                 <select
                   id="label-size"
                   value={sizeId}
@@ -123,13 +159,25 @@ export function LabelPrintModal({
                   ))}
                 </select>
               </div>
+              <div className="space-y-1">
+                <Label htmlFor="label-format">{t('label.format')}</Label>
+                <select
+                  id="label-format"
+                  value={format}
+                  onChange={(e) => chooseFormat(e.target.value as LabelFormat)}
+                  className="flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm"
+                >
+                  <option value="barcode">{t('label.barcode')}</option>
+                  <option value="qr">{t('label.qr')}</option>
+                </select>
+              </div>
               <label className="flex items-center gap-2 pb-2 text-sm">
                 <input
                   type="checkbox"
                   checked={showPrice}
                   onChange={(e) => setShowPrice(e.target.checked)}
                 />
-                Show price
+                {t('label.showPrice')}
               </label>
               <label className="flex items-center gap-2 pb-2 text-sm">
                 <input
@@ -137,12 +185,11 @@ export function LabelPrintModal({
                   checked={showShop}
                   onChange={(e) => setShowShop(e.target.checked)}
                 />
-                Show shop name
+                {t('label.showShop')}
               </label>
             </div>
             <p className="mb-2 text-xs text-muted-foreground">
-              Tip: in the print dialog choose your label printer and set paper to the label size,
-              margins “None”. On A4, labels print as a sheet you can cut.
+{t('label.tip')}
             </p>
             <div className="max-h-[65vh] overflow-y-auto rounded-lg border bg-neutral-200 p-3 dark:bg-neutral-800">
               <div id="label-print" className="flex flex-wrap gap-2">
@@ -158,7 +205,14 @@ export function LabelPrintModal({
                       </p>
                     ) : null}
                     <p className="w-full truncate text-[10px] leading-tight">{product.name}</p>
-                    <BarcodeSvg value={value} height={size.height <= 25 ? 26 : 34} />
+                    {format === 'qr' ? (
+                      <>
+                        <QrSvg value={value} sizeMm={size.height <= 25 ? 11 : 15} />
+                        <p className="w-full truncate text-[8px] leading-tight">{value}</p>
+                      </>
+                    ) : (
+                      <BarcodeSvg value={value} height={size.height <= 25 ? 26 : 34} />
+                    )}
                     {showPrice ? (
                       <p className="text-[11px] font-bold leading-tight">
                         {formatBDT(product.salePricePoisha)}
