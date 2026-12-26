@@ -128,6 +128,8 @@ model Tenant {
   coupons                   Coupon[]
   dayClosings               DayClosing[]
   quotations                Quotation[]
+  offerCampaigns            OfferCampaign[]
+  offerSendLogs             OfferSendLog[]
   quotationItems            QuotationItem[]
   installmentPlans          InstallmentPlan[]
   installmentSchedules      InstallmentSchedule[]
@@ -212,22 +214,24 @@ model Membership {
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
 
-  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role              Role               @relation(fields: [roleId], references: [id])
-  branches          MembershipBranch[]
-  salesAsCashier    Sale[]             @relation("SaleCashier")
-  purchasesCreated  Purchase[]         @relation("PurchaseCreatedBy")
-  paymentsCreated   Payment[]          @relation("PaymentCreatedBy")
-  expensesCreated   Expense[]          @relation("ExpenseCreatedBy")
-  incomeCreated     IncomeEntry[]      @relation("IncomeCreatedBy")
-  salaryCreated     SalaryPayment[]    @relation("SalaryCreatedBy")
-  attendanceMarked  Attendance[]       @relation("AttendanceMarkedBy")
-  dayClosingsClosed DayClosing[]       @relation("DayClosingClosedBy")
-  quotationsCreated Quotation[]        @relation("QuotationCreatedBy")
-  installmentPlansCreated InstallmentPlan[] @relation("InstallmentPlanCreatedBy")
-  challansCreated         DeliveryChallan[] @relation("ChallanCreatedBy")
-  employeeRecord    Employee?
+  tenant                  Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user                    User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role                    Role               @relation(fields: [roleId], references: [id])
+  branches                MembershipBranch[]
+  salesAsCashier          Sale[]             @relation("SaleCashier")
+  purchasesCreated        Purchase[]         @relation("PurchaseCreatedBy")
+  paymentsCreated         Payment[]          @relation("PaymentCreatedBy")
+  expensesCreated         Expense[]          @relation("ExpenseCreatedBy")
+  incomeCreated           IncomeEntry[]      @relation("IncomeCreatedBy")
+  salaryCreated           SalaryPayment[]    @relation("SalaryCreatedBy")
+  attendanceMarked        Attendance[]       @relation("AttendanceMarkedBy")
+  dayClosingsClosed       DayClosing[]       @relation("DayClosingClosedBy")
+  quotationsCreated       Quotation[]        @relation("QuotationCreatedBy")
+  offerCampaignsCreated   OfferCampaign[]    @relation("OfferCreatedBy")
+  offerSendsSent          OfferSendLog[]     @relation("OfferSentBy")
+  installmentPlansCreated InstallmentPlan[]  @relation("InstallmentPlanCreatedBy")
+  challansCreated         DeliveryChallan[]  @relation("ChallanCreatedBy")
+  employeeRecord          Employee?
 
   @@unique([tenantId, userId])
   @@index([tenantId, status])
@@ -857,15 +861,16 @@ model Customer {
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
-  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  group           CustomerGroup?   @relation(fields: [groupId], references: [id], onDelete: SetNull)
-  sales           Sale[]
-  payments        Payment[]
-  warrantyClaims  WarrantyClaim[]
-  dueReminderLogs DueReminderLog[]
-  quotations      Quotation[]
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  group            CustomerGroup?    @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  sales            Sale[]
+  payments         Payment[]
+  warrantyClaims   WarrantyClaim[]
+  dueReminderLogs  DueReminderLog[]
+  quotations       Quotation[]
   installmentPlans InstallmentPlan[]
   deliveryChallans DeliveryChallan[]
+  offerSendLogs    OfferSendLog[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -874,26 +879,26 @@ model Customer {
 }
 
 model Supplier {
-  id             String    @id @default(cuid())
-  tenantId       String
-  name           String
-  phone          String?
-  email          String?
-  address        String?
-  contactPerson  String?
+  id                  String    @id @default(cuid())
+  tenantId            String
+  name                String
+  phone               String?
+  email               String?
+  address             String?
+  contactPerson       String?
   /// Phase 9 supplier profile fields (Bangladesh trade documents).
-  tradeLicense   String?
-  tin            String?
-  openingBalance Decimal   @default(0) @db.Decimal(14, 2)
+  tradeLicense        String?
+  tin                 String?
+  openingBalance      Decimal   @default(0) @db.Decimal(14, 2)
   /// Payable: positive = shop owes the supplier; negative = advance paid.
-  currentBalance Decimal   @default(0) @db.Decimal(14, 2)
+  currentBalance      Decimal   @default(0) @db.Decimal(14, 2)
   /// Supplier payment schedule: date shop promised to pay this supplier.
   promisedPaymentDate DateTime? @db.Date
   promisedPaymentNote String?
-  isActive       Boolean   @default(true)
-  deletedAt      DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  isActive            Boolean   @default(true)
+  deletedAt           DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   purchases Purchase[]
@@ -960,16 +965,16 @@ model Sale {
   createdAt                  DateTime      @default(now())
   updatedAt                  DateTime      @updatedAt
 
-  tenant                 Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch                 Branch       @relation(fields: [branchId], references: [id])
-  customer               Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  cashier                Membership?  @relation("SaleCashier", fields: [cashierMembershipId], references: [id], onDelete: SetNull)
-  coupon                 Coupon?      @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  tenant                 Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch                 Branch            @relation(fields: [branchId], references: [id])
+  customer               Customer?         @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  cashier                Membership?       @relation("SaleCashier", fields: [cashierMembershipId], references: [id], onDelete: SetNull)
+  coupon                 Coupon?           @relation(fields: [couponId], references: [id], onDelete: SetNull)
   items                  SaleItem[]
   payments               Payment[]
   invoice                Invoice?
   returns                SaleReturn[]
-  convertedFromQuotation Quotation?   @relation("QuotationConvertedSale")
+  convertedFromQuotation Quotation?        @relation("QuotationConvertedSale")
   installmentPlans       InstallmentPlan[]
   deliveryChallans       DeliveryChallan[]
 
@@ -1056,8 +1061,9 @@ model Coupon {
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  sales  Sale[]
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sales          Sale[]
+  offerCampaigns OfferCampaign[]
 
   @@unique([tenantId, code])
   @@index([tenantId, active])
@@ -1215,7 +1221,6 @@ model InstallmentSchedule {
   @@index([tenantId, dueDate, status])
 }
 
-
 enum ChallanStatus {
   DRAFT
   DISPATCHED
@@ -1272,18 +1277,18 @@ model DeliveryChallan {
 }
 
 model DeliveryChallanItem {
-  id         String   @id @default(cuid())
-  tenantId   String
-  challanId  String
+  id        String   @id @default(cuid())
+  tenantId  String
+  challanId String
   /// Null = custom/free-text line (unlisted item, bundle, service).
-  productId  String?
-  variantId  String?
-  name       String
-  quantity   Decimal  @db.Decimal(14, 3)
+  productId String?
+  variantId String?
+  name      String
+  quantity  Decimal  @db.Decimal(14, 3)
   /// Display unit label snapshot (pcs/kg/box…), optional.
-  unitLabel  String?
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  unitLabel String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   challan DeliveryChallan @relation(fields: [challanId], references: [id], onDelete: Cascade)
@@ -2380,4 +2385,51 @@ model DueReminderLog {
 
   @@index([tenantId, customerId, createdAt])
   @@index([tenantId, createdAt])
+}
+
+/// Season/Eid offer campaign + WhatsApp broadcast (no SMS provider:
+/// sending is one-tap wa.me per customer, logged in OfferSendLog).
+/// Status is computed: DRAFT (unpublished or not started), ACTIVE
+/// (published inside startsAt..endsAt), ENDED (past endsAt).
+model OfferCampaign {
+  id                    String    @id @default(cuid())
+  tenantId              String
+  title                 String
+  /// Message template; placeholders {name} {shop} {offer} {coupon}.
+  message               String
+  discountText          String?
+  couponId              String?
+  startsAt              DateTime
+  endsAt                DateTime
+  isPublished           Boolean   @default(false)
+  createdByMembershipId String?
+  deletedAt             DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  coupon    Coupon?        @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  createdBy Membership?    @relation("OfferCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+  sendLogs  OfferSendLog[]
+
+  @@index([tenantId, isPublished, startsAt, endsAt])
+  @@index([tenantId, deletedAt])
+}
+
+model OfferSendLog {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  offerId            String
+  customerId         String
+  channel            String   @default("WHATSAPP")
+  sentByMembershipId String?
+  sentAt             DateTime @default(now())
+
+  tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  offer    OfferCampaign @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  customer Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  sentBy   Membership?   @relation("OfferSentBy", fields: [sentByMembershipId], references: [id], onDelete: SetNull)
+
+  @@unique([offerId, customerId])
+  @@index([tenantId, offerId])
 }

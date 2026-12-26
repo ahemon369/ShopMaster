@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell } from '@/components/app-shell';
+import { OfferBanner } from '@/components/offer-banner';
 import { CameraScannerModal } from '@/components/camera-scanner';
 import { ReceiptModal, taka } from '@/components/receipt';
 import { Button } from '@/components/ui/button';
@@ -921,6 +922,7 @@ export default function PosPage() {
   return (
     <AppShell>
       <div className="space-y-4">
+        <OfferBanner />
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="flex items-center gap-2 text-xl font-semibold">
             <ShoppingCart className="h-5 w-5" aria-hidden /> POS

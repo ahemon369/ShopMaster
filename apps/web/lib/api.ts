@@ -513,6 +513,22 @@ export const api = {
   updateCoupon: (id: string, input: Partial<CouponInput>) =>
     request<Coupon>(`/coupons/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
   deleteCoupon: (id: string) => request<{ ok: true }>(`/coupons/${id}`, { method: 'DELETE' }, true),
+  offers: () => request<{ items: OfferCampaign[] }>('/offers', { method: 'GET' }, true),
+  activeOffers: () =>
+    request<{ items: ActiveOffer[] }>('/offers/active', { method: 'GET' }, true),
+  createOffer: (input: OfferInput) =>
+    request<OfferCampaign>('/offers', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateOffer: (id: string, input: Partial<OfferInput>) =>
+    request<OfferCampaign>(`/offers/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  deleteOffer: (id: string) => request<{ ok: true }>(`/offers/${id}`, { method: 'DELETE' }, true),
+  offerAudience: (id: string, filter = 'all') =>
+    request<OfferAudience>(`/offers/${id}/audience?filter=${filter}`, { method: 'GET' }, true),
+  markOfferSent: (id: string, customerId: string) =>
+    request<{ ok: true; sentCount: number; alreadySent: boolean }>(
+      `/offers/${id}/sends`,
+      { method: 'POST', body: JSON.stringify({ customerId }) },
+      true,
+    ),
   validateCoupon: (code: string, subtotal: number) =>
     request<CouponValidation>(
       '/coupons/validate',
@@ -1952,6 +1968,29 @@ export interface CreateSaleInput {
   note?: string;
 }
 
+export interface OfferCampaign {
+  id: string; title: string; message: string; discountText: string | null;
+  couponId: string | null; couponCode: string | null;
+  startsAt: string; endsAt: string; isPublished: boolean;
+  status: 'DRAFT' | 'ACTIVE' | 'ENDED'; upcoming: boolean;
+  sentCount: number; audienceCount: number; createdAt: string; updatedAt: string;
+}
+export interface OfferInput {
+  title: string; message: string; discountText?: string; couponId?: string | null;
+  startsAt: string; endsAt: string; isPublished?: boolean;
+}
+export interface ActiveOffer {
+  id: string; title: string; discountText: string | null;
+  couponCode: string | null; endsAt: string;
+}
+export interface OfferAudienceItem {
+  id: string; name: string; phone: string | null; loyaltyPoints: number;
+  due: string; priceTier: string; sent: boolean; sentAt: string | null; message: string;
+}
+export interface OfferAudience {
+  offer: OfferCampaign; shopName: string; items: OfferAudienceItem[];
+  progress: { sent: number; total: number };
+}
 export interface Coupon {
   id: string;
   code: string;

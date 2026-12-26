@@ -107,6 +107,9 @@ export const TENANT_OWNED_MODELS = [
   // Delivery challans
   'DeliveryChallan',
   'DeliveryChallanItem',
+  // Season/Eid offers + broadcast
+  'OfferCampaign',
+  'OfferSendLog',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

@@ -38,6 +38,13 @@ import {
 import { InstallmentsService } from './installments.service';
 import { OfflinePosService } from './offline-pos.service';
 import {
+  CreateOfferDto,
+  MarkOfferSentDto,
+  OfferAudienceQueryDto,
+  UpdateOfferDto,
+} from './offers.dto';
+import { OffersService } from './offers.service';
+import {
   ConvertQuotationDto,
   CreateQuotationDto,
   ListQuotationsQueryDto,
@@ -427,6 +434,78 @@ export class QuotationsController {
   }
 }
 
+
+@ApiTags('offers')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller({ path: 'offers', version: '1' })
+export class OffersController {
+  constructor(private readonly offers: OffersService) {}
+
+  @Get()
+  @RequirePermissions('sale.view')
+  @ApiOperation({ summary: 'Offer campaigns (computed DRAFT/ACTIVE/ENDED status)' })
+  list(@CurrentUser() user: AuthenticatedUser) {
+    return this.offers.list(user);
+  }
+
+  @Get('active')
+  @RequirePermissions('sale.view')
+  @ApiOperation({ summary: 'Active offers for dashboard/POS banner' })
+  active(@CurrentUser() user: AuthenticatedUser) {
+    return this.offers.active(user);
+  }
+
+  @Post()
+  @RequirePermissions('tenant.settings.manage')
+  @ApiOperation({ summary: 'Create season/Eid offer campaign' })
+  create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateOfferDto) {
+    return this.offers.create(user, dto);
+  }
+
+  @Patch(':id')
+  @RequirePermissions('tenant.settings.manage')
+  @ApiOperation({ summary: 'Update offer / publish / unpublish' })
+  update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateOfferDto,
+  ) {
+    return this.offers.update(user, id, dto);
+  }
+
+  @Delete(':id')
+  @RequirePermissions('tenant.settings.manage')
+  @ApiOperation({ summary: 'Delete offer (soft)' })
+  remove(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.offers.remove(user, id);
+  }
+
+  @Get(':id/audience')
+  @RequirePermissions('sale.view')
+  @ApiOperation({
+    summary: 'Broadcast audience (filter all/loyalty/due/wholesale) with personalized message + sent flags',
+  })
+  audience(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Query() query: OfferAudienceQueryDto,
+  ) {
+    return this.offers.audience(user, query, id);
+  }
+
+  @Post(':id/sends')
+  @RequirePermissions('customer.manage')
+  @ApiOperation({ summary: 'Mark WhatsApp offer sent to a customer (idempotent log)' })
+  markSent(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: MarkOfferSentDto,
+  ) {
+    return this.offers.markSent(user, id, dto);
+  }
+}
+
 @ApiTags('installments')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -560,6 +639,7 @@ export class ChallansController {
     CustomerGroupsController,
     CouponsController,
     QuotationsController,
+    OffersController,
     InstallmentsController,
     ChallansController,
   ],
@@ -570,6 +650,7 @@ export class ChallansController {
     BranchAccessService,
     CouponsService,
     QuotationsService,
+    OffersService,
     InstallmentsService,
     ChallansService,
   ],

@@ -18,6 +18,7 @@ import {
 import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { AppShell } from '@/components/app-shell';
+import { OfferBanner } from '@/components/offer-banner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api, type DashboardParams, type DashboardPreset } from '@/lib/api';
@@ -277,6 +278,7 @@ export default function DashboardPage() {
 
   return (
     <AppShell>
+      <div className="mb-4"><OfferBanner /></div>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">{t('dash.title')}</h1>
