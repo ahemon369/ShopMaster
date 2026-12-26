@@ -170,6 +170,24 @@ export class CustomersController {
     return this.customers.list(user, query);
   }
 
+  @Get('due-reminders')
+  @RequirePermissions('customer.view')
+  @ApiOperation({ summary: 'Baki due reminders: customers with due, oldest-due first (?filter=7|30)' })
+  dueReminders(@CurrentUser() user: AuthenticatedUser, @Query('filter') filter?: string) {
+    return this.customers.dueReminders(user, filter);
+  }
+
+  @Post(':id/due-reminders')
+  @RequirePermissions('customer.manage')
+  @ApiOperation({ summary: 'Mark baki reminder sent (WhatsApp etc), logs amount snapshot' })
+  markReminded(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() body: { channel?: string },
+  ) {
+    return this.customers.markReminded(user, id, body?.channel);
+  }
+
   @Post()
   @RequirePermissions('customer.manage')
   @ApiOperation({ summary: 'Create customer (phone unique per business)' })

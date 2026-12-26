@@ -607,6 +607,18 @@ export const api = {
       allocations: { saleId: string; invoiceNo: string; amount: string; loyaltyPointsAwarded?: number }[];
       loyaltyPointsAwarded?: number;
     }>(`/customers/${id}/payments`, { method: 'POST', body: JSON.stringify(input) }, true),
+  dueReminders: (filter?: string) =>
+    request<DueRemindersResponse>(
+      `/customers/due-reminders${filter ? `?filter=${filter}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  markDueReminded: (id: string) =>
+    request<{ id: string }>(
+      `/customers/${id}/due-reminders`,
+      { method: 'POST', body: JSON.stringify({ channel: 'WHATSAPP' }) },
+      true,
+    ),
 
   // ------------------------------------- Phase 8 brands/variants/inventory
   brands: () => request<Brand[]>('/brands', { method: 'GET' }, true),
@@ -1994,6 +2006,23 @@ export interface CreateCustomerInput {
   groupId?: string;
   creditLimit?: number;
   openingBalance?: number;
+}
+export interface DueReminderItem {
+  customerId: string;
+  name: string;
+  phone: string | null;
+  dueAmount: string;
+  oldestInvoiceNo: string | null;
+  oldestInvoiceDate: string;
+  ageDays: number;
+  lastPaymentDate: string | null;
+  reminderCount: number;
+  lastRemindedAt: string | null;
+}
+export interface DueRemindersResponse {
+  shopName: string;
+  summary: { totalDue: string; customersWithDue: number; due30Plus: string; customers30Plus: number };
+  items: DueReminderItem[];
 }
 export interface Customer {
   id: string;

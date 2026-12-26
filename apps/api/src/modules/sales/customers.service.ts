@@ -6,7 +6,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
-import { assertValidDhakaDate, dhakaDateOnly, dhakaDateString } from '../../common/dhaka-date';
+import { assertValidDhakaDate, dhakaAgeDays, dhakaDateOnly, dhakaDateString } from '../../common/dhaka-date';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import type { CustomerGroup } from '@shopmaster/db';
 import { NotificationService } from '../notifications/notifications.module';
@@ -636,5 +636,114 @@ export class CustomersService {
       currentBalance: dec(current),
       reconciles: running === current,
     };
+  }
+
+  /** Baki due reminders: customers with due, oldest-due first. */
+  async dueReminders(user: AuthenticatedUser, filter?: string) {
+    const minAge = filter === '30' ? 30 : filter === '7' ? 7 : 0;
+    const db = this.tenant(user);
+    const [customers, tenant] = await Promise.all([
+      db.customer.findMany({
+        where: { deletedAt: null, currentBalance: { gt: 0 } },
+        select: { id: true, name: true, phone: true, currentBalance: true, createdAt: true },
+        orderBy: { currentBalance: 'desc' },
+        take: 500,
+      }),
+      this.prisma.db.tenant.findUnique({ where: { id: user.tenantId }, select: { name: true } }),
+    ]);
+    const ids = customers.map((c) => c.id);
+    const [dueSales, lastPayments, reminderAgg] = ids.length
+      ? await Promise.all([
+          db.sale.findMany({
+            where: { customerId: { in: ids }, dueAmount: { gt: 0 }, deletedAt: null, status: { not: 'CANCELLED' } },
+            select: { customerId: true, invoiceNo: true, soldAt: true, dueAmount: true },
+            orderBy: { soldAt: 'asc' },
+          }),
+          db.payment.groupBy({
+            by: ['customerId'],
+            where: { customerId: { in: ids }, direction: 'IN' },
+            _max: { paidAt: true },
+          }),
+          db.dueReminderLog.groupBy({
+            by: ['customerId'],
+            where: { customerId: { in: ids } },
+            _count: { _all: true },
+            _max: { createdAt: true },
+          }),
+        ])
+      : [[], [], []];
+    const oldest = new Map<string, (typeof dueSales)[number]>();
+    for (const sale of dueSales) {
+      if (sale.customerId && !oldest.has(sale.customerId)) oldest.set(sale.customerId, sale);
+    }
+    const lastPay = new Map(lastPayments.map((r) => [r.customerId, r._max.paidAt]));
+    const reminders = new Map(reminderAgg.map((r) => [r.customerId, r]));
+    const now = new Date();
+    const all = customers
+      .map((c) => {
+        const sale = oldest.get(c.id);
+        const oldestAt = sale?.soldAt ?? c.createdAt;
+        const rem = reminders.get(c.id);
+        return {
+          customerId: c.id,
+          name: c.name,
+          phone: c.phone,
+          dueAmount: dec(poishaOf(c.currentBalance)),
+          oldestInvoiceNo: sale?.invoiceNo ?? null,
+          oldestInvoiceDate: dhakaDateString(oldestAt),
+          ageDays: dhakaAgeDays(oldestAt, now),
+          lastPaymentDate: lastPay.get(c.id) ? dhakaDateString(lastPay.get(c.id) as Date) : null,
+          reminderCount: rem?._count._all ?? 0,
+          lastRemindedAt: rem?._max.createdAt ? rem._max.createdAt.toISOString() : null,
+        };
+      })
+      .sort((a, b) => b.ageDays - a.ageDays || Number(b.dueAmount) - Number(a.dueAmount));
+    const sum = (rows: typeof all) => dec(rows.reduce((acc, r) => acc + poishaOf(r.dueAmount), 0));
+    return {
+      shopName: tenant?.name ?? '',
+      summary: {
+        totalDue: sum(all),
+        customersWithDue: all.length,
+        due30Plus: sum(all.filter((r) => r.ageDays >= 30)),
+        customers30Plus: all.filter((r) => r.ageDays >= 30).length,
+      },
+      items: all.filter((r) => r.ageDays >= minAge),
+    };
+  }
+
+  async markReminded(user: AuthenticatedUser, customerId: string, channel?: string) {
+    const db = this.tenant(user);
+    const customer = await db.customer.findFirst({
+      where: { id: customerId, deletedAt: null },
+      select: { id: true, name: true, currentBalance: true },
+    });
+    if (!customer) throw new NotFoundException('Customer not found');
+    if (poishaOf(customer.currentBalance) <= 0) {
+      throw new UnprocessableEntityException('Customer has no outstanding due');
+    }
+    const oldest = await db.sale.findFirst({
+      where: { customerId, dueAmount: { gt: 0 }, deletedAt: null, status: { not: 'CANCELLED' } },
+      orderBy: { soldAt: 'asc' },
+      select: { invoiceNo: true },
+    });
+    const log = await db.dueReminderLog.create({
+      data: {
+        tenantId: user.tenantId,
+        customerId,
+        channel: (channel ?? 'WHATSAPP').toUpperCase().slice(0, 20),
+        amountSnapshot: dec(poishaOf(customer.currentBalance)),
+        oldestInvoiceNo: oldest?.invoiceNo ?? null,
+        sentByUserId: user.userId,
+      },
+    });
+    await this.prisma.audit({
+      tenantId: user.tenantId,
+      actorUserId: user.userId,
+      action: 'customer.due.reminder',
+      entityType: 'Customer',
+      entityId: customerId,
+      metadata: { channel: log.channel, amount: dec(poishaOf(customer.currentBalance)) },
+    });
+    return { id: log.id, customerId, channel: log.channel, createdAt: log.createdAt.toISOString() };
   }
 }

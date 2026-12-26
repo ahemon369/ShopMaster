@@ -94,6 +94,8 @@ export const TENANT_OWNED_MODELS = [
   // Restaurant split billing + reservations
   'RestaurantBillSplitShare',
   'RestaurantReservation',
+  // Baki due reminders
+  'DueReminderLog',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

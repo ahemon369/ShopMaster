@@ -89,6 +89,7 @@ model Tenant {
   warehouses         Warehouse[]
   warehouseStocks    WarehouseStock[]
   customers          Customer[]
+  dueReminderLogs    DueReminderLog[]
   suppliers          Supplier[]
   sales              Sale[]
   saleItems          SaleItem[]
@@ -836,6 +837,7 @@ model Customer {
   sales    Sale[]
   payments Payment[]
   warrantyClaims WarrantyClaim[]
+  dueReminderLogs DueReminderLog[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -2053,4 +2055,22 @@ model RestaurantReservation {
 
   @@index([tenantId, branchId, reservedAt])
   @@index([tenantId, tableId, status, reservedAt])
+}
+
+/// Baki due reminder log: one row per reminder sent/marked (WhatsApp etc).
+model DueReminderLog {
+  id              String   @id @default(cuid())
+  tenantId        String
+  customerId      String
+  channel         String   @default("WHATSAPP")
+  amountSnapshot  Decimal  @default(0) @db.Decimal(14, 2)
+  oldestInvoiceNo String?
+  sentByUserId    String?
+  createdAt       DateTime @default(now())
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, customerId, createdAt])
+  @@index([tenantId, createdAt])
 }

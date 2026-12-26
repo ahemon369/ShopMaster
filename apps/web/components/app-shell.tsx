@@ -67,6 +67,7 @@ const NAV: NavItem[] = [
   { href: '/app/pos', label: 'POS', labelKey: 'nav.pos', icon: ShoppingCart },
   { href: '/app/sales', label: 'Sales', labelKey: 'nav.sales', icon: ReceiptText },
   { href: '/app/customers', label: 'Customers & baki', labelKey: 'nav.customers', icon: HandCoins },
+  { href: '/app/due-reminders', label: 'Baki reminders', labelKey: 'nav.dueReminders', icon: BellRing },
   { href: '/app/purchases', label: 'Purchases', labelKey: 'nav.purchases', icon: ClipboardList },
   { href: '/app/suppliers', label: 'Suppliers', labelKey: 'nav.suppliers', icon: Truck },
   { href: '/app/accounting', label: 'Accounting', labelKey: 'nav.accounting', icon: Calculator },
