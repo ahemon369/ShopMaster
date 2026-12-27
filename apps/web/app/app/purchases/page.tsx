@@ -14,6 +14,7 @@ import { api, type Product } from '@/lib/api';
 import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
+import { formatDhakaDate } from '../../../lib/datetime';
 
 const selectClass =
   'flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -686,7 +687,7 @@ export default function PurchasesPage() {
                       <span className="block text-xs text-muted-foreground">
                         {p.supplier?.name ?? t('purchases.noSupplier')} ·{' '}
                         {p.branch?.name ?? p.warehouse?.name ?? ''} ·{' '}
-                        {new Date(p.purchasedAt).toLocaleDateString()} · {p._count?.items ?? 0}{' '}
+                        {formatDhakaDate(p.purchasedAt)} · {p._count?.items ?? 0}{' '}
                         {t('purchases.itemCountSuffix')}
                       </span>
                     </span>

@@ -21,7 +21,7 @@ import {
 import { createHash } from 'node:crypto';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
 import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
-import { dec, pctOf, poishaOf } from '../../common/money';
+import { bdtTaka, dec, pctOf, poishaOf } from '../../common/money';
 import { applyStockDelta } from '../../common/stock-ledger';
 import {
   deductBatchesFefo,
@@ -590,7 +590,7 @@ export class SalesService {
         throw new UnprocessableEntityException({
           message:
             evaluated.reason === 'MIN_SUBTOTAL' && row.minSubtotal != null
-              ? `Coupon needs a minimum subtotal of Tk ${Number(row.minSubtotal).toFixed(2)}`
+              ? `Coupon needs a minimum subtotal of ${bdtTaka(Number(row.minSubtotal))}`
               : COUPON_REJECT_MESSAGES[evaluated.reason],
           details: { reason: evaluated.reason },
         });
@@ -1135,8 +1135,8 @@ export class SalesService {
         await this.notifications.notifyRolesSafe(user.tenantId, ['OWNER', 'ADMIN', 'MANAGER'], {
           type: 'PAYMENT_RECEIVED',
           severity: 'INFO',
-          title: `Payment received: Tk ${sale.paidAmount} (${sale.invoiceNo})`,
-          body: `POS sale ${sale.invoiceNo} collected Tk ${sale.paidAmount} of Tk ${sale.totalAmount}${Number(sale.dueAmount) > 0 ? `, due Tk ${sale.dueAmount}` : ''}.`,
+          title: `Payment received: ${bdtTaka(sale.paidAmount)} (${sale.invoiceNo})`,
+          body: `POS sale ${sale.invoiceNo} collected ${bdtTaka(sale.paidAmount)} of ${bdtTaka(sale.totalAmount)}${Number(sale.dueAmount) > 0 ? `, due ${bdtTaka(sale.dueAmount)}` : ''}.`,
           entityType: 'Sale',
           entityId: sale.id,
           dedupeKey: `sale-payment:${sale.id}`,

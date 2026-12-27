@@ -13,6 +13,7 @@ import { api } from '@/lib/api';
 import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { whatsAppLink } from '@/lib/whatsapp';
+import { formatDhakaDateTime, formatDhakaDate } from '../../../lib/datetime';
 
 const selectClass =
   'flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -516,7 +517,7 @@ export default function CustomersPage() {
                       [
                         'Last purchase',
                         detail.data.totals.lastPurchaseAt
-                          ? new Date(detail.data.totals.lastPurchaseAt).toLocaleDateString()
+                          ? formatDhakaDate(detail.data.totals.lastPurchaseAt)
                           : '—',
                       ],
                     ] as [string, string][]
@@ -545,7 +546,7 @@ export default function CustomersPage() {
                         <span className="min-w-44 flex-1">
                           <span className="block font-medium">{s.invoiceNo}</span>
                           <span className="block text-xs text-muted-foreground">
-                            {new Date(s.soldAt).toLocaleString()} · {s._count.items} items · {s.status}
+                            {formatDhakaDateTime(s.soldAt)} · {s._count.items} items · {s.status}
                           </span>
                         </span>
                         <span>Total {taka(s.totalAmount)}</span>

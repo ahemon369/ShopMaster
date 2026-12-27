@@ -12,6 +12,7 @@ import { api, type ChallanInput, type DeliveryChallan } from '@/lib/api';
 import { useLang, type I18nKey } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
+import { formatDhakaDate } from '../../../lib/datetime';
 
 const selectClass =
   'flex h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -593,7 +594,7 @@ export default function ChallansPage() {
                 <span>
                   {t('challans.number')}: <strong>{c.number}</strong>
                 </span>
-                <span>{new Date(c.createdAt).toLocaleDateString('en-GB')}</span>
+                <span>{formatDhakaDate(c.createdAt)}</span>
               </div>
               <div className="space-y-1 text-sm">
                 <p>

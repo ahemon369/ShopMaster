@@ -10,6 +10,7 @@ import { api, type OfferCampaign, type OfferInput } from '@/lib/api';
 import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { whatsAppLink } from '@/lib/whatsapp';
+import { formatDhakaDate } from '../../../lib/datetime';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const inDays = (d: number) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10);
@@ -245,8 +246,8 @@ export default function OffersPage() {
                   {o.couponCode ? ` · ${o.couponCode}` : ''}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {new Date(o.startsAt).toLocaleDateString()} –{' '}
-                  {new Date(o.endsAt).toLocaleDateString()}
+                  {formatDhakaDate(o.startsAt)} –{' '}
+                  {formatDhakaDate(o.endsAt)}
                 </p>
                 <p className="mt-1 text-sm">
                   {o.sentCount}/{o.audienceCount} {t('offers.sentProgress')}

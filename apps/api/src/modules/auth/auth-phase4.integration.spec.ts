@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import request from 'supertest';
 import { AppModule } from '../../app.module';
 import { AllExceptionsFilter } from '../../common/filters/all-exceptions.filter';
+import { prisma } from '@shopmaster/db';
 
 const rootEnvPath = join(__dirname, '../../../../../.env');
 const hasLocalEnv = existsSync(rootEnvPath);
@@ -234,8 +235,36 @@ describeLocal('Phase 4 auth completion (integration)', () => {
       new Date(currentAfter.lastUsedAt).getTime(),
     );
     expect(currentAfter.familyId).toBe(current.familyId);
-  });
 
+    // Activity (not just refresh) moves Last used, throttled to 5 min:
+    // fresh login (new family, throttle gate never fired), backdate its
+    // lastUsedAt, then an authenticated request touches it — no refresh.
+    const third = await http()
+      .post('/api/v1/auth/login')
+      .set('User-Agent', 'P4 Device Three')
+      .send(owner)
+      .expect(200);
+    const sid = JSON.parse(
+      Buffer.from(third.body.accessToken.split('.')[1], 'base64url').toString(),
+    ).sid as string;
+    expect(sid).toBeTruthy();
+    const backdated = new Date(Date.now() - 10 * 60 * 1000);
+    await prisma.refreshToken.updateMany({
+      where: { familyId: sid, revokedAt: null },
+      data: { lastUsedAt: backdated },
+    });
+    await http()
+      .get('/api/v1/auth/sessions')
+      .set('Authorization', `Bearer ${third.body.accessToken}`)
+      .set('Cookie', cookieOf(third))
+      .expect(200);
+    const touched = await prisma.refreshToken.findFirst({
+      where: { familyId: sid, revokedAt: null },
+      orderBy: { lastUsedAt: 'desc' },
+      select: { lastUsedAt: true },
+    });
+    expect(touched?.lastUsedAt?.getTime() ?? 0).toBeGreaterThan(backdated.getTime() + 60_000);
+  });
   it('forgot/reset: generic responses, old password+refresh die, token single-use, expired fails', async () => {
     const unknown = await http()
       .post('/api/v1/auth/forgot-password')

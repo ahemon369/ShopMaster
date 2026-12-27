@@ -15,6 +15,7 @@ import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 import { enqueueReturn, getDeviceId, registerBackgroundSync } from '@/lib/offline/db';
 import { notifyOutboxChanged } from '@/lib/offline/events';
+import { formatDhakaDateTime } from '../../../lib/datetime';
 
 const selectClass =
   'flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -231,7 +232,7 @@ export default function SalesPage() {
                         }}
                       >
                         <td className="py-2 pr-2 font-medium">{s.invoiceNo}</td>
-                        <td className="py-2 pr-2">{new Date(s.soldAt).toLocaleString('en-GB')}</td>
+                        <td className="py-2 pr-2">{formatDhakaDateTime(s.soldAt)}</td>
                         <td className="py-2 pr-2">{s.customer?.name ?? 'Walk-in'}</td>
                         <td className="py-2 pr-2">
                           {s.status.replace('_', ' ')} · {s.paymentStatus.replace('_', ' ')}
@@ -322,7 +323,7 @@ export default function SalesPage() {
                   ) : null}
                 </div>
                 <p className="text-muted-foreground">
-                  {new Date(sale.soldAt).toLocaleString('en-GB')} · {sale.branch.name} ·{' '}
+                  {formatDhakaDateTime(sale.soldAt)} · {sale.branch.name} ·{' '}
                   {sale.customer
                     ? `${sale.customer.name} (${sale.customer.phone ?? 'no phone'})`
                     : 'Walk-in'}{' '}
@@ -427,7 +428,7 @@ export default function SalesPage() {
                     <ul className="text-muted-foreground">
                       {sale.returns.map((r) => (
                         <li key={r.id} className="py-0.5">
-                          {new Date(r.createdAt).toLocaleString('en-GB')} · {taka(r.amount)}
+                          {formatDhakaDateTime(r.createdAt)} · {taka(r.amount)}
                           {Number(r.dueReduced) > 0 ? ` · due reduced ${taka(r.dueReduced)}` : ''}
                           {Number(r.refundAmount) > 0
                             ? ` · refunded ${taka(r.refundAmount)} via ${r.refundMethod}`

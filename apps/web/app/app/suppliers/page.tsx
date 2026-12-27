@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { api, type Supplier } from '@/lib/api';
 import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
+import { formatDhakaDate } from '../../../lib/datetime';
 
 const selectClass =
   'flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -441,7 +442,7 @@ function SuppliersPageInner() {
                               {taka(p.amount)}
                             </span>
                             <span className="text-xs text-muted-foreground">
-                              {new Date(p.paidAt).toLocaleDateString()}
+                              {formatDhakaDate(p.paidAt)}
                             </span>
                           </li>
                         ))}

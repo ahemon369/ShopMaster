@@ -8,6 +8,7 @@ import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import { api, type AppNotification, type NotificationPreferenceItem } from '@/lib/api';
 import { unreadNotificationTotal } from '@/lib/list-response';
+import { formatNotificationText } from '@/lib/billing-format';
 import { useLang, type I18nKey } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 
@@ -350,12 +351,12 @@ export default function NotificationsPage() {
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium">
-                      {n.title}
+                      {formatNotificationText(n.title)}
                       <span className="ml-2 text-xs font-normal text-muted-foreground">
                         {typeLabel(n.type)}
                       </span>
                     </p>
-                    {n.body && <p className="mt-0.5 text-sm text-muted-foreground">{n.body}</p>}
+                    {n.body && <p className="mt-0.5 text-sm text-muted-foreground">{formatNotificationText(n.body)}</p>}
                     <p className="mt-1 text-xs text-muted-foreground">
                       {new Date(n.createdAt).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })}
                     </p>

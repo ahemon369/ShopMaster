@@ -116,3 +116,10 @@ export function statusBadgeClass(status: string | null | undefined): string {
       return 'bg-muted text-muted-foreground';
   }
 }
+
+/** Older stored notifications say "Tk 25649.05" — display as ৳25,649.05. */
+export function formatNotificationText(text: string): string {
+  return text.replace(/Tk\s+(-?\d+(?:\.\d{1,2})?)/g, (_m, amt: string) =>
+    formatMoney(amt).includes('.') ? formatMoney(amt) : `${formatMoney(amt)}.00`,
+  );
+}

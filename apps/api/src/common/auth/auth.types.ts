@@ -9,6 +9,8 @@ export interface AccessTokenPayload {
   permissions: Permission[];
   /** Platform Super Admin (User.isPlatformAdmin). Never tenant-grantable. */
   isSuperAdmin: boolean;
+  /** Refresh-token family id — session activity (lastUsedAt) tracking. */
+  sid?: string;
 }
 
 /**
@@ -22,4 +24,5 @@ export interface AuthenticatedUser {
   role: string;
   permissions: Permission[];
   isSuperAdmin: boolean;
+  sessionFamilyId?: string;
 }

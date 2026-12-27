@@ -14,6 +14,7 @@ import { useLang, type I18nKey } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { whatsAppLink } from '@/lib/whatsapp';
 import { useSessionStore } from '@/stores/session';
+import { formatDhakaDate } from '../../../lib/datetime';
 
 const selectClass =
   'flex h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -247,7 +248,7 @@ export default function QuotationsPage() {
         ),
         `${t('quotations.total')}: ${taka(q.totalAmount)}`,
         q.validUntil
-          ? `${t('quotations.validity')}: ${new Date(q.validUntil).toLocaleDateString('en-GB')}`
+          ? `${t('quotations.validity')}: ${formatDhakaDate(q.validUntil)}`
           : '',
       ]
         .filter(Boolean)
@@ -258,7 +259,7 @@ export default function QuotationsPage() {
     ? [
         q.business?.name ?? '',
         `Quotation: ${q.number}`,
-        q.validUntil ? `Valid until: ${new Date(q.validUntil).toLocaleDateString('en-GB')}` : '',
+        q.validUntil ? `Valid until: ${formatDhakaDate(q.validUntil)}` : '',
         `Total: ${taka(q.totalAmount)}`,
       ]
         .filter(Boolean)
@@ -562,7 +563,7 @@ export default function QuotationsPage() {
                     </td>
                     <td className="whitespace-nowrap p-3">
                       {row.validUntil
-                        ? new Date(row.validUntil).toLocaleDateString('en-GB')
+                        ? formatDhakaDate(row.validUntil)
                         : '—'}
                     </td>
                     <td className="p-3 text-right font-medium">{taka(row.totalAmount)}</td>
@@ -675,7 +676,7 @@ export default function QuotationsPage() {
                 <span>
                   {t('quotations.number')}: <strong>{q.number}</strong>
                 </span>
-                <span>{new Date(q.createdAt).toLocaleDateString('en-GB')}</span>
+                <span>{formatDhakaDate(q.createdAt)}</span>
               </div>
               <p className="text-sm">
                 {t('quotations.customer')}: {q.customerName ?? '—'}
@@ -684,7 +685,7 @@ export default function QuotationsPage() {
               {q.validUntil && (
                 <p className="text-sm">
                   {t('quotations.validity')}:{' '}
-                  {new Date(q.validUntil).toLocaleDateString('en-GB')}
+                  {formatDhakaDate(q.validUntil)}
                 </p>
               )}
               <div className="overflow-x-auto">

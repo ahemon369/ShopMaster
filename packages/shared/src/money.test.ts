@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBDT, parseTakaToPoisha, takaToPoisha } from './money';
+import { formatBDT, formatTakaBDT, parseTakaToPoisha, takaToPoisha } from './money';
 
 describe('money (integer poisha)', () => {
   it('formats poisha as BDT with lakh grouping', () => {
@@ -7,6 +7,12 @@ describe('money (integer poisha)', () => {
     expect(formatBDT(123456)).toBe('৳1,234.56');
     expect(formatBDT(123456789)).toBe('৳12,34,567.89');
     expect(formatBDT(-5000)).toBe('-৳50.00');
+  });
+
+  it('formats taka strings with lakh grouping for notifications', () => {
+    expect(formatTakaBDT('25649.05')).toBe('৳25,649.05');
+    expect(formatTakaBDT(1234567.8)).toBe('৳12,34,567.80');
+    expect(formatTakaBDT('0.00')).toBe('৳0.00');
   });
 
   it('parses taka strings into poisha without float errors', () => {

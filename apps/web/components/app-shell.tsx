@@ -50,6 +50,7 @@ import { ROLE_LABELS } from '@shopmaster/shared';
 import { SyncBadge } from '@/components/offline/sync-badge';
 import { Button } from '@/components/ui/button';
 import { ApiError, api } from '@/lib/api';
+import { formatNotificationText } from '@/lib/billing-format';
 import {
   REVALIDATE_SESSION_EVENT,
   cachedProfileToMe,
@@ -623,11 +624,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                               )}
                               <span className="min-w-0">
                                 <span className="block truncate text-sm font-medium">
-                                  {n.title}
+                                  {formatNotificationText(n.title)}
                                 </span>
                                 {n.body && (
                                   <span className="mt-0.5 block text-xs text-muted-foreground">
-                                    {n.body}
+                                    {formatNotificationText(n.body)}
                                   </span>
                                 )}
                                 <span className="mt-1 block text-[11px] text-muted-foreground">

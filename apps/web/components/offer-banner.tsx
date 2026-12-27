@@ -5,6 +5,7 @@ import { Megaphone } from 'lucide-react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
 import { useLang } from '@/lib/i18n';
+import { formatDhakaDate } from '../lib/datetime';
 
 /** Active season/Eid offer banner (dashboard + POS). Renders nothing when none. */
 export function OfferBanner() {
@@ -24,7 +25,7 @@ export function OfferBanner() {
           <strong>{o.title}</strong>
           {o.discountText ? ` — ${o.discountText}` : ''}
           {o.couponCode ? ` · ${o.couponCode}` : ''}
-          {` · ${t('offers.bannerEnds')} ${new Date(o.endsAt).toLocaleDateString()}`}
+          {` · ${t('offers.bannerEnds')} ${formatDhakaDate(o.endsAt)}`}
         </span>
       ))}
       <Link href="/app/offers" className="ml-auto shrink-0 font-medium underline">

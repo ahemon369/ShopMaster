@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { api, type Employee } from '@/lib/api';
 import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
+import { formatDhakaDateTime, formatDhakaTime } from '../../../lib/datetime';
 
 const selectClass =
   'flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -643,10 +644,10 @@ export default function EmployeesPage() {
                         <span className="block text-xs text-muted-foreground">
                           {item.employee?.designation ?? ''}
                           {item.checkInAt
-                            ? ` · ${t('employees.inPrefix')} ${new Date(item.checkInAt).toLocaleTimeString()}`
+                            ? ` · ${t('employees.inPrefix')} ${formatDhakaTime(item.checkInAt)}`
                             : ''}
                           {item.checkOutAt
-                            ? ` · ${t('employees.outPrefix')} ${new Date(item.checkOutAt).toLocaleTimeString()}`
+                            ? ` · ${t('employees.outPrefix')} ${formatDhakaTime(item.checkOutAt)}`
                             : ''}
                           {item.status === null ? ` · ${t('employees.notMarkedYet')}` : ''}
                         </span>
@@ -1018,7 +1019,7 @@ export default function EmployeesPage() {
                       </span>
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {new Date(a.createdAt).toLocaleString()}
+                      {formatDhakaDateTime(a.createdAt)}
                     </span>
                   </li>
                 ))}

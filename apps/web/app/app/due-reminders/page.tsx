@@ -10,6 +10,7 @@ import { api, type DueReminderItem } from '@/lib/api';
 import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { whatsAppLink } from '@/lib/whatsapp';
+import { formatDhakaDate } from '../../../lib/datetime';
 
 export default function DueRemindersPage() {
   const ready = useProtected();
@@ -137,7 +138,7 @@ export default function DueRemindersPage() {
                         {item.reminderCount}
                         <div className="text-muted-foreground">
                           {item.lastRemindedAt
-                            ? new Date(item.lastRemindedAt).toLocaleDateString()
+                            ? formatDhakaDate(item.lastRemindedAt)
                             : t('due.never')}
                         </div>
                       </td>

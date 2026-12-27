@@ -12,7 +12,7 @@ import {
   type CouponTerms,
 } from '@shopmaster/shared';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
-import { dec, poishaOf } from '../../common/money';
+import { bdtTaka, dec, poishaOf } from '../../common/money';
 import { PrismaService } from '../prisma/prisma.service';
 import type { CreateCouponDto, UpdateCouponDto, ValidateCouponDto } from './coupons.dto';
 
@@ -230,7 +230,7 @@ export class CouponsService {
       throw new UnprocessableEntityException({
         message:
           result.reason === 'MIN_SUBTOTAL' && row.minSubtotal != null
-            ? `Coupon needs a minimum subtotal of Tk ${Number(row.minSubtotal).toFixed(2)}`
+            ? `Coupon needs a minimum subtotal of ${bdtTaka(Number(row.minSubtotal))}`
             : COUPON_REJECT_MESSAGES[result.reason],
         details: { reason: result.reason },
       });

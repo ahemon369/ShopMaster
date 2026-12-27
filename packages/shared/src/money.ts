@@ -30,6 +30,14 @@ export function formatBDT(poisha: number): string {
   return `${sign}৳${grouped}.${rem.toString().padStart(2, '0')}`;
 }
 
+/** Format a taka amount (Decimal string/number, e.g. "25649.05") as
+ * "৳25,649.05" with lakh grouping — notification/UI text. */
+export function formatTakaBDT(value: string | number): string {
+  const taka = typeof value === 'string' ? Number(value) : value;
+  if (!Number.isFinite(taka)) return '৳0.00';
+  return formatBDT(Math.round(taka * 100));
+}
+
 /** Parse a user-entered taka string ("1,234.5", "৳500") into integer poisha. */
 export function parseTakaToPoisha(input: string): number {
   const cleaned = input.replace(/[৳,\s]/g, '');

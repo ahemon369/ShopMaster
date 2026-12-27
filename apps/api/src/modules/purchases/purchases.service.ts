@@ -8,6 +8,7 @@ import {
 import type { Prisma } from '@shopmaster/db';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
 import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
+import { bdtTaka } from '../../common/money';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { mergedBusinessSettings } from '../../common/business-settings';
 import { applyStockDelta } from '../../common/stock-ledger';
@@ -1247,8 +1248,8 @@ export class PurchasesService {
       await this.notifications.notifyRolesSafe(user.tenantId, ['OWNER', 'ADMIN', 'MANAGER'], {
         type: 'PAYMENT_RECEIVED',
         severity: 'INFO',
-        title: `Supplier refund received: Tk ${result.refundAmount}`,
-        body: `Refund of Tk ${result.refundAmount} received for purchase return ${result.returnId}.`,
+        title: `Supplier refund received: ${bdtTaka(result.refundAmount)}`,
+        body: `Refund of ${bdtTaka(result.refundAmount)} received for purchase return ${result.returnId}.`,
         entityType: 'PurchaseReturn',
         entityId: result.returnId,
         dedupeKey: `supplier-refund:${result.returnId}`,

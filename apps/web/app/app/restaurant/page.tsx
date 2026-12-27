@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { api, type RestaurantOrder } from '@/lib/api';
 import { useLang } from '@/lib/i18n';
 import { useSessionStore } from '@/stores/session';
+import { formatDhakaDateTime, formatDhakaTime } from '../../../lib/datetime';
 
 const selectClass =
   'flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -521,7 +522,7 @@ export default function RestaurantPage() {
                     {res.customerPhone ? ` · ${res.customerPhone}` : ''}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {new Date(res.reservedAt).toLocaleString()} · {res.partySize}{' '}
+                    {formatDhakaDateTime(res.reservedAt)} · {res.partySize}{' '}
                     {t('restaurant.guestsSuffix')}
                     {res.table ? ` · ${res.table.name} (${res.table.code})` : ''}
                     {res.notes ? ` · ${res.notes}` : ''}
@@ -659,7 +660,7 @@ export default function RestaurantPage() {
                     </p>
                     <p className="text-xs text-muted-foreground">
                       {statusLabel(order.status).toUpperCase()} ·{' '}
-                      {new Date(order.createdAt).toLocaleTimeString()}
+                      {formatDhakaTime(order.createdAt)}
                     </p>
                   </div>
                   <p className="font-semibold">৳{order.total}</p>

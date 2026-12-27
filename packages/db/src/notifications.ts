@@ -62,7 +62,11 @@ const DHAKA_OFFSET_MS = 6 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const dhakaDateOf = (instant: Date): string =>
   new Date(instant.getTime() + DHAKA_OFFSET_MS).toISOString().slice(0, 10);
-const taka = (poisha: number): string => `Tk ${(poisha / 100).toFixed(2)}`;
+const taka = (poisha: number): string => {
+  const sign = poisha < 0 ? '-' : '';
+  const abs = Math.abs(poisha);
+  return `${sign}৳${Math.floor(abs / 100).toLocaleString('en-IN')}.${String(abs % 100).padStart(2, '0')}`;
+};
 const poishaOf = (v: unknown): number => Math.round(Number(v ?? 0) * 100);
 
 async function resolvePreference(

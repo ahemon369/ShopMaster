@@ -14,7 +14,7 @@ import {
   dhakaDayStartUtc,
   dhakaToday,
 } from '../../common/dhaka-date';
-import { dec, poishaOf } from '../../common/money';
+import { bdt, dec, poishaOf } from '../../common/money';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { AccountingService } from '../accounting/accounting.service';
@@ -714,8 +714,8 @@ export class EmployeesService {
     await this.notifications.notifyRolesSafe(user.tenantId, ['OWNER', 'ADMIN'], {
       type: 'EMPLOYEE_ACTIVITY',
       severity: 'INFO',
-      title: `Salary ${type.toLowerCase()} paid: Tk ${dec(amount)} to ${employee.name}`,
-      body: `${type} of Tk ${dec(amount)} for ${dto.periodMonth} paid to ${employee.name} via ${method}.`,
+      title: `Salary ${type.toLowerCase()} paid: ${bdt(amount)} to ${employee.name}`,
+      body: `${type} of ${bdt(amount)} for ${dto.periodMonth} paid to ${employee.name} via ${method}.`,
       entityType: 'SalaryPayment',
       entityId: created.id,
       dedupeKey: `salary-paid:${created.id}`,

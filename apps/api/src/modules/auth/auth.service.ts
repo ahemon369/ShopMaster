@@ -817,6 +817,7 @@ export class AuthService {
   private async issueAccessToken(
     user: { id: string; email: string; fullName: string },
     ctx: MembershipContext,
+    familyId?: string,
   ): Promise<Omit<AuthResult, 'refreshToken' | 'devEmailVerificationToken'>> {
     const env = loadEnv();
     const flags = await this.prisma.db.user.findUnique({
@@ -851,6 +852,7 @@ export class AuthService {
       role: ctx.role,
       permissions: ctx.permissions,
       isSuperAdmin,
+      sid: familyId,
     };
     const accessToken = await this.jwt.signAsync(payload, {
       expiresIn: env.JWT_ACCESS_TTL_SECONDS,
@@ -879,7 +881,7 @@ export class AuthService {
     familyId: string = randomUUID(),
   ): Promise<AuthResult> {
     const env = loadEnv();
-    const base = await this.issueAccessToken(user, ctx);
+    const base = await this.issueAccessToken(user, ctx, familyId);
 
     const refreshToken = randomBytes(48).toString('base64url');
     await this.prisma.db.refreshToken.create({

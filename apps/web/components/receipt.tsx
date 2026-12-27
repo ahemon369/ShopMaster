@@ -7,6 +7,7 @@ import QRCode from 'react-qr-code';
 import { useLang } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import type { SaleDetail } from '@/lib/api';
+import { formatDhakaDateTime } from '../lib/datetime';
 
 export type ReceiptFormat = '58mm' | '80mm' | 'A4';
 
@@ -21,7 +22,7 @@ export function invoiceQrPayload(sale: SaleDetail): string {
   const lines = [
     sale.business.name,
     `Invoice: ${sale.invoiceNo}`,
-    `Date: ${new Date(sale.soldAt).toLocaleString('en-GB')}`,
+    `Date: ${formatDhakaDateTime(sale.soldAt)}`,
     `Total: ${taka(sale.totalAmount)}`,
     `Paid: ${taka(sale.paidAmount)}`,
   ];
@@ -69,7 +70,7 @@ function ThermalReceipt({ sale, widthMm }: { sale: SaleDetail; widthMm: 58 | 80 
       </div>
       <p>{line}</p>
       <p>Invoice: {sale.invoiceNo}</p>
-      <p>Date: {new Date(sale.soldAt).toLocaleString('en-GB')}</p>
+      <p>Date: {formatDhakaDateTime(sale.soldAt)}</p>
       <p>Customer: {sale.customer ? sale.customer.name : 'Walk-in'}</p>
       {sale.cashier ? <p>Cashier: {sale.cashier.user.fullName}</p> : null}
       <p>{line}</p>
@@ -165,7 +166,7 @@ function A4Invoice({ sale }: { sale: SaleDetail }) {
         <div className="text-right">
           <p className="text-lg font-bold">INVOICE</p>
           <p>{sale.invoiceNo}</p>
-          <p>{new Date(sale.soldAt).toLocaleString('en-GB')}</p>
+          <p>{formatDhakaDateTime(sale.soldAt)}</p>
           <p className="font-medium">{sale.paymentStatus.replace('_', ' ')}</p>
         </div>
       </div>

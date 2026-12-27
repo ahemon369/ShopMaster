@@ -15,7 +15,7 @@ import {
   dhakaDateString,
   dhakaToday,
 } from '../../common/dhaka-date';
-import { dec, poishaOf } from '../../common/money';
+import { bdt, dec, poishaOf } from '../../common/money';
 import { NotificationService } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
@@ -585,8 +585,8 @@ export class InstallmentsService {
     await this.notifications.notifyRolesSafe(user.tenantId, ['OWNER', 'ADMIN', 'MANAGER'], {
       type: 'PAYMENT_RECEIVED',
       severity: 'INFO',
-      title: `Kisti received: Tk ${dec(amount)} from ${result.customerName}`,
-      body: `Installment payment of Tk ${dec(amount)} via ${method} for ${result.invoiceNo}.`,
+      title: `Kisti received: ${bdt(amount)} from ${result.customerName}`,
+      body: `Installment payment of ${bdt(amount)} via ${method} for ${result.invoiceNo}.`,
       entityType: 'InstallmentPlan',
       entityId: id,
       dedupeKey: `installment-payment:${result.paymentId}`,

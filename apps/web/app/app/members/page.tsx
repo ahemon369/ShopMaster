@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { api, type Member, type RoleInfo } from '@/lib/api';
 import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
+import { formatDhakaDate } from '../../../lib/datetime';
 
 const selectClass =
   'flex h-9 rounded-md border border-input bg-background px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -534,7 +535,7 @@ export default function MembersPage() {
                     <p className="font-medium">{invitation.email}</p>
                     <p className="text-sm text-muted-foreground">
                       {invitation.roleLabel} · {t('members.expires')}{' '}
-                      {new Date(invitation.expiresAt).toLocaleDateString()}
+                      {formatDhakaDate(invitation.expiresAt)}
                     </p>
                   </div>
                   <Button

@@ -21,6 +21,7 @@ import type {
 } from './sales.dto';
 import { roundPoints } from '@shopmaster/shared';
 import { dec, poishaOf, serializeSale } from './sales.service';
+import { bdt } from '../../common/money';
 
 /**
  * Customers + baki (credit) collection (Phase 7). currentBalance is the
@@ -367,8 +368,8 @@ export class CustomersService {
     await this.notifications.notifyRolesSafe(user.tenantId, ['OWNER', 'ADMIN', 'MANAGER'], {
       type: 'PAYMENT_RECEIVED',
       severity: 'INFO',
-      title: `Baki collected: Tk ${dec(amount)} from ${allocations.customerName}`,
-      body: `Due collection of Tk ${dec(amount)} via ${method} from ${allocations.customerName}.`,
+      title: `Baki collected: ${bdt(amount)} from ${allocations.customerName}`,
+      body: `Due collection of ${bdt(amount)} via ${method} from ${allocations.customerName}.`,
       entityType: 'Customer',
       entityId: customerId,
       dedupeKey: `baki-collection:${allocations.paymentId}`,

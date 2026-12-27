@@ -13,6 +13,7 @@ import {
 } from '@shopmaster/shared';
 import { randomBytes } from 'node:crypto';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
+import { bdtTaka } from '../../common/money';
 import { currentSubscription, usageCounts } from '../../common/plan-limits';
 import { ttlCached } from '../../common/ttl-cache';
 import { NotificationService } from '../notifications/notifications.module';
@@ -506,7 +507,7 @@ export class BillingService {
     await this.notifications.notifyRolesSafe(payment.tenantId, ['OWNER', 'ADMIN'], {
       type: 'PAYMENT_RECEIVED',
       severity: 'INFO',
-      title: `Subscription payment received: Tk ${Number(payment.amount).toFixed(2)}`,
+      title: `Subscription payment received: ${bdtTaka(Number(payment.amount))}`,
       body: `${payment.planCode} plan payment via ${payment.gateway} verified. Subscription active until ${periodEnd.toISOString().slice(0, 10)}.`,
       entityType: 'BillingPayment',
       entityId: payment.id,

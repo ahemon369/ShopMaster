@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
 import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
+import { formatDhakaDateTime, formatDhakaDate } from '../../../../lib/datetime';
 
 const selectClass =
   'flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -245,9 +246,9 @@ export default function PurchaseDetailPage() {
                   ? ` · ${t('purchases.supplierInvoiceLower')} ${p.supplierInvoiceNo}`
                   : ''}{' '}
                 · {t('purchases.receiveInto')} {p.branch?.name ?? p.warehouse?.name ?? '—'} ·{' '}
-                {new Date(p.purchasedAt).toLocaleDateString()}
+                {formatDhakaDate(p.purchasedAt)}
                 {p.expectedDate
-                  ? ` · ${t('purchases.expectedLower')} ${new Date(p.expectedDate).toLocaleDateString()}`
+                  ? ` · ${t('purchases.expectedLower')} ${formatDhakaDate(p.expectedDate)}`
                   : ''}
                 {p.note ? ` · ${p.note}` : ''}
               </p>
@@ -311,7 +312,7 @@ export default function PurchaseDetailPage() {
                             <span className="block text-xs text-muted-foreground">
                               {t('purchases.batchWord')} {item.batchNo}
                               {item.expiryDate
-                                ? ` · ${t('purchases.expLower')} ${new Date(item.expiryDate).toLocaleDateString()}`
+                                ? ` · ${t('purchases.expLower')} ${formatDhakaDate(item.expiryDate)}`
                                 : ''}
                             </span>
                           ) : null}
@@ -499,7 +500,7 @@ export default function PurchaseDetailPage() {
                             : ''}
                         </span>
                         <span className="ml-auto text-xs text-muted-foreground">
-                          {new Date(r.createdAt).toLocaleString()}
+                          {formatDhakaDateTime(r.createdAt)}
                         </span>
                       </li>
                     ))}
@@ -517,7 +518,7 @@ export default function PurchaseDetailPage() {
                           {taka(payRow.amount)}
                         </span>
                         <span className="text-xs text-muted-foreground">
-                          {new Date(payRow.paidAt).toLocaleString()}
+                          {formatDhakaDateTime(payRow.paidAt)}
                         </span>
                       </li>
                     ))}

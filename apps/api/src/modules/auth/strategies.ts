@@ -4,6 +4,7 @@ import { loadEnv } from '@shopmaster/config';
 import { ExtractJwt, Strategy as JwtStrategyBase } from 'passport-jwt';
 import { Strategy as LocalStrategyBase } from 'passport-local';
 import type { AccessTokenPayload, AuthenticatedUser } from '../../common/auth/auth.types';
+import { PrismaService } from '../prisma/prisma.service';
 import { AuthService } from './auth.service';
 
 function requireAccessSecret(): string {
@@ -40,7 +41,11 @@ export class LocalStrategy extends PassportStrategy(LocalStrategyBase) {
 /** Bearer access JWT. The tenant context comes from these verified claims only. */
 @Injectable()
 export class JwtStrategy extends PassportStrategy(JwtStrategyBase) {
-  constructor() {
+  /** familyId -> last touch attempt (ms); avoids a DB write per request. */
+  private readonly touchedAt = new Map<string, number>();
+  private static readonly TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+
+  constructor(private readonly prisma: PrismaService) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
@@ -49,7 +54,8 @@ export class JwtStrategy extends PassportStrategy(JwtStrategyBase) {
     });
   }
 
-  validate(payload: AccessTokenPayload): AuthenticatedUser {
+  async validate(payload: AccessTokenPayload): Promise<AuthenticatedUser> {
+    if (payload.sid) await this.touchSession(payload.sub, payload.sid);
     return {
       userId: payload.sub,
       tenantId: payload.tenantId,
@@ -57,7 +63,33 @@ export class JwtStrategy extends PassportStrategy(JwtStrategyBase) {
       role: payload.role,
       permissions: payload.permissions ?? [],
       isSuperAdmin: payload.isSuperAdmin ?? false,
+      sessionFamilyId: payload.sid,
     };
+  }
+
+  /** Session "Last used" follows real activity, throttled: at most one
+   * conditional write per family per 5 minutes (in-memory gate per
+   * instance + DB condition across instances). Never fails the request. */
+  private async touchSession(userId: string, familyId: string): Promise<void> {
+    const now = Date.now();
+    const last = this.touchedAt.get(familyId) ?? 0;
+    if (now - last < JwtStrategy.TOUCH_INTERVAL_MS) return;
+    this.touchedAt.set(familyId, now);
+    if (this.touchedAt.size > 10_000) this.touchedAt.clear();
+    try {
+      const cutoff = new Date(now - JwtStrategy.TOUCH_INTERVAL_MS);
+      await this.prisma.db.refreshToken.updateMany({
+        where: {
+          familyId,
+          userId,
+          revokedAt: null,
+          OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: cutoff } }],
+        },
+        data: { lastUsedAt: new Date(now) },
+      });
+    } catch {
+      // Activity tracking must never break authentication.
+    }
   }
 }
 

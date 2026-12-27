@@ -755,7 +755,7 @@ describeLocal('Phase 13 notifications + reporting (integration)', () => {
       .get('/api/v1/notifications?type=EMPLOYEE_ACTIVITY&pageSize=50')
       .set(auth(tokenA))
       .expect(200);
-    const salary = activity.body.items.find((n: any) => n.title.includes('paid: Tk 250.00'));
+    const salary = activity.body.items.find((n: any) => n.title.includes('paid: ৳250.00'));
     expect(salary).toBeTruthy();
     expect(salary.entityType).toBe('SalaryPayment');
 
