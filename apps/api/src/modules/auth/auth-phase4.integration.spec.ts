@@ -222,6 +222,18 @@ describeLocal('Phase 4 auth completion (integration)', () => {
     const refreshed = await http().post('/api/v1/auth/refresh').set('Cookie', cookie2).expect(200);
     accessToken = refreshed.body.accessToken;
     refreshCookie = cookieOf(refreshed);
+    // After refresh, Signed in stays at family start and Last used moves.
+    const afterRefresh = await http()
+      .get('/api/v1/auth/sessions')
+      .set('Authorization', `Bearer ${refreshed.body.accessToken}`)
+      .set('Cookie', refreshCookie)
+      .expect(200);
+    const currentAfter = afterRefresh.body.find((x: { isCurrent: boolean }) => x.isCurrent);
+    expect(currentAfter).toBeTruthy();
+    expect(new Date(currentAfter.createdAt).getTime()).toBeLessThanOrEqual(
+      new Date(currentAfter.lastUsedAt).getTime(),
+    );
+    expect(currentAfter.familyId).toBe(current.familyId);
   });
 
   it('forgot/reset: generic responses, old password+refresh die, token single-use, expired fails', async () => {

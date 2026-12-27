@@ -634,8 +634,11 @@ export class AuthService {
   // ---------------------------------------------------------------- sessions
   /** Active refresh-token families (= signed-in devices) for the caller. */
   async listSessions(user: AuthenticatedUser, currentRawToken?: string) {
+    // All tokens (incl. rotated/revoked predecessors) so each family can
+    // report its real sign-in time (oldest token) and last activity
+    // (newest lastUsedAt) instead of both showing the latest rotation.
     const rows = await this.prisma.db.refreshToken.findMany({
-      where: { userId: user.userId, revokedAt: null, expiresAt: { gt: new Date() } },
+      where: { userId: user.userId },
       orderBy: { createdAt: 'desc' },
     });
     let currentFamilyId: string | null = null;
@@ -646,20 +649,39 @@ export class AuthService {
       });
       currentFamilyId = current?.familyId ?? null;
     }
-    const byFamily = new Map<string, (typeof rows)[number]>();
+    const now = new Date();
+    const families = new Map<
+      string,
+      { newest: (typeof rows)[number]; signedInAt: Date; lastUsedAt: Date | null }
+    >();
     for (const row of rows) {
-      if (!byFamily.has(row.familyId)) byFamily.set(row.familyId, row);
+      const fam = families.get(row.familyId);
+      if (!fam) {
+        // Rows are newest-first: first row seen is the current token.
+        families.set(row.familyId, {
+          newest: row,
+          signedInAt: row.createdAt,
+          lastUsedAt: row.lastUsedAt,
+        });
+      } else {
+        if (row.createdAt < fam.signedInAt) fam.signedInAt = row.createdAt;
+        if (row.lastUsedAt && (!fam.lastUsedAt || row.lastUsedAt > fam.lastUsedAt)) {
+          fam.lastUsedAt = row.lastUsedAt;
+        }
+      }
     }
-    return [...byFamily.values()].map((r) => ({
-      familyId: r.familyId,
-      deviceLabel: r.deviceLabel,
-      userAgent: r.userAgent,
-      ipAddress: r.ipAddress,
-      createdAt: r.createdAt,
-      lastUsedAt: r.lastUsedAt,
-      expiresAt: r.expiresAt,
-      isCurrent: r.familyId === currentFamilyId,
-    }));
+    return [...families.values()]
+      .filter((f) => !f.newest.revokedAt && f.newest.expiresAt > now)
+      .map((f) => ({
+        familyId: f.newest.familyId,
+        deviceLabel: f.newest.deviceLabel,
+        userAgent: f.newest.userAgent,
+        ipAddress: f.newest.ipAddress,
+        createdAt: f.signedInAt,
+        lastUsedAt: f.lastUsedAt,
+        expiresAt: f.newest.expiresAt,
+        isCurrent: f.newest.familyId === currentFamilyId,
+      }));
   }
 
   async revokeSession(

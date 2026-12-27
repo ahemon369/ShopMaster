@@ -367,8 +367,22 @@ export class ProductCsvService {
 
   private async ensureCategory(user: AuthenticatedUser, name: string): Promise<string> {
     const db = this.tenant(user);
-    const found = await db.category.findFirst({ where: { name }, select: { id: true } });
-    if (found) return found.id;
+    // Case-insensitive match so "smartphones" links to the existing
+    // "Smartphones" category instead of creating a near-duplicate; an
+    // archived match is reactivated so the category shows in filters.
+    const found = await db.category.findFirst({
+      where: { name: { equals: name, mode: 'insensitive' } },
+      select: { id: true, isActive: true, deletedAt: true },
+    });
+    if (found) {
+      if (!found.isActive || found.deletedAt) {
+        await db.category.updateMany({
+          where: { id: found.id },
+          data: { isActive: true, deletedAt: null },
+        });
+      }
+      return found.id;
+    }
     const created = await db.category.create({
       data: { tenantId: user.tenantId, name },
       select: { id: true },

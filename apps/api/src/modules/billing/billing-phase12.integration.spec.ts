@@ -237,6 +237,18 @@ describeLocal('Phase 12 subscription + super admin + gateways (integration)', ()
     await http().get('/api/v1/restaurant/tables').set(auth(a.token)).expect(200);
   });
 
+  it('annual grant with months=12 gives a full 365-day period', async () => {
+    const a = shops.a!;
+    const granted = await http()
+      .post(`/api/v1/platform/businesses/${a.tenantId}/grant-plan`)
+      .set(auth(a.token))
+      .send({ planCode: 'ENTERPRISE', cycle: 'ANNUAL', months: 12 })
+      .expect(201);
+    const start = new Date(granted.body.currentPeriodStart).getTime();
+    const end = new Date(granted.body.currentPeriodEnd).getTime();
+    expect(Math.round((end - start) / 86_400_000)).toBe(365);
+  });
+
   it('prorated upgrade via SSLCommerz verified IPN activates once; replay idempotent', async () => {
     const a = shops.a!;
     await http()

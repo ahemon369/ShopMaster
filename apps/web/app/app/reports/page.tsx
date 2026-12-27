@@ -7,6 +7,7 @@ import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api, type ReportParams } from '@/lib/api';
+import { formatMoney } from '@/lib/billing-format';
 import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
@@ -86,6 +87,37 @@ const BN_SUMMARY: Record<string, string> = {
   totalPurchased: 'মোট ক্রয়', totalRetail: 'মোট খুচরা মূল্য', totalSalesValue: 'মোট বিক্রির মূল্য',
   totalUnits: 'মোট পরিমাণ',
 };
+
+// Display formatting only — CSV/PDF exports keep raw numeric values.
+const MONEY_KEYS = new Set([
+  'sales', 'revenue', 'cogs', 'grossProfit', 'taxable', 'vat', 'total',
+  'returned', 'current', 'previous', 'costValue', 'retailValue', 'margin',
+  'valueAtCost', 'purchasedValue', 'dueAmount', 'currentBalance',
+  'currentDue', 'paidInRange', 'salesValue', 'salaryPaid', 'deductions',
+  'paid', 'purchased', 'totalSales', 'totalRevenue', 'totalCogs',
+  'totalGrossProfit', 'avgBasket', 'expenses', 'netProfit',
+  'totalReceivable', 'totalPayable', 'totalSalaryPaid', 'totalCostValue',
+  'totalRetailValue', 'totalTaxable', 'totalVat', 'totalReturned',
+  'previousRevenue', 'inValueAtCost', 'otherIncome', 'outValueAtCost',
+  'paidAmount', 'potentialMargin', 'totalAdvance', 'totalCost',
+  'totalExpenses', 'totalPurchased', 'totalRetail', 'totalSalesValue',
+]);
+const PERCENT_KEYS = new Set([
+  'vatRatePercent', 'revenueDeltaPercent', 'ordersDeltaPercent',
+  'netProfitDeltaPercent',
+]);
+
+const TEXT_KEYS = new Set(['period', 'date', 'invoiceNo', 'phone', 'item', 'type']);
+
+function formatReportValue(key: string, value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—';
+  if (TEXT_KEYS.has(key)) return String(value);
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num) || typeof value === 'boolean') return String(value);
+  if (MONEY_KEYS.has(key)) return formatMoney(num);
+  if (PERCENT_KEYS.has(key)) return `${num.toLocaleString('en-IN', { maximumFractionDigits: 2 })}%`;
+  return num.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+}
 
 const labelize = (key: string) =>
   key
@@ -304,7 +336,7 @@ export default function ReportsPage() {
               {Object.entries(table.summary).map(([key, value]) => (
                 <div key={key} className="rounded-lg bg-muted/50 px-3 py-2">
                   <dt className="text-xs text-muted-foreground">{lang === 'bn' ? BN_SUMMARY[key] ?? labelize(key) : labelize(key)}</dt>
-                  <dd className="text-base font-semibold">{value ?? '—'}</dd>
+                  <dd className="text-base font-semibold">{formatReportValue(key, value)}</dd>
                 </div>
               ))}
             </dl>
@@ -325,7 +357,7 @@ export default function ReportsPage() {
                           }}
                         />
                       </div>
-                      <span className="w-24 shrink-0 text-right font-medium">{r.revenue}</span>
+                      <span className="w-28 shrink-0 text-right font-medium">{formatReportValue('revenue', r.revenue)}</span>
                     </div>
                   ))}
               </div>
@@ -357,7 +389,7 @@ export default function ReportsPage() {
                         >
                           {table.columns.map((c) => (
                             <td key={c.key} className="px-2 py-2">
-                              {row[c.key] ?? '—'}
+                              {formatReportValue(c.key, row[c.key])}
                             </td>
                           ))}
                         </tr>

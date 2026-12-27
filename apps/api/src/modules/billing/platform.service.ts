@@ -305,7 +305,10 @@ export class PlatformService {
     if (!plan) throw new NotFoundException(`Plan ${planCode} not found`);
     const sub = await this.billing.subscriptionFor(id);
     const now = new Date();
-    const days = months ? months * 30 : cycleDays(cycle);
+    // A granted year is a real 365-day year, not 12×30=360 days.
+    const days = months
+      ? Math.floor(months / 12) * 365 + (months % 12) * 30
+      : cycleDays(cycle);
     const updated = await this.prisma.db.subscription.update({
       where: { id: sub.id },
       data: {

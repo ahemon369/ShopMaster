@@ -787,6 +787,26 @@ describeLocal('Phase 8 inventory & product management (integration)', () => {
     expect(invCsv.text).toContain('BRANCH,MAIN');
   });
 
+  it('CSV update re-links category on archived product (case-insensitive)', async () => {
+    const soap = await asA(http().get('/api/v1/products?search=SOAP-1')).expect(200);
+    const soapId = soap.body.items[0].id;
+    await asA(http().delete(`/api/v1/products/${soapId}`)).expect(200);
+    const header =
+      'name,sku,barcode,category,brand,unit,costPrice,salePrice,wholesalePrice,reorderLevel,trackStock,description,imageUrl,openingStock,branchCode';
+    const csv = [header, 'Soap Renamed,SOAP-1,111,hygiene,Lux,pcs,40.50,70,50,5,true,,,25,MAIN'].join('\n');
+    const res = await asA(http().post('/api/v1/products/import?mode=update'))
+      .attach('file', Buffer.from(csv), 'products.csv')
+      .expect(201);
+    expect(res.body).toMatchObject({ created: 0, updated: 1, skipped: 0 });
+    const after = await asA(http().get('/api/v1/products?search=SOAP-1')).expect(200);
+    expect(after.body.items[0].isActive).toBe(true);
+    expect(after.body.items[0].category.name).toBe('Hygiene');
+    const categories = await asA(http().get('/api/v1/categories')).expect(200);
+    expect(
+      categories.body.filter((c: { name: string }) => c.name.toLowerCase() === 'hygiene'),
+    ).toHaveLength(1);
+  });
+
   it('movements: type/warehouse/variant/search/date filters + branch-restricted scope', async () => {
     const byType = await asA(
       http().get('/api/v1/inventory/movements?type=TRANSFER_IN&pageSize=50'),

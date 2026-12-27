@@ -719,7 +719,11 @@ export default function AdminPage() {
                 className={selectClass}
                 value={grantCycle}
                 aria-label="Grant billing cycle"
-                onChange={(e) => setGrantCycle(e.target.value as BillingCycle)}
+                onChange={(e) => {
+                  const cycle = e.target.value as BillingCycle;
+                  setGrantCycle(cycle);
+                  setGrantMonths(cycle === 'ANNUAL' ? '12' : '1');
+                }}
               >
                 <option value="MONTHLY">Monthly</option>
                 <option value="ANNUAL">Yearly</option>
