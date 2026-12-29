@@ -181,6 +181,48 @@ function storeSession(auth: AuthResponse): AuthResponse {
   return auth;
 }
 
+/** Logo upload limits mirror the API business-logo rule (uploads.service). */
+export const LOGO_MAX_BYTES = 5 * 1024 * 1024;
+export const LOGO_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+
+/** Returns an error message, or null when the file is an acceptable logo. */
+export function validateLogoFile(file: { type: string; size: number }): string | null {
+  if (!(LOGO_CONTENT_TYPES as readonly string[]).includes(file.type)) {
+    return 'Logo must be a JPG, PNG or WebP image';
+  }
+  if (!Number.isInteger(file.size) || file.size <= 0) return 'Logo file is empty';
+  if (file.size > LOGO_MAX_BYTES) return 'Logo must be 5MB or smaller';
+  return null;
+}
+
+async function uploadImage(
+  file: File,
+  purpose: 'product-image' | 'business-logo',
+): Promise<string> {
+  const presign = await request<{
+    uploadUrl: string;
+    objectKey: string;
+    publicUrl?: string;
+    requiredHeaders: Record<string, string>;
+  }>(
+    '/uploads/presign',
+    {
+      method: 'POST',
+      body: JSON.stringify({ purpose, contentType: file.type, sizeBytes: file.size }),
+    },
+    true,
+  );
+  const put = await fetch(presign.uploadUrl, {
+    method: 'PUT',
+    headers: presign.requiredHeaders,
+    body: file,
+  });
+  if (!put.ok) throw new ApiError(`Image upload failed (${put.status})`, put.status);
+  // Prefer the public CDN URL; without one the object key URL only works
+  // if the bucket itself is public — the server documents this.
+  return presign.publicUrl ?? presign.uploadUrl.split('?')[0] ?? presign.objectKey;
+}
+
 export const api = {
   register: (input: {
     shopName: string;
@@ -335,33 +377,11 @@ export const api = {
   // the API only signs. 503 STORAGE_NOT_CONFIGURED surfaces as ApiError with
   // a paste-a-URL hint from the server.
   uploadsStatus: () => request<{ configured: boolean }>('/uploads/status', { method: 'GET' }, true),
-  uploadProductImage: async (file: File): Promise<string> => {
-    const presign = await request<{
-      uploadUrl: string;
-      objectKey: string;
-      publicUrl?: string;
-      requiredHeaders: Record<string, string>;
-    }>(
-      '/uploads/presign',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          purpose: 'product-image',
-          contentType: file.type,
-          sizeBytes: file.size,
-        }),
-      },
-      true,
-    );
-    const put = await fetch(presign.uploadUrl, {
-      method: 'PUT',
-      headers: presign.requiredHeaders,
-      body: file,
-    });
-    if (!put.ok) throw new ApiError(`Image upload failed (${put.status})`, put.status);
-    // Prefer the public CDN URL; without one the object key URL only works
-    // if the bucket itself is public — the server documents this.
-    return presign.publicUrl ?? presign.uploadUrl.split('?')[0] ?? presign.objectKey;
+  uploadProductImage: (file: File): Promise<string> => uploadImage(file, 'product-image'),
+  uploadBusinessLogo: (file: File): Promise<string> => {
+    const invalid = validateLogoFile(file);
+    if (invalid) return Promise.reject(new ApiError(invalid, 400));
+    return uploadImage(file, 'business-logo');
   },
   archiveProduct: (id: string) => request(`/products/${id}`, { method: 'DELETE' }, true),
 
@@ -2753,6 +2773,7 @@ export interface EmiSummary {
 // ------------------------------------------------------ Home Rent plan
 export interface RentalCompany {
   name: string;
+  logoUrl: string | null;
   crNo: string | null;
   phone: string | null;
   email: string | null;

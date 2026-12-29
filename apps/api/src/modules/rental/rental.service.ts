@@ -121,13 +121,14 @@ export class RentalService {
   private async companyInfo(user: AuthenticatedUser) {
     const tenant = await this.prisma.db.tenant.findUnique({
       where: { id: user.tenantId },
-      select: { name: true, phone: true, email: true, settings: true },
+      select: { name: true, logoUrl: true, phone: true, email: true, settings: true },
     });
     const settings = mergedBusinessSettings(tenant?.settings);
     return {
       currency: settings.currency,
       company: {
         name: tenant?.name ?? '',
+        logoUrl: tenant?.logoUrl ?? null,
         crNo: settings.crNo || null,
         phone: tenant?.phone ?? null,
         email: tenant?.email ?? null,

@@ -15,7 +15,7 @@ import { CouponsSettings } from '@/components/coupons-settings';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { api, type BusinessProfile, type EmiBankConfig } from '@/lib/api';
+import { api, validateLogoFile, type BusinessProfile, type EmiBankConfig } from '@/lib/api';
 import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 
@@ -129,6 +129,9 @@ export default function SettingsPage() {
   const [saved, setSaved] = useState(false);
   const [summaryMsg, setSummaryMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [logoMsg, setLogoMsg] = useState<string | null>(null);
+  const [logoError, setLogoError] = useState<string | null>(null);
 
   const sendTestSummary = useMutation({
     mutationFn: api.sendDailySummaryTest,
@@ -224,6 +227,30 @@ export default function SettingsPage() {
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((prev) => (prev ? { ...prev, [key]: value } : prev));
 
+  async function onPickLogo(file: File | undefined) {
+    if (!file) return;
+    setLogoMsg(null);
+    const invalid = validateLogoFile(file);
+    if (invalid) {
+      setLogoError(invalid);
+      return;
+    }
+    setUploadingLogo(true);
+    setLogoError(null);
+    try {
+      // Direct-to-R2 presigned upload (business-logo purpose); the returned
+      // public URL fills the field — Save settings persists it.
+      update('logoUrl', await api.uploadBusinessLogo(file));
+      setSaved(false);
+      setLogoMsg(t('settings.logoUploaded'));
+    } catch (err) {
+      // Includes 503 STORAGE_NOT_CONFIGURED — URL paste keeps working.
+      setLogoError(err instanceof Error ? err.message : t('settings.logoUploadFailed'));
+    } finally {
+      setUploadingLogo(false);
+    }
+  }
+
   return (
     <AppShell>
       <section className="rounded-lg border bg-card p-5">
@@ -262,13 +289,38 @@ export default function SettingsPage() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="logoUrl">{t('settings.logoUrl')}</Label>
-                <Input
-                  id="logoUrl"
-                  type="url"
-                  placeholder="https://example.com/logo.png"
-                  value={form.logoUrl}
-                  onChange={(e) => update('logoUrl', e.target.value)}
-                />
+                <div className="flex items-center gap-2">
+                  {form.logoUrl?.trim() && (
+                    <img
+                      src={form.logoUrl.trim()}
+                      alt={t('settings.logoPreview')}
+                      className="h-10 w-10 shrink-0 rounded-md border object-contain"
+                    />
+                  )}
+                  <Input
+                    id="logoUrl"
+                    type="url"
+                    placeholder="https://example.com/logo.png"
+                    value={form.logoUrl}
+                    onChange={(e) => update('logoUrl', e.target.value)}
+                  />
+                  <label className="inline-flex h-10 shrink-0 cursor-pointer items-center rounded-md border border-input bg-background px-3 text-sm hover:bg-accent">
+                    {uploadingLogo ? t('settings.logoUploading') : t('settings.logoUpload')}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      disabled={uploadingLogo}
+                      onChange={(e) => {
+                        void onPickLogo(e.target.files?.[0]);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+                <p className="text-xs text-muted-foreground">{t('settings.logoHint')}</p>
+                {logoMsg && <p className="text-sm text-primary">{logoMsg}</p>}
+                {logoError && <p className="text-sm text-destructive">{logoError}</p>}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="phone">{t('common.phone')}</Label>

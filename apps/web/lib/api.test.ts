@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api } from './api';
+import { api, validateLogoFile } from './api';
 import { useSessionStore } from '@/stores/session';
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -50,5 +50,49 @@ describe('api 401 refresh retry', () => {
     expect(String(fetchMock.mock.calls[1][0])).toContain('/auth/refresh');
     const retryHeaders = fetchMock.mock.calls[2][1].headers as Headers;
     expect(retryHeaders.get('Authorization')).toBe('Bearer fresh-token');
+  });
+});
+
+describe('logo upload', () => {
+  it('validates type and size', () => {
+    expect(validateLogoFile({ type: 'image/png', size: 1024 })).toBeNull();
+    expect(validateLogoFile({ type: 'image/gif', size: 1024 })).toMatch(/JPG, PNG or WebP/);
+    expect(validateLogoFile({ type: 'image/png', size: 6 * 1024 * 1024 })).toMatch(/5MB/);
+    expect(validateLogoFile({ type: 'image/png', size: 0 })).toMatch(/empty/);
+  });
+
+  it('presigns business-logo then PUTs to storage and returns public URL', async () => {
+    useSessionStore.getState().setSession('token', 'tenant-1');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          uploadUrl: 'https://r2.example/put?sig=1',
+          objectKey: 'tenants/tenant-1/business-logo/x.png',
+          publicUrl: 'https://cdn.example/tenants/tenant-1/business-logo/x.png',
+          requiredHeaders: { 'Content-Type': 'image/png', 'Content-Length': '4' },
+        }),
+      )
+      .mockResolvedValueOnce({ ok: true, status: 200 } as Response);
+    vi.stubGlobal('fetch', fetchMock);
+    const file = new File(['logo'], 'logo.png', { type: 'image/png' });
+    await expect(api.uploadBusinessLogo(file)).resolves.toBe(
+      'https://cdn.example/tenants/tenant-1/business-logo/x.png',
+    );
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/uploads/presign');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      purpose: 'business-logo',
+      contentType: 'image/png',
+      sizeBytes: 4,
+    });
+    expect(fetchMock.mock.calls[1][1].method).toBe('PUT');
+  });
+
+  it('rejects invalid logo before any request', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const file = new File(['x'], 'logo.gif', { type: 'image/gif' });
+    await expect(api.uploadBusinessLogo(file)).rejects.toThrow(/JPG, PNG or WebP/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

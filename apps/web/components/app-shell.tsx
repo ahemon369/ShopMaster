@@ -467,7 +467,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="flex h-full flex-col">
       <div className="flex h-16 items-center gap-3 border-b px-4">
         {tenant.logoUrl ? (
-          <img src={tenant.logoUrl} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" />
+          <img src={tenant.logoUrl} alt="" className="h-9 w-9 shrink-0 rounded-lg object-contain" />
         ) : (
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
             <Store className="h-5 w-5" aria-hidden />

@@ -386,6 +386,7 @@ export default function RentalPage() {
 <style>
   @page { size: A4; margin: 18mm; }
   body { font-family: Arial, Helvetica, sans-serif; color: #111; margin: 0; }
+  .logo { display: block; max-height: 84px; max-width: 240px; margin: 0 auto 8px; object-fit: contain; }
   h1 { text-align: center; font-size: 22px; margin: 0 0 4px; text-transform: uppercase; }
   h2 { text-align: center; font-size: 16px; margin: 0 0 2px; }
   h3 { text-align: center; font-size: 18px; letter-spacing: 2px; margin: 14px 0 18px; text-decoration: underline; }
@@ -397,6 +398,7 @@ export default function RentalPage() {
   footer { margin-top: 36px; text-align: center; font-size: 12px; color: #444; }
   @media print { body { margin: 0; } }
 </style></head><body>
+${contract.company.logoUrl ? `<img class="logo" src="${esc(contract.company.logoUrl)}" alt="">` : ''}
 <h1>${esc(contract.company.name)}</h1>
 <h2>${esc(contract.property.name)}${contract.unit.name ? ` — ${esc(contract.unit.name)}` : ''}</h2>
 <h3>TENANCY CONTRACT</h3>
