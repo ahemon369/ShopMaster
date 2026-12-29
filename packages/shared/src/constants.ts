@@ -1,5 +1,6 @@
 /** Shared enums/constants used by both web and api. Keep runtime-dependency free. */
 import type { EmiBankConfig } from './emi';
+import type { BusinessCurrency } from './money';
 import { DEFAULT_LOYALTY_CATEGORY_RATES, type LoyaltyCategoryKey } from './loyalty';
 
 export const SHOP_TYPES = [
@@ -426,7 +427,11 @@ export const CATEGORY_BY_LEGACY_SHOP_TYPE: Record<ShopType, BusinessCategoryCode
 
 /** Default business settings (Phase 5); stored merged on Tenant.settings. */
 export const DEFAULT_BUSINESS_SETTINGS = {
-  currency: 'BDT',
+  // BDT default (BD shops); QAR only changes rental/settings display.
+  currency: 'BDT' as BusinessCurrency,
+  // Qatar company Commercial Registration no. (contract header/footer);
+  // empty for BD businesses. Company phone/email live on Tenant columns.
+  crNo: '',
   timezone: 'Asia/Dhaka',
   invoicePrefix: 'INV',
   // Phase 9: purchase order number prefix (PO-000001).
@@ -460,7 +465,8 @@ export const DEFAULT_BUSINESS_SETTINGS = {
   emiBanks: [] as EmiBankConfig[],
 };
 export interface BusinessSettings {
-  currency: string;
+  currency: BusinessCurrency;
+  crNo: string;
   timezone: string;
   invoicePrefix: string;
   purchasePrefix: string;

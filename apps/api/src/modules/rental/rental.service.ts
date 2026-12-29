@@ -15,6 +15,7 @@ import {
   rentPeriodKey,
 } from '@shopmaster/shared';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
+import { mergedBusinessSettings } from '../../common/business-settings';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
 import {
@@ -37,6 +38,7 @@ import type {
   EndRentalLeaseDto,
   GenerateRentInvoicesDto,
   ListRentInvoicesQueryDto,
+  UpdateRentalLeaseDto,
   UpdateRentalPropertyDto,
   UpdateRentalTenantDto,
   UpdateRentalUnitDto,
@@ -64,7 +66,23 @@ const INVOICE_INCLUDE = {
   },
   lease: {
     include: {
-      unit: { include: { property: { select: { id: true, name: true, branchId: true } } } },
+      unit: {
+        include: {
+          property: {
+            select: {
+              id: true,
+              name: true,
+              branchId: true,
+              address: true,
+              buildingNo: true,
+              zone: true,
+              street: true,
+              eleNo: true,
+              area: true,
+            },
+          },
+        },
+      },
       rentalTenant: { select: { id: true, name: true, phone: true } },
     },
   },
@@ -97,13 +115,54 @@ export class RentalService {
     return this.prisma.tenant(user.tenantId);
   }
 
+  /** Business currency (BDT default / QAR) + company header for rental
+   * display, receipt and tenancy-contract print. Phone/email are the
+   * Tenant profile columns; CR no. is a business setting. */
+  private async companyInfo(user: AuthenticatedUser) {
+    const tenant = await this.prisma.db.tenant.findUnique({
+      where: { id: user.tenantId },
+      select: { name: true, phone: true, email: true, settings: true },
+    });
+    const settings = mergedBusinessSettings(tenant?.settings);
+    return {
+      currency: settings.currency,
+      company: {
+        name: tenant?.name ?? '',
+        crNo: settings.crNo || null,
+        phone: tenant?.phone ?? null,
+        email: tenant?.email ?? null,
+      },
+    };
+  }
+
   // ---------------------------------------------------------- serializers
+  /** Property summary embedded in unit/lease/invoice rows. */
+  private propertyRef(row: Row) {
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      name: row.name,
+      address: row.address ?? null,
+      buildingNo: row.buildingNo ?? null,
+      zone: row.zone ?? null,
+      street: row.street ?? null,
+      eleNo: row.eleNo ?? null,
+      area: row.area ?? null,
+      ...(row.branchId !== undefined ? { branchId: row.branchId } : {}),
+    };
+  }
+
   private property(row: Row) {
     return {
       id: row.id,
       branchId: row.branchId,
       name: row.name,
       address: row.address,
+      buildingNo: row.buildingNo ?? null,
+      zone: row.zone ?? null,
+      street: row.street ?? null,
+      eleNo: row.eleNo ?? null,
+      area: row.area ?? null,
       note: row.note,
       units: row.units?.map((u: Row) => this.unit(u)),
       createdAt: row.createdAt,
@@ -115,9 +174,10 @@ export class RentalService {
     return {
       id: row.id,
       propertyId: row.propertyId,
-      property: row.property ? { id: row.property.id, name: row.property.name } : undefined,
+      property: this.propertyRef(row.property),
       name: row.name,
       floor: row.floor,
+      propertyType: row.propertyType ?? null,
       monthlyRent: dec(poishaOf(row.monthlyRent)),
       status: row.status,
       note: row.note,
@@ -126,6 +186,7 @@ export class RentalService {
             id: row.leases[0].id,
             rentalTenant: row.leases[0].rentalTenant,
             monthlyRent: dec(poishaOf(row.leases[0].monthlyRent)),
+            kahramaaIncluded: row.leases[0].kahramaaIncluded ?? false,
             startDate: dateOnly(row.leases[0].startDate),
             endDate: dateOnly(row.leases[0].endDate),
           }
@@ -159,10 +220,9 @@ export class RentalService {
             id: row.unit.id,
             name: row.unit.name,
             floor: row.unit.floor,
+            propertyType: row.unit.propertyType ?? null,
             status: row.unit.status,
-            property: row.unit.property
-              ? { id: row.unit.property.id, name: row.unit.property.name }
-              : undefined,
+            property: this.propertyRef(row.unit.property),
           }
         : undefined,
       rentalTenant: row.rentalTenant
@@ -178,6 +238,7 @@ export class RentalService {
       dueDay: row.dueDay,
       advanceAmount: dec(poishaOf(row.advanceAmount)),
       securityDepositAmount: dec(poishaOf(row.securityDepositAmount)),
+      kahramaaIncluded: row.kahramaaIncluded ?? false,
       status: row.status,
       note: row.note,
       createdAt: row.createdAt,
@@ -217,12 +278,17 @@ export class RentalService {
             id: row.lease.id,
             monthlyRent: dec(poishaOf(row.lease.monthlyRent)),
             dueDay: row.lease.dueDay,
+            kahramaaIncluded: row.lease.kahramaaIncluded ?? false,
+            startDate: dateOnly(row.lease.startDate),
+            endDate: dateOnly(row.lease.endDate),
+            securityDepositAmount: dec(poishaOf(row.lease.securityDepositAmount ?? 0)),
             unit: row.lease.unit
               ? {
                   id: row.lease.unit.id,
                   name: row.lease.unit.name,
                   floor: row.lease.unit.floor,
-                  property: row.lease.unit.property,
+                  propertyType: row.lease.unit.propertyType ?? null,
+                  property: this.propertyRef(row.lease.unit.property),
                 }
               : undefined,
             rentalTenant: row.lease.rentalTenant,
@@ -402,7 +468,10 @@ export class RentalService {
         _sum: { amount: true },
       }),
     ]);
+    const { currency, company } = await this.companyInfo(user);
     return {
+      currency,
+      company,
       period: rentPeriodKey(period.year, period.month),
       properties,
       units,
@@ -455,6 +524,11 @@ export class RentalService {
         branchId,
         name: dto.name.trim(),
         address: dto.address?.trim() || null,
+        buildingNo: dto.buildingNo?.trim() || null,
+        zone: dto.zone?.trim() || null,
+        street: dto.street?.trim() || null,
+        eleNo: dto.eleNo?.trim() || null,
+        area: dto.area?.trim() || null,
         note: dto.note?.trim() || null,
       },
     });
@@ -472,6 +546,11 @@ export class RentalService {
       data: {
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.address !== undefined ? { address: dto.address.trim() || null } : {}),
+        ...(dto.buildingNo !== undefined ? { buildingNo: dto.buildingNo.trim() || null } : {}),
+        ...(dto.zone !== undefined ? { zone: dto.zone.trim() || null } : {}),
+        ...(dto.street !== undefined ? { street: dto.street.trim() || null } : {}),
+        ...(dto.eleNo !== undefined ? { eleNo: dto.eleNo.trim() || null } : {}),
+        ...(dto.area !== undefined ? { area: dto.area.trim() || null } : {}),
         ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
         ...(branchId !== undefined ? { branchId } : {}),
       },
@@ -500,7 +579,18 @@ export class RentalService {
     const rows = await this.tenant(user).rentalUnit.findMany({
       where: { deletedAt: null, ...(propertyId ? { propertyId } : {}) },
       include: {
-        property: { select: { id: true, name: true } },
+        property: {
+          select: {
+            id: true,
+            name: true,
+            address: true,
+            buildingNo: true,
+            zone: true,
+            street: true,
+            eleNo: true,
+            area: true,
+          },
+        },
         leases: {
           where: { status: 'ACTIVE', deletedAt: null },
           include: { rentalTenant: { select: { id: true, name: true, phone: true } } },
@@ -531,11 +621,25 @@ export class RentalService {
         propertyId: dto.propertyId,
         name: dto.name.trim(),
         floor: dto.floor?.trim() || null,
+        propertyType: dto.propertyType?.trim() || null,
         monthlyRent: dec(poishaOf(dto.monthlyRent)),
         status: dto.status ?? 'VACANT',
         note: dto.note?.trim() || null,
       },
-      include: { property: { select: { id: true, name: true } } },
+      include: {
+        property: {
+          select: {
+            id: true,
+            name: true,
+            address: true,
+            buildingNo: true,
+            zone: true,
+            street: true,
+            eleNo: true,
+            area: true,
+          },
+        },
+      },
     });
     return this.unit(created);
   }
@@ -552,6 +656,9 @@ export class RentalService {
       data: {
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.floor !== undefined ? { floor: dto.floor.trim() || null } : {}),
+        ...(dto.propertyType !== undefined
+          ? { propertyType: dto.propertyType.trim() || null }
+          : {}),
         ...(dto.monthlyRent !== undefined ? { monthlyRent: dec(poishaOf(dto.monthlyRent)) } : {}),
         ...(dto.status !== undefined ? { status: dto.status } : {}),
         ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
@@ -560,7 +667,20 @@ export class RentalService {
     return this.unit(
       await db.rentalUnit.findFirst({
         where: { id },
-        include: { property: { select: { id: true, name: true } } },
+        include: {
+          property: {
+            select: {
+              id: true,
+              name: true,
+              address: true,
+              buildingNo: true,
+              zone: true,
+              street: true,
+              eleNo: true,
+              area: true,
+            },
+          },
+        },
       }),
     );
   }
@@ -641,7 +761,20 @@ export class RentalService {
       },
       include: {
         unit: {
-          include: { property: { select: { id: true, name: true } } },
+          include: {
+            property: {
+              select: {
+                id: true,
+                name: true,
+                address: true,
+                buildingNo: true,
+                zone: true,
+                street: true,
+                eleNo: true,
+                area: true,
+              },
+            },
+          },
         },
         rentalTenant: { select: { id: true, name: true, phone: true } },
       },
@@ -704,6 +837,7 @@ export class RentalService {
           dueDay: dto.dueDay ?? 5,
           advanceAmount: dec(poishaOf(dto.advanceAmount ?? 0)),
           securityDepositAmount: dec(poishaOf(dto.securityDepositAmount ?? 0)),
+          kahramaaIncluded: dto.kahramaaIncluded ?? false,
           status: 'ACTIVE',
           note: dto.note?.trim() || null,
         },
@@ -725,7 +859,22 @@ export class RentalService {
     const full = await db.rentalLease.findFirst({
       where: { id: created.lease.id },
       include: {
-        unit: { include: { property: { select: { id: true, name: true } } } },
+        unit: {
+          include: {
+            property: {
+              select: {
+                id: true,
+                name: true,
+                address: true,
+                buildingNo: true,
+                zone: true,
+                street: true,
+                eleNo: true,
+                area: true,
+              },
+            },
+          },
+        },
         rentalTenant: { select: { id: true, name: true, phone: true } },
       },
     });
@@ -734,6 +883,108 @@ export class RentalService {
       currentMonthInvoice: created.invoice
         ? { id: created.invoice.id, number: created.invoice.number }
         : null,
+    };
+  }
+
+  /** Fix lease terms (rent/dates/Kahramaa/deposit) after entry. */
+  async updateLease(user: AuthenticatedUser, id: string, dto: UpdateRentalLeaseDto) {
+    const db = this.tenant(user);
+    const existing = await db.rentalLease.findFirst({ where: { id, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Lease not found');
+    if (dto.endDate) {
+      assertValidDhakaDate(dto.endDate, 'endDate');
+      if (dto.endDate < dateOnly(existing.startDate)!) {
+        throw new BadRequestException('endDate must be on or after startDate');
+      }
+    }
+    await db.rentalLease.updateMany({
+      where: { id },
+      data: {
+        ...(dto.endDate !== undefined ? { endDate: dhakaDateOnly(dto.endDate) } : {}),
+        ...(dto.monthlyRent !== undefined ? { monthlyRent: dec(poishaOf(dto.monthlyRent)) } : {}),
+        ...(dto.dueDay !== undefined ? { dueDay: dto.dueDay } : {}),
+        ...(dto.advanceAmount !== undefined
+          ? { advanceAmount: dec(poishaOf(dto.advanceAmount)) }
+          : {}),
+        ...(dto.securityDepositAmount !== undefined
+          ? { securityDepositAmount: dec(poishaOf(dto.securityDepositAmount)) }
+          : {}),
+        ...(dto.kahramaaIncluded !== undefined ? { kahramaaIncluded: dto.kahramaaIncluded } : {}),
+        ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
+      },
+    });
+    const full = await db.rentalLease.findFirst({
+      where: { id },
+      include: {
+        unit: {
+          include: {
+            property: {
+              select: {
+                id: true,
+                name: true,
+                address: true,
+                buildingNo: true,
+                zone: true,
+                street: true,
+                eleNo: true,
+                area: true,
+              },
+            },
+          },
+        },
+        rentalTenant: { select: { id: true, name: true, phone: true } },
+      },
+    });
+    return this.lease(full);
+  }
+
+  /**
+   * Tenancy-contract print data (Qatar paper style). This is the ONE
+   * endpoint that returns the tenant's full NID/Qatar ID — the paper
+   * contract shows it in full; every other response masks it. Guarded
+   * by rental.view like the rest of the module.
+   */
+  async leaseContract(user: AuthenticatedUser, id: string) {
+    const row = await this.tenant(user).rentalLease.findFirst({
+      where: { id, deletedAt: null },
+      include: {
+        unit: { include: { property: true } },
+        rentalTenant: true,
+      },
+    });
+    if (!row) throw new NotFoundException('Lease not found');
+    const { currency, company } = await this.companyInfo(user);
+    return {
+      currency,
+      company,
+      leaseId: row.id,
+      status: row.status,
+      // Paper contract date = tenancy start (re-entered contracts keep
+      // their original date this way; there is no separate field).
+      contractDate: dateOnly(row.startDate),
+      startDate: dateOnly(row.startDate),
+      endDate: dateOnly(row.endDate),
+      monthlyRent: dec(poishaOf(row.monthlyRent)),
+      advanceAmount: dec(poishaOf(row.advanceAmount)),
+      securityDepositAmount: dec(poishaOf(row.securityDepositAmount)),
+      kahramaaIncluded: row.kahramaaIncluded ?? false,
+      dueDay: row.dueDay,
+      property: this.property(row.unit.property),
+      unit: {
+        id: row.unit.id,
+        name: row.unit.name,
+        floor: row.unit.floor,
+        propertyType: row.unit.propertyType ?? null,
+      },
+      rentalTenant: {
+        id: row.rentalTenant.id,
+        name: row.rentalTenant.name,
+        phone: row.rentalTenant.phone,
+        // Full ID for the printed contract only (see doc comment).
+        nid: row.rentalTenant.nid,
+        nidMasked: maskNid(row.rentalTenant.nid),
+        address: row.rentalTenant.address,
+      },
     };
   }
 
@@ -771,7 +1022,22 @@ export class RentalService {
     const full = await db.rentalLease.findFirst({
       where: { id },
       include: {
-        unit: { include: { property: { select: { id: true, name: true } } } },
+        unit: {
+          include: {
+            property: {
+              select: {
+                id: true,
+                name: true,
+                address: true,
+                buildingNo: true,
+                zone: true,
+                street: true,
+                eleNo: true,
+                area: true,
+              },
+            },
+          },
+        },
         rentalTenant: { select: { id: true, name: true, phone: true } },
       },
     });
@@ -865,7 +1131,10 @@ export class RentalService {
       }),
       db.rentInvoice.count({ where }),
     ]);
+    const { currency, company } = await this.companyInfo(user);
     return {
+      currency,
+      company,
       items: rows.map((r: Row) => this.invoice(r)),
       total,
       page: query.page,
@@ -879,7 +1148,8 @@ export class RentalService {
       include: INVOICE_INCLUDE,
     });
     if (!row) throw new NotFoundException('Rent invoice not found');
-    return this.invoice(row);
+    const { currency, company } = await this.companyInfo(user);
+    return { ...this.invoice(row), currency, company };
   }
 
   async addCharge(user: AuthenticatedUser, id: string, dto: AddRentChargeDto) {
@@ -1002,7 +1272,18 @@ export class RentalService {
     const rows = await this.tenant(user).rentalMaintenance.findMany({
       where: { deletedAt: null, ...(propertyId ? { propertyId } : {}) },
       include: {
-        property: { select: { id: true, name: true } },
+        property: {
+          select: {
+            id: true,
+            name: true,
+            address: true,
+            buildingNo: true,
+            zone: true,
+            street: true,
+            eleNo: true,
+            area: true,
+          },
+        },
         unit: { select: { id: true, name: true } },
       },
       orderBy: { expenseDate: 'desc' },
@@ -1073,7 +1354,18 @@ export class RentalService {
           note: dto.note?.trim() || null,
         },
         include: {
-          property: { select: { id: true, name: true } },
+          property: {
+            select: {
+              id: true,
+              name: true,
+              address: true,
+              buildingNo: true,
+              zone: true,
+              street: true,
+              eleNo: true,
+              area: true,
+            },
+          },
           unit: { select: { id: true, name: true } },
         },
       });

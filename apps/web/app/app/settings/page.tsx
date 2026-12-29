@@ -28,10 +28,12 @@ const schema = z.object({
   logoUrl: z.string().url('Logo must be a valid URL').optional().or(z.literal('')),
   phone: z
     .string()
-    .regex(/^\+?[0-9]{10,15}$/, 'Phone must be 10-15 digits')
+    .regex(/^\+?[0-9]{8,15}$/, 'Phone must be 8-15 digits')
     .optional()
     .or(z.literal('')),
   email: z.string().email('Enter a valid email').optional().or(z.literal('')),
+  currency: z.enum(['BDT', 'QAR']),
+  crNo: z.string().max(60),
   addressLine: z.string().max(255),
   city: z.string().max(80),
   district: z.string().max(80),
@@ -86,6 +88,8 @@ function toForm(profile: BusinessProfile): FormState {
     logoUrl: profile.logoUrl ?? '',
     phone: profile.phone ?? '',
     email: profile.email ?? '',
+    currency: profile.settings.currency === 'QAR' ? 'QAR' : 'BDT',
+    crNo: profile.settings.crNo ?? '',
     addressLine: profile.addressLine ?? '',
     city: profile.city ?? '',
     district: profile.district ?? '',
@@ -171,7 +175,8 @@ export default function SettingsPage() {
         city: input.city,
         district: input.district,
         settings: {
-          currency: 'BDT',
+          currency: input.currency,
+          crNo: input.crNo.trim(),
           timezone: input.timezone,
           invoicePrefix: input.invoicePrefix,
           purchasePrefix: input.purchasePrefix,
@@ -281,6 +286,15 @@ export default function SettingsPage() {
                   value={form.email}
                   onChange={(e) => update('email', e.target.value)}
                 />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="crNo">{t('settings.crNo')}</Label>
+                <Input
+                  id="crNo"
+                  value={form.crNo}
+                  onChange={(e) => update('crNo', e.target.value)}
+                />
+                <p className="text-sm text-muted-foreground">{t('settings.crNoHint')}</p>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="addressLine">{t('common.address')}</Label>
@@ -477,7 +491,19 @@ export default function SettingsPage() {
                 />
                 <p className="text-sm text-muted-foreground">{t('settings.cashOpeningDesc')}</p>
               </div>
-              <p className="text-sm text-muted-foreground">{t('settings.currency')}</p>
+              <div className="space-y-2">
+                <Label htmlFor="currency">{t('settings.currency')}</Label>
+                <select
+                  id="currency"
+                  className={selectClass}
+                  value={form.currency}
+                  onChange={(e) => update('currency', e.target.value as 'BDT' | 'QAR')}
+                >
+                  <option value="BDT">{t('settings.currencyBdt')}</option>
+                  <option value="QAR">{t('settings.currencyQar')}</option>
+                </select>
+                <p className="text-sm text-muted-foreground">{t('settings.currencyHint')}</p>
+              </div>
             </div>
 
             <div className="space-y-3 border-t pt-6">

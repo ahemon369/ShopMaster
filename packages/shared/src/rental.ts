@@ -73,3 +73,51 @@ export function leaseCoversMonth(
   if (endDate && endDate < monthStart) return false;
   return true;
 }
+
+const CONTRACT_MONTHS = [
+  'JANUARY',
+  'FEBRUARY',
+  'MARCH',
+  'APRIL',
+  'MAY',
+  'JUNE',
+  'JULY',
+  'AUGUST',
+  'SEPTEMBER',
+  'OCTOBER',
+  'NOVEMBER',
+  'DECEMBER',
+];
+
+/** Tenancy-contract date: "2026-12-01" -> "01st DECEMBER 2026"
+ * (Qatar paper-contract style). Null/invalid -> "". */
+export function formatContractDate(value: string | null | undefined): string {
+  if (!value) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return '';
+  const year = match[1]!;
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return '';
+  const suffix =
+    day % 10 === 1 && day !== 11
+      ? 'st'
+      : day % 10 === 2 && day !== 12
+        ? 'nd'
+        : day % 10 === 3 && day !== 13
+          ? 'rd'
+          : 'th';
+  return `${String(day).padStart(2, '0')}${suffix} ${CONTRACT_MONTHS[month - 1]} ${year}`;
+}
+
+/** "01st DECEMBER 2026 to 30th NOVEMBER 2027"; open-ended -> "from …". */
+export function formatContractPeriod(
+  startDate: string | null | undefined,
+  endDate: string | null | undefined,
+): string {
+  const start = formatContractDate(startDate);
+  const end = formatContractDate(endDate);
+  if (start && end) return `${start} to ${end}`;
+  if (start) return `from ${start}`;
+  return end;
+}

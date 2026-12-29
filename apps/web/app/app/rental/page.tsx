@@ -3,12 +3,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageCircle, Printer, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
+import {
+  formatContractDate,
+  formatContractPeriod,
+  formatMoneyAmount,
+  moneyInWords,
+  normalizeCurrency,
+} from '@shopmaster/shared';
 import { AppShell } from '@/components/app-shell';
-import { taka } from '@/components/receipt';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { api, type RentInvoice } from '@/lib/api';
+import { api, type RentalLeaseContract, type RentInvoice } from '@/lib/api';
 import { useLang, type I18nKey } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { whatsAppLink } from '@/lib/whatsapp';
@@ -46,6 +52,13 @@ function dhakaPeriod(): string {
 }
 function dhakaToday(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
+}
+function esc(value: string | null | undefined): string {
+  return (value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
 }
 
 export default function RentalPage() {
@@ -102,6 +115,23 @@ export default function RentalPage() {
     enabled: ready,
   });
 
+  // Business currency (Settings): BDT default, QAR for Qatar re-rent.
+  // Display only — amounts are stored as-is, never converted.
+  const currency = normalizeCurrency(summary.data?.currency ?? invoices.data?.currency);
+  const money = (value: string | number) => formatMoneyAmount(value, currency);
+  const idLabel = currency === 'QAR' ? t('rental.qatarId') : t('rental.nid');
+  const idShort = currency === 'QAR' ? 'Qatar ID' : 'NID';
+  const chargeTypeLabel = (type: string) =>
+    type === 'GAS'
+      ? t('rental.chargeGas')
+      : type === 'WATER'
+        ? t('rental.chargeWater')
+        : type === 'ELECTRICITY'
+          ? t('rental.chargeElectricity')
+          : type === 'KAHRAMAA'
+            ? t('rental.chargeKahramaa')
+            : t('rental.chargeOther');
+
   const invalidate = () => {
     for (const key of [
       'rental-summary',
@@ -129,11 +159,20 @@ export default function RentalPage() {
     });
 
   // Forms (simple controlled state per form)
-  const [propertyForm, setPropertyForm] = useState({ name: '', address: '' });
+  const [propertyForm, setPropertyForm] = useState({
+    name: '',
+    address: '',
+    buildingNo: '',
+    zone: '',
+    street: '',
+    eleNo: '',
+    area: '',
+  });
   const [unitForm, setUnitForm] = useState({
     propertyId: '',
     name: '',
     floor: '',
+    propertyType: '',
     monthlyRent: '',
   });
   const [tenantForm, setTenantForm] = useState({ name: '', phone: '', nid: '', address: '' });
@@ -146,10 +185,11 @@ export default function RentalPage() {
     dueDay: '5',
     advanceAmount: '',
     securityDepositAmount: '',
+    kahramaaIncluded: false,
   });
   const [collectForm, setCollectForm] = useState({ amount: '', method: 'CASH' });
   const [chargeForm, setChargeForm] = useState({
-    type: 'ELECTRICITY' as 'GAS' | 'WATER' | 'ELECTRICITY' | 'OTHER',
+    type: 'ELECTRICITY' as 'GAS' | 'WATER' | 'ELECTRICITY' | 'KAHRAMAA' | 'OTHER',
     amount: '',
     label: '',
   });
@@ -164,6 +204,11 @@ export default function RentalPage() {
     api.createRentalProperty({
       name: propertyForm.name,
       ...(propertyForm.address.trim() ? { address: propertyForm.address.trim() } : {}),
+      ...(propertyForm.buildingNo.trim() ? { buildingNo: propertyForm.buildingNo.trim() } : {}),
+      ...(propertyForm.zone.trim() ? { zone: propertyForm.zone.trim() } : {}),
+      ...(propertyForm.street.trim() ? { street: propertyForm.street.trim() } : {}),
+      ...(propertyForm.eleNo.trim() ? { eleNo: propertyForm.eleNo.trim() } : {}),
+      ...(propertyForm.area.trim() ? { area: propertyForm.area.trim() } : {}),
     }),
   );
   const createUnit = mutation(() =>
@@ -171,6 +216,7 @@ export default function RentalPage() {
       propertyId: unitForm.propertyId || properties.data?.items[0]?.id || '',
       name: unitForm.name,
       ...(unitForm.floor.trim() ? { floor: unitForm.floor.trim() } : {}),
+      ...(unitForm.propertyType.trim() ? { propertyType: unitForm.propertyType.trim() } : {}),
       monthlyRent: Number(unitForm.monthlyRent) || 0,
     }),
   );
@@ -194,6 +240,7 @@ export default function RentalPage() {
       ...(leaseForm.securityDepositAmount
         ? { securityDepositAmount: Number(leaseForm.securityDepositAmount) }
         : {}),
+      kahramaaIncluded: leaseForm.kahramaaIncluded,
     }),
   );
   const endLease = mutation((id: string) => api.endRentalLease(id));
@@ -272,23 +319,109 @@ export default function RentalPage() {
   const printReceipt = (invoice: RentInvoice) => {
     const tenant = invoice.lease?.rentalTenant;
     const unit = invoice.lease?.unit;
+    const company = invoice.company ?? summary.data?.company;
     const lines = [
+      ...(company?.name ? [company.name] : []),
       t('rental.receipt'),
       `${t('rental.invoice')}: ${invoice.number} (${invoice.period})`,
       `${t('rental.tenant')}: ${tenant?.name ?? ''} ${tenant?.phone ?? ''}`,
       `${t('rental.unit')}: ${unit?.property?.name ?? ''} · ${unit?.name ?? ''}`,
-      `${t('rental.rent')}: ${taka(invoice.rentAmount)}`,
-      ...(invoice.charges ?? []).map((c) => `${c.label || c.type}: ${taka(c.amount)}`),
-      `${t('rental.total')}: ${taka(invoice.totalAmount)}`,
-      `${t('rental.paid')}: ${taka(invoice.paidAmount)}`,
-      `${t('rental.due')}: ${taka(invoice.dueAmount)}`,
+      `${t('rental.rent')}: ${money(invoice.rentAmount)}`,
+      ...(invoice.charges ?? []).map(
+        (c) => `${c.label || chargeTypeLabel(c.type)}: ${money(c.amount)}`,
+      ),
+      `${t('rental.total')}: ${money(invoice.totalAmount)}`,
+      `${t('rental.paid')}: ${money(invoice.paidAmount)}`,
+      `${t('rental.due')}: ${money(invoice.dueAmount)}`,
+      ...[company?.crNo ? `CR NO: ${company.crNo}` : '', company?.phone ?? '', company?.email ?? '']
+        .filter(Boolean)
+        .map((line) => line),
     ];
     const win = window.open('', '_blank', 'width=420,height=600');
     if (!win) return;
     win.document.write(
-      `<pre style="font-family:monospace;font-size:14px;white-space:pre-wrap">${lines.join('\n')}</pre>`,
+      `<pre style="font-family:monospace;font-size:14px;white-space:pre-wrap">${esc(lines.join('\n'))}</pre>`,
     );
     win.document.close();
+    win.print();
+  };
+
+  /** A4 tenancy contract (Qatar paper style) in a print window.
+   * Full Qatar ID/NID prints here only; lists stay masked. */
+  const printContract = async (leaseId: string) => {
+    let contract: RentalLeaseContract;
+    try {
+      contract = await api.rentalLeaseContract(leaseId);
+    } catch (e) {
+      setError((e as Error).message);
+      return;
+    }
+    const cur = normalizeCurrency(contract.currency);
+    const fmt = (value: string | number) => formatMoneyAmount(value, cur);
+    const words = (value: string) => moneyInWords(Math.round(Number(value) * 100), cur);
+    const kahramaaSuffix =
+      cur === 'QAR' ? (contract.kahramaaIncluded ? ' (Including Kahramaa)' : ' + Kahramaa') : '';
+    const deposit = Number(contract.securityDepositAmount);
+    const address = [
+      contract.property.area,
+      contract.unit.name,
+      contract.property.buildingNo ? `Building ${contract.property.buildingNo}` : '',
+      contract.property.zone ? `Zone ${contract.property.zone}` : '',
+      contract.property.street ? `Street ${contract.property.street}` : '',
+      contract.property.eleNo ? `ELE NO: ${contract.property.eleNo}` : '',
+      contract.property.address && cur === 'BDT' ? contract.property.address : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+    const row = (label: string, value: string) =>
+      `<tr><td class="label">${esc(label)}</td><td>${esc(value)}</td></tr>`;
+    const footer = [
+      contract.company.crNo ? `CR NO: ${contract.company.crNo}` : '',
+      contract.company.phone ?? '',
+      contract.company.email ?? '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(t('rental.contract'))}</title>
+<style>
+  @page { size: A4; margin: 18mm; }
+  body { font-family: Arial, Helvetica, sans-serif; color: #111; margin: 0; }
+  h1 { text-align: center; font-size: 22px; margin: 0 0 4px; text-transform: uppercase; }
+  h2 { text-align: center; font-size: 16px; margin: 0 0 2px; }
+  h3 { text-align: center; font-size: 18px; letter-spacing: 2px; margin: 14px 0 18px; text-decoration: underline; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td { padding: 7px 8px; border-bottom: 1px solid #ccc; vertical-align: top; }
+  td.label { width: 34%; font-weight: bold; }
+  .sign { display: flex; justify-content: space-between; margin-top: 64px; font-size: 14px; }
+  .sign div { width: 40%; border-top: 1px solid #111; padding-top: 6px; text-align: center; }
+  footer { margin-top: 36px; text-align: center; font-size: 12px; color: #444; }
+  @media print { body { margin: 0; } }
+</style></head><body>
+<h1>${esc(contract.company.name)}</h1>
+<h2>${esc(contract.property.name)}${contract.unit.name ? ` — ${esc(contract.unit.name)}` : ''}</h2>
+<h3>TENANCY CONTRACT</h3>
+<table>
+${row('DATE', formatContractDate(contract.contractDate))}
+${row('TYPE OF PROPERTY', contract.unit.propertyType ?? '')}
+${row('ADDRESS', address)}
+${row('RE-RENT OWNER', contract.company.name + (contract.company.crNo ? ` (CR NO: ${contract.company.crNo})` : ''))}
+${row('TENANT', contract.rentalTenant.name)}
+${row(cur === 'QAR' ? 'QATAR ID' : 'NID', contract.rentalTenant.nid ?? '')}
+${row('Mobile', contract.rentalTenant.phone)}
+${row('PERIOD OF TENANCY', formatContractPeriod(contract.startDate, contract.endDate))}
+${row('RENT', `${fmt(contract.monthlyRent)}${kahramaaSuffix}`)}
+${row('RENT IN WORDS', `${words(contract.monthlyRent)}${cur === 'QAR' && !contract.kahramaaIncluded ? ' + Kahramaa' : ''}`)}
+${row('DEPOSIT', deposit > 0 ? `${fmt(contract.securityDepositAmount)} (${words(contract.securityDepositAmount)})` : 'NO DEPOSIT')}
+${Number(contract.advanceAmount) > 0 ? row('ADVANCE', fmt(contract.advanceAmount)) : ''}
+</table>
+<div class="sign"><div>RE-RENT OWNER</div><div>TENANT</div></div>
+${footer ? `<footer>${esc(footer)}</footer>` : ''}
+</body></html>`;
+    const win = window.open('', '_blank', 'width=820,height=1000');
+    if (!win) return;
+    win.document.write(html);
+    win.document.close();
+    win.focus();
     win.print();
   };
 
@@ -345,10 +478,10 @@ export default function RentalPage() {
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               {[
-                [t('rental.collectedMonth'), taka(summary.data?.collectedThisMonth ?? 0)],
-                [t('rental.totalDue'), taka(summary.data?.totalDue ?? 0)],
-                [t('rental.monthBilled'), taka(summary.data?.monthBilled ?? 0)],
-                [t('rental.maintenanceMonth'), taka(summary.data?.maintenanceThisMonth ?? 0)],
+                [t('rental.collectedMonth'), money(summary.data?.collectedThisMonth ?? 0)],
+                [t('rental.totalDue'), money(summary.data?.totalDue ?? 0)],
+                [t('rental.monthBilled'), money(summary.data?.monthBilled ?? 0)],
+                [t('rental.maintenanceMonth'), money(summary.data?.maintenanceThisMonth ?? 0)],
                 [t('rental.vacant'), String(summary.data?.vacantUnits ?? 0)],
                 [t('rental.occupied'), String(summary.data?.occupiedUnits ?? 0)],
                 [t('rental.occupancy'), `${summary.data?.occupancyPercent ?? 0}%`],
@@ -387,7 +520,7 @@ export default function RentalPage() {
                 <Input
                   type="number"
                   min="0"
-                  placeholder={t('rental.amount')}
+                  placeholder={`${t('rental.amount')} (${currency})`}
                   value={maintenanceForm.amount}
                   onChange={(e) =>
                     setMaintenanceForm({ ...maintenanceForm, amount: e.target.value })
@@ -406,7 +539,7 @@ export default function RentalPage() {
                     <span>
                       {m.property?.name} · {m.title}
                     </span>
-                    <span>{taka(m.amount)}</span>
+                    <span>{money(m.amount)}</span>
                   </li>
                 ))}
               </ul>
@@ -430,6 +563,35 @@ export default function RentalPage() {
                     value={propertyForm.address}
                     onChange={(e) => setPropertyForm({ ...propertyForm, address: e.target.value })}
                   />
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <Input
+                      placeholder={t('rental.area')}
+                      value={propertyForm.area}
+                      onChange={(e) => setPropertyForm({ ...propertyForm, area: e.target.value })}
+                    />
+                    <Input
+                      placeholder={t('rental.buildingNo')}
+                      value={propertyForm.buildingNo}
+                      onChange={(e) =>
+                        setPropertyForm({ ...propertyForm, buildingNo: e.target.value })
+                      }
+                    />
+                    <Input
+                      placeholder={t('rental.zone')}
+                      value={propertyForm.zone}
+                      onChange={(e) => setPropertyForm({ ...propertyForm, zone: e.target.value })}
+                    />
+                    <Input
+                      placeholder={t('rental.street')}
+                      value={propertyForm.street}
+                      onChange={(e) => setPropertyForm({ ...propertyForm, street: e.target.value })}
+                    />
+                    <Input
+                      placeholder={t('rental.eleNo')}
+                      value={propertyForm.eleNo}
+                      onChange={(e) => setPropertyForm({ ...propertyForm, eleNo: e.target.value })}
+                    />
+                  </div>
                   <Button
                     onClick={() => createProperty.mutate(undefined)}
                     disabled={!propertyForm.name.trim()}
@@ -464,9 +626,15 @@ export default function RentalPage() {
                     onChange={(e) => setUnitForm({ ...unitForm, floor: e.target.value })}
                   />
                   <Input
+                    className="sm:col-span-2"
+                    placeholder={t('rental.propertyType')}
+                    value={unitForm.propertyType}
+                    onChange={(e) => setUnitForm({ ...unitForm, propertyType: e.target.value })}
+                  />
+                  <Input
                     type="number"
                     min="0"
-                    placeholder={t('rental.monthlyRent')}
+                    placeholder={`${t('rental.monthlyRent')} (${currency})`}
                     value={unitForm.monthlyRent}
                     onChange={(e) => setUnitForm({ ...unitForm, monthlyRent: e.target.value })}
                   />
@@ -488,8 +656,25 @@ export default function RentalPage() {
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <p className="font-semibold">{property.name}</p>
-                      {property.address ? (
-                        <p className="text-xs text-muted-foreground">{property.address}</p>
+                      {property.address ||
+                      property.area ||
+                      property.zone ||
+                      property.street ||
+                      property.eleNo ? (
+                        <p className="text-xs text-muted-foreground">
+                          {[
+                            property.area,
+                            property.address,
+                            property.buildingNo
+                              ? `${t('rental.buildingNo')} ${property.buildingNo}`
+                              : '',
+                            property.zone ? `${t('rental.zone')} ${property.zone}` : '',
+                            property.street ? `${t('rental.street')} ${property.street}` : '',
+                            property.eleNo ? `ELE ${property.eleNo}` : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
                       ) : null}
                     </div>
                     <Button
@@ -507,7 +692,10 @@ export default function RentalPage() {
                         {unit.floor ? (
                           <span className="text-muted-foreground">{unit.floor}</span>
                         ) : null}
-                        <span>{taka(unit.monthlyRent)}</span>
+                        {unit.propertyType ? (
+                          <span className="text-muted-foreground">{unit.propertyType}</span>
+                        ) : null}
+                        <span>{money(unit.monthlyRent)}</span>
                         <span
                           className={`rounded-full px-2 py-0.5 text-xs ${statusClass(unit.status)}`}
                         >
@@ -556,7 +744,7 @@ export default function RentalPage() {
                     onChange={(e) => setTenantForm({ ...tenantForm, phone: e.target.value })}
                   />
                   <Input
-                    placeholder={t('rental.nid')}
+                    placeholder={idLabel}
                     value={tenantForm.nid}
                     onChange={(e) => setTenantForm({ ...tenantForm, nid: e.target.value })}
                   />
@@ -579,7 +767,9 @@ export default function RentalPage() {
                       <span className="font-medium">{tenant.name}</span>
                       <span className="text-muted-foreground">{tenant.phone}</span>
                       {tenant.nidMasked ? (
-                        <span className="text-muted-foreground">NID {tenant.nidMasked}</span>
+                        <span className="text-muted-foreground">
+                          {idShort} {tenant.nidMasked}
+                        </span>
                       ) : null}
                       <Button
                         size="sm"
@@ -607,7 +797,7 @@ export default function RentalPage() {
                     <option value="">{t('rental.selectUnit')}</option>
                     {vacantUnits.map((unit) => (
                       <option key={unit.id} value={unit.id}>
-                        {unit.property?.name} · {unit.name} · {taka(unit.monthlyRent)}
+                        {unit.property?.name} · {unit.name} · {money(unit.monthlyRent)}
                       </option>
                     ))}
                   </select>
@@ -642,7 +832,7 @@ export default function RentalPage() {
                   <Input
                     type="number"
                     min="0"
-                    placeholder={t('rental.monthlyRent')}
+                    placeholder={`${t('rental.monthlyRent')} (${currency})`}
                     value={leaseForm.monthlyRent}
                     onChange={(e) => setLeaseForm({ ...leaseForm, monthlyRent: e.target.value })}
                   />
@@ -657,14 +847,14 @@ export default function RentalPage() {
                   <Input
                     type="number"
                     min="0"
-                    placeholder={t('rental.advance')}
+                    placeholder={`${t('rental.advance')} (${currency})`}
                     value={leaseForm.advanceAmount}
                     onChange={(e) => setLeaseForm({ ...leaseForm, advanceAmount: e.target.value })}
                   />
                   <Input
                     type="number"
                     min="0"
-                    placeholder={t('rental.deposit')}
+                    placeholder={`${t('rental.deposit')} (${currency})`}
                     value={leaseForm.securityDepositAmount}
                     onChange={(e) =>
                       setLeaseForm({
@@ -673,6 +863,18 @@ export default function RentalPage() {
                       })
                     }
                   />
+                  <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                    <input
+                      type="checkbox"
+                      checked={leaseForm.kahramaaIncluded}
+                      onChange={(e) =>
+                        setLeaseForm({ ...leaseForm, kahramaaIncluded: e.target.checked })
+                      }
+                    />
+                    {leaseForm.kahramaaIncluded
+                      ? t('rental.kahramaaIncluded')
+                      : t('rental.kahramaaExcluded')}
+                  </label>
                 </div>
                 <Button
                   className="mt-2"
@@ -693,7 +895,7 @@ export default function RentalPage() {
                     <span>
                       {lease.rentalTenant?.name} · {lease.rentalTenant?.phone}
                     </span>
-                    <span>{taka(lease.monthlyRent)}</span>
+                    <span>{money(lease.monthlyRent)}</span>
                     <span className="text-muted-foreground">
                       {lease.startDate} → {lease.endDate ?? '…'}
                     </span>
@@ -702,16 +904,28 @@ export default function RentalPage() {
                     >
                       {lease.status === 'ACTIVE' ? t('rental.leaseActive') : t('rental.leaseEnded')}
                     </span>
-                    {lease.status === 'ACTIVE' ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="ml-auto"
-                        onClick={() => endLease.mutate(lease.id)}
-                      >
-                        {t('rental.endLease')}
-                      </Button>
+                    {currency === 'QAR' ? (
+                      <span className="text-muted-foreground">
+                        {lease.kahramaaIncluded
+                          ? t('rental.kahramaaIncluded')
+                          : t('rental.kahramaaExcluded')}
+                      </span>
                     ) : null}
+                    <span className="ml-auto flex gap-1">
+                      <Button size="sm" variant="outline" onClick={() => printContract(lease.id)}>
+                        <Printer className="mr-1 h-4 w-4" aria-hidden />
+                        {t('rental.printContract')}
+                      </Button>
+                      {lease.status === 'ACTIVE' ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => endLease.mutate(lease.id)}
+                        >
+                          {t('rental.endLease')}
+                        </Button>
+                      ) : null}
+                    </span>
                   </li>
                 ))}
                 {(leases.data?.items ?? []).length === 0 ? (
@@ -773,7 +987,7 @@ export default function RentalPage() {
                   {(invoices.data?.items ?? []).map((invoice) => {
                     const wa = whatsAppLink(
                       invoice.lease?.rentalTenant?.phone,
-                      `${invoice.lease?.rentalTenant?.name ?? ''}, ${invoice.period} rent due ${taka(invoice.dueAmount)} (${invoice.number}). Please pay by ${invoice.dueDate}.`,
+                      `${invoice.lease?.rentalTenant?.name ?? ''}, ${invoice.period} rent due ${money(invoice.dueAmount)} (${invoice.number}). Please pay by ${invoice.dueDate}.`,
                     );
                     return (
                       <tr key={invoice.id} className="border-b last:border-0">
@@ -792,9 +1006,9 @@ export default function RentalPage() {
                         <td className="p-2">
                           {invoice.lease?.unit?.property?.name} · {invoice.lease?.unit?.name}
                         </td>
-                        <td className="p-2">{taka(invoice.totalAmount)}</td>
-                        <td className="p-2">{taka(invoice.paidAmount)}</td>
-                        <td className="p-2 font-medium">{taka(invoice.dueAmount)}</td>
+                        <td className="p-2">{money(invoice.totalAmount)}</td>
+                        <td className="p-2">{money(invoice.paidAmount)}</td>
+                        <td className="p-2 font-medium">{money(invoice.dueAmount)}</td>
                         <td className="p-2">{invoice.dueDate}</td>
                         <td className="p-2">
                           <div className="flex items-center gap-1">
@@ -851,25 +1065,25 @@ export default function RentalPage() {
               <dl className="mt-3 space-y-1 text-sm">
                 <div className="flex justify-between">
                   <dt>{t('rental.rent')}</dt>
-                  <dd>{taka(selected.rentAmount)}</dd>
+                  <dd>{money(selected.rentAmount)}</dd>
                 </div>
                 {(selected.charges ?? []).map((charge) => (
                   <div key={charge.id} className="flex justify-between">
-                    <dt>{charge.label || charge.type}</dt>
-                    <dd>{taka(charge.amount)}</dd>
+                    <dt>{charge.label || chargeTypeLabel(charge.type)}</dt>
+                    <dd>{money(charge.amount)}</dd>
                   </div>
                 ))}
                 <div className="flex justify-between font-semibold">
                   <dt>{t('rental.total')}</dt>
-                  <dd>{taka(selected.totalAmount)}</dd>
+                  <dd>{money(selected.totalAmount)}</dd>
                 </div>
                 <div className="flex justify-between">
                   <dt>{t('rental.paid')}</dt>
-                  <dd>{taka(selected.paidAmount)}</dd>
+                  <dd>{money(selected.paidAmount)}</dd>
                 </div>
                 <div className="flex justify-between font-semibold">
                   <dt>{t('rental.due')}</dt>
-                  <dd>{taka(selected.dueAmount)}</dd>
+                  <dd>{money(selected.dueAmount)}</dd>
                 </div>
               </dl>
               {(selected.payments ?? []).length > 0 ? (
@@ -884,7 +1098,7 @@ export default function RentalPage() {
                             timeZone: 'Asia/Dhaka',
                           })}
                         </span>
-                        <span>{taka(payment.amount)}</span>
+                        <span>{money(payment.amount)}</span>
                       </li>
                     ))}
                   </ul>
@@ -897,7 +1111,7 @@ export default function RentalPage() {
                     <Input
                       type="number"
                       min="0"
-                      placeholder={t('rental.amount')}
+                      placeholder={`${t('rental.amount')} (${currency})`}
                       value={collectForm.amount}
                       onChange={(e) => setCollectForm({ ...collectForm, amount: e.target.value })}
                     />
@@ -933,12 +1147,13 @@ export default function RentalPage() {
                       <option value="GAS">{t('rental.chargeGas')}</option>
                       <option value="WATER">{t('rental.chargeWater')}</option>
                       <option value="ELECTRICITY">{t('rental.chargeElectricity')}</option>
+                      <option value="KAHRAMAA">{t('rental.chargeKahramaa')}</option>
                       <option value="OTHER">{t('rental.chargeOther')}</option>
                     </select>
                     <Input
                       type="number"
                       min="0"
-                      placeholder={t('rental.amount')}
+                      placeholder={`${t('rental.amount')} (${currency})`}
                       value={chargeForm.amount}
                       onChange={(e) => setChargeForm({ ...chargeForm, amount: e.target.value })}
                     />

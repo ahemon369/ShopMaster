@@ -6,6 +6,9 @@
  * idempotent, maintenance linked Expense, lease end -> vacant,
  * shop tenant feature-blocked, cross-tenant isolation, plan in public
  * list. Accounting: rent Payment has no sale/customer link.
+ * Qatar adaptation (2026-12-30, FAKE data only): QAR currency setting,
+ * CR no., contract address parts/property type, Kahramaa flag + charge,
+ * contract endpoint (full Qatar ID there, masked elsewhere), BDT default.
  */
 import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -269,5 +272,143 @@ describeLocal('Home Rent plan (integration)', () => {
     const units = await http().get('/api/v1/rental/units').set(auth(tokenA)).expect(200);
     expect(units.body.items[0].status).toBe('VACANT');
     expect(units.body.items[0].activeLease).toBeNull();
+  });
+  it('Qatar: QAR currency + CR persist, invalid currency rejected, BDT default kept', async () => {
+    const before = await http().get('/api/v1/rental/summary').set(auth(tokenB)).expect(200);
+    expect(before.body.currency).toBe('BDT');
+
+    await http()
+      .patch('/api/v1/businesses/current')
+      .set(auth(tokenA))
+      .send({ settings: { currency: 'USD' } })
+      .expect(400);
+
+    const updated = await http()
+      .patch('/api/v1/businesses/current')
+      .set(auth(tokenA))
+      .send({
+        phone: '+97455550000',
+        email: 'fake-company@test.example',
+        settings: { currency: 'QAR', crNo: '123456' },
+      })
+      .expect(200);
+    expect(updated.body.settings.currency).toBe('QAR');
+    expect(updated.body.settings.crNo).toBe('123456');
+    expect(updated.body.phone).toBe('+97455550000');
+
+    const summary = await http().get('/api/v1/rental/summary').set(auth(tokenA)).expect(200);
+    expect(summary.body.currency).toBe('QAR');
+    expect(summary.body.company.crNo).toBe('123456');
+    expect(summary.body.company.email).toBe('fake-company@test.example');
+  });
+
+  it('Qatar: villa/unit/tenant/lease fields round-trip, KAHRAMAA charge, contract data', async () => {
+    const property = await http()
+      .post('/api/v1/rental/properties')
+      .set(auth(tokenA))
+      .send({
+        name: 'VILLA-04',
+        area: 'Fake Area, Doha',
+        buildingNo: '12',
+        zone: '55',
+        street: '820',
+        eleNo: '87654321',
+      })
+      .expect(201);
+    expect(property.body).toMatchObject({
+      area: 'Fake Area, Doha',
+      buildingNo: '12',
+      zone: '55',
+      street: '820',
+      eleNo: '87654321',
+    });
+
+    const patchedProperty = await http()
+      .patch(`/api/v1/rental/properties/${property.body.id}`)
+      .set(auth(tokenA))
+      .send({ zone: '56' })
+      .expect(200);
+    expect(patchedProperty.body.zone).toBe('56');
+
+    const unit = await http()
+      .post('/api/v1/rental/units')
+      .set(auth(tokenA))
+      .send({
+        propertyId: property.body.id,
+        name: 'VILLA-04',
+        propertyType: 'Family Accommodation (Two Bedroom, Hall, Kitchen, Bathroom)',
+        monthlyRent: 3500,
+      })
+      .expect(201);
+    expect(unit.body.propertyType).toContain('Family Accommodation');
+    expect(unit.body.property.eleNo).toBe('87654321');
+
+    const tenant = await http()
+      .post('/api/v1/rental/tenants')
+      .set(auth(tokenA))
+      .send({ name: 'Fake Tenant', phone: '+97455550123', nid: '12345678901' })
+      .expect(201);
+    expect(tenant.body.nidMasked).toBe('••••8901');
+    expect(tenant.body.nid).toBeUndefined();
+
+    const lease = await http()
+      .post('/api/v1/rental/leases')
+      .set(auth(tokenA))
+      .send({
+        unitId: unit.body.id,
+        rentalTenantId: tenant.body.id,
+        startDate: '2026-12-01',
+        endDate: '2027-11-30',
+        monthlyRent: 3500,
+        securityDepositAmount: 0,
+        kahramaaIncluded: false,
+      })
+      .expect(201);
+    expect(lease.body.kahramaaIncluded).toBe(false);
+    expect(lease.body.unit.propertyType).toContain('Family Accommodation');
+    expect(lease.body.unit.property.zone).toBe('56');
+
+    // Contract print data: full Qatar ID only here + company/CR/currency.
+    const contract = await http()
+      .get(`/api/v1/rental/leases/${lease.body.id}/contract`)
+      .set(auth(tokenA))
+      .expect(200);
+    expect(contract.body.currency).toBe('QAR');
+    expect(contract.body.company.crNo).toBe('123456');
+    expect(contract.body.contractDate).toBe('2026-12-01');
+    expect(contract.body.startDate).toBe('2026-12-01');
+    expect(contract.body.endDate).toBe('2027-11-30');
+    expect(contract.body.monthlyRent).toBe('3500.00');
+    expect(contract.body.securityDepositAmount).toBe('0.00');
+    expect(contract.body.kahramaaIncluded).toBe(false);
+    expect(contract.body.rentalTenant.nid).toBe('12345678901');
+    expect(contract.body.rentalTenant.phone).toBe('+97455550123');
+    expect(contract.body.property.eleNo).toBe('87654321');
+    // Cross-tenant contract access is isolated.
+    await http()
+      .get(`/api/v1/rental/leases/${lease.body.id}/contract`)
+      .set(auth(tokenB))
+      .expect(404);
+
+    // KAHRAMAA charge on the auto-created current-month invoice.
+    expect(lease.body.currentMonthInvoice).toBeTruthy();
+    const charged = await http()
+      .post(`/api/v1/rental/invoices/${lease.body.currentMonthInvoice.id}/charges`)
+      .set(auth(tokenA))
+      .send({ type: 'KAHRAMAA', amount: 250 })
+      .expect(201);
+    expect(charged.body.currency).toBe('QAR');
+    expect(charged.body.company.crNo).toBe('123456');
+    expect(charged.body.charges[0].type).toBe('KAHRAMAA');
+    expect(charged.body.totalAmount).toBe('3750.00');
+    expect(charged.body.lease.kahramaaIncluded).toBe(false);
+
+    // Lease terms can be fixed after entry.
+    const patchedLease = await http()
+      .patch(`/api/v1/rental/leases/${lease.body.id}`)
+      .set(auth(tokenA))
+      .send({ kahramaaIncluded: true })
+      .expect(200);
+    expect(patchedLease.body.kahramaaIncluded).toBe(true);
   });
 });

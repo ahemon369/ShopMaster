@@ -131,10 +131,22 @@ export class EmiBankDto {
 }
 
 export class BusinessSettingsDto {
-  @ApiPropertyOptional({ example: 'BDT', description: 'Only BDT is supported for now' })
+  @ApiPropertyOptional({
+    example: 'BDT',
+    description: 'BDT (default) or QAR; QAR changes rental/settings display only, no conversion',
+  })
   @IsOptional()
-  @IsIn(['BDT'])
+  @IsIn(['BDT', 'QAR'])
   currency?: string;
+
+  @ApiPropertyOptional({
+    example: '123456',
+    description: 'Qatar company Commercial Registration (CR) no. for rental contracts',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  crNo?: string;
 
   @ApiPropertyOptional({ example: 'Asia/Dhaka' })
   @IsOptional()
@@ -279,7 +291,7 @@ class BusinessProfileFields {
   @ApiPropertyOptional({ example: '+8801712345678' })
   @IsOptional()
   @IsString()
-  @Matches(/^\+?[0-9]{10,15}$/, { message: 'phone must be 10-15 digits, optional +' })
+  @Matches(/^\+?[0-9]{8,15}$/, { message: 'phone must be 8-15 digits, optional +' })
   phone?: string;
 
   @ApiPropertyOptional({ example: 'hello@yourshop.example' })
@@ -340,7 +352,7 @@ export class CreateBusinessDto extends BusinessProfileFields {
   @ApiPropertyOptional({ example: '+8801712345678' })
   @IsOptional()
   @IsString()
-  @Matches(/^\+?[0-9]{10,15}$/, { message: 'branchPhone must be 10-15 digits, optional +' })
+  @Matches(/^\+?[0-9]{8,15}$/, { message: 'branchPhone must be 8-15 digits, optional +' })
   branchPhone?: string;
 }
 

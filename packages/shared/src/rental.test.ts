@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { leaseCoversMonth, parseRentPeriod, rentDueDate, rentInvoiceTotals } from './rental';
+import {
+  formatContractDate,
+  formatContractPeriod,
+  leaseCoversMonth,
+  parseRentPeriod,
+  rentDueDate,
+  rentInvoiceTotals,
+} from './rental';
 
 describe('rentInvoiceTotals', () => {
   it('rent + utilities, partial payment leaves exact due', () => {
@@ -45,5 +52,22 @@ describe('rent periods', () => {
     expect(leaseCoversMonth('2027-01-01', null, 2026, 12)).toBe(false);
     expect(leaseCoversMonth('2026-01-01', '2026-11-30', 2026, 12)).toBe(false);
     expect(leaseCoversMonth('2026-01-01', '2026-12-01', 2026, 12)).toBe(true);
+  });
+});
+
+describe('contract dates (Qatar paper style)', () => {
+  it('formats ordinal uppercase dates and periods', () => {
+    expect(formatContractDate('2026-12-01')).toBe('01st DECEMBER 2026');
+    expect(formatContractDate('2027-11-30')).toBe('30th NOVEMBER 2027');
+    expect(formatContractDate('2027-01-02')).toBe('02nd JANUARY 2027');
+    expect(formatContractDate('2027-01-03')).toBe('03rd JANUARY 2027');
+    expect(formatContractDate('2027-01-11')).toBe('11th JANUARY 2027');
+    expect(formatContractDate('2027-01-21')).toBe('21st JANUARY 2027');
+    expect(formatContractDate(null)).toBe('');
+    expect(formatContractDate('01/12/2026')).toBe('');
+    expect(formatContractPeriod('2026-12-01', '2027-11-30')).toBe(
+      '01st DECEMBER 2026 to 30th NOVEMBER 2027',
+    );
+    expect(formatContractPeriod('2026-12-01', null)).toBe('from 01st DECEMBER 2026');
   });
 });

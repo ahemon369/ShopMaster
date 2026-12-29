@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsEnum,
   IsInt,
   IsNumber,
@@ -14,9 +15,11 @@ import {
 } from 'class-validator';
 
 /**
- * Home Rent plan (2026-12-29): properties/units/rental tenants/leases,
- * monthly rent invoices + utility charges, collection and maintenance.
- * Amounts are taka (max 2dp); server math is integer poisha.
+ * Home Rent plan (2026-12-29) + Qatar re-rent adaptation (2026-12-30):
+ * properties/units/rental tenants/leases, monthly rent invoices +
+ * utility/Kahramaa charges, collection and maintenance. Amounts are
+ * major units (taka/riyal, max 2dp); server math is integer minor
+ * units, never converted between currencies.
  */
 export class CreateRentalPropertyDto {
   @ApiProperty({ example: 'Rahim Villa' })
@@ -30,6 +33,36 @@ export class CreateRentalPropertyDto {
   @IsString()
   @MaxLength(300)
   address?: string;
+
+  @ApiPropertyOptional({ example: '12', description: 'Qatar building no.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  buildingNo?: string;
+
+  @ApiPropertyOptional({ example: '55', description: 'Qatar zone' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  zone?: string;
+
+  @ApiPropertyOptional({ example: '820', description: 'Qatar street' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  street?: string;
+
+  @ApiPropertyOptional({ example: '12345678', description: 'Electricity (ELE) no.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  eleNo?: string;
+
+  @ApiPropertyOptional({ example: 'Al Sadd, Doha', description: 'Area name' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  area?: string;
 
   @ApiPropertyOptional({ description: 'Branch for accounting attribution; defaults to main' })
   @IsOptional()
@@ -61,7 +94,16 @@ export class CreateRentalUnitDto {
   @MaxLength(80)
   floor?: string;
 
-  @ApiProperty({ example: 15000, description: 'Default monthly rent in taka' })
+  @ApiPropertyOptional({
+    example: 'Family Accommodation (Two Bedroom, Hall, Kitchen, Bathroom)',
+    description: 'Contract TYPE OF PROPERTY description',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  propertyType?: string;
+
+  @ApiProperty({ example: 15000, description: 'Default monthly rent (major units)' })
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(100_000_000)
@@ -87,12 +129,14 @@ export class CreateRentalTenantDto {
   @MaxLength(160)
   name!: string;
 
-  @ApiProperty({ example: '01712345678' })
+  @ApiProperty({ example: '+97455550123', description: 'Intl allowed, e.g. +974… or BD 017…' })
   @IsString()
-  @Matches(/^\+?[0-9]{10,15}$/, { message: 'phone must be 10-15 digits, optional +' })
+  @Matches(/^\+?[0-9]{8,15}$/, { message: 'phone must be 8-15 digits, optional +' })
   phone!: string;
 
-  @ApiPropertyOptional({ description: 'National ID (optional, returned masked)' })
+  @ApiPropertyOptional({
+    description: 'NID (BD) / Qatar ID (QAR) — optional, returned masked except contract print',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(30)
@@ -161,6 +205,63 @@ export class CreateRentalLeaseDto {
   @Max(100_000_000)
   securityDepositAmount?: number;
 
+  @ApiPropertyOptional({
+    example: false,
+    description: 'Qatar: rent includes Kahramaa utilities (default false = "+ Kahramaa")',
+  })
+  @IsOptional()
+  @IsBoolean()
+  kahramaaIncluded?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+/** Fix lease terms after entry (unit/tenant cannot change). */
+export class UpdateRentalLeaseDto {
+  @ApiPropertyOptional({ example: '2027-11-30' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  endDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100_000_000)
+  monthlyRent?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  dueDay?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100_000_000)
+  advanceAmount?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100_000_000)
+  securityDepositAmount?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  kahramaaIncluded?: boolean;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -223,9 +324,9 @@ export class ListRentInvoicesQueryDto {
 }
 
 export class AddRentChargeDto {
-  @ApiProperty({ enum: ['GAS', 'WATER', 'ELECTRICITY', 'OTHER'] })
-  @IsEnum(['GAS', 'WATER', 'ELECTRICITY', 'OTHER'])
-  type!: 'GAS' | 'WATER' | 'ELECTRICITY' | 'OTHER';
+  @ApiProperty({ enum: ['GAS', 'WATER', 'ELECTRICITY', 'KAHRAMAA', 'OTHER'] })
+  @IsEnum(['GAS', 'WATER', 'ELECTRICITY', 'KAHRAMAA', 'OTHER'])
+  type!: 'GAS' | 'WATER' | 'ELECTRICITY' | 'KAHRAMAA' | 'OTHER';
 
   @ApiPropertyOptional({ example: 'Service charge' })
   @IsOptional()

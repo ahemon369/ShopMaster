@@ -27,6 +27,7 @@ import {
   EndRentalLeaseDto,
   GenerateRentInvoicesDto,
   ListRentInvoicesQueryDto,
+  UpdateRentalLeaseDto,
   UpdateRentalPropertyDto,
   UpdateRentalTenantDto,
   UpdateRentalUnitDto,
@@ -159,6 +160,26 @@ export class RentalController {
     return this.rental.createLease(user, dto);
   }
 
+  @Patch('leases/:id')
+  @RequirePermissions('rental.manage')
+  @ApiOperation({ summary: 'Fix lease terms (rent/dates/Kahramaa/deposit)' })
+  updateLease(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateRentalLeaseDto,
+  ) {
+    return this.rental.updateLease(user, id, dto);
+  }
+
+  @Get('leases/:id/contract')
+  @RequirePermissions('rental.view')
+  @ApiOperation({
+    summary: 'Tenancy contract print data (full Qatar ID/NID — contract print only)',
+  })
+  leaseContract(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.rental.leaseContract(user, id);
+  }
+
   @Post('leases/:id/end')
   @RequirePermissions('rental.manage')
   @ApiOperation({ summary: 'End a lease (unit becomes vacant)' })
@@ -193,7 +214,7 @@ export class RentalController {
 
   @Post('invoices/:id/charges')
   @RequirePermissions('rental.manage')
-  @ApiOperation({ summary: 'Add utility/other charge (gas/water/electricity)' })
+  @ApiOperation({ summary: 'Add utility/other charge (gas/water/electricity/Kahramaa)' })
   addCharge(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,

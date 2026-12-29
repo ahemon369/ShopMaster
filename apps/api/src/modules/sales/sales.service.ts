@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import {
   COUPON_REJECT_MESSAGES,
+  normalizeCurrency,
   DEFAULT_BUSINESS_SETTINGS,
   commissionClawbackPoisha,
   computeSaleCommission,
@@ -84,6 +85,8 @@ export function mergedSettings(raw: unknown): BusinessSettings {
   return {
     ...DEFAULT_BUSINESS_SETTINGS,
     ...stored,
+    currency: normalizeCurrency(stored.currency),
+    crNo: typeof stored.crNo === 'string' ? stored.crNo : '',
     loyaltyCategoryRates: {
       ...DEFAULT_BUSINESS_SETTINGS.loyaltyCategoryRates,
       ...(stored.loyaltyCategoryRates ?? {}),

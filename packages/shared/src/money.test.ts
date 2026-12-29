@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { formatBDT, formatTakaBDT, parseTakaToPoisha, takaToPoisha } from './money';
+import {
+  formatBDT,
+  formatMoneyAmount,
+  formatMoneyMinor,
+  formatTakaBDT,
+  moneyInWords,
+  normalizeCurrency,
+  numberToWords,
+  parseTakaToPoisha,
+  takaToPoisha,
+} from './money';
 
 describe('money (integer poisha)', () => {
   it('formats poisha as BDT with lakh grouping', () => {
@@ -29,5 +39,32 @@ describe('money (integer poisha)', () => {
 
   it('rejects non-integer poisha', () => {
     expect(() => formatBDT(10.5)).toThrow();
+  });
+  it('formats QAR western-grouped, BDT lakh-grouped, unknown falls back to BDT', () => {
+    expect(formatMoneyMinor(350000, 'QAR')).toBe('QAR 3,500.00');
+    expect(formatMoneyMinor(123456789, 'QAR')).toBe('QAR 1,234,567.89');
+    expect(formatMoneyMinor(-350050, 'QAR')).toBe('-QAR 3,500.50');
+    expect(formatMoneyMinor(123456789, 'BDT')).toBe('৳12,34,567.89');
+    expect(formatMoneyAmount('3500.00', 'QAR')).toBe('QAR 3,500.00');
+    expect(formatMoneyAmount(15000, 'BDT')).toBe('৳15,000.00');
+    expect(formatMoneyAmount('abc', 'QAR')).toBe('QAR 0.00');
+    expect(normalizeCurrency('QAR')).toBe('QAR');
+    expect(normalizeCurrency('USD')).toBe('BDT');
+    expect(normalizeCurrency(undefined)).toBe('BDT');
+  });
+
+  it('spells amounts in words for contracts (QAR riyal / BDT taka)', () => {
+    expect(numberToWords(0)).toBe('Zero');
+    expect(numberToWords(3500)).toBe('Three Thousand Five Hundred');
+    expect(numberToWords(1234567)).toBe(
+      'One Million Two Hundred Thirty-Four Thousand Five Hundred Sixty-Seven',
+    );
+    expect(moneyInWords(350000, 'QAR')).toBe('Three Thousand Five Hundred Qatari Riyal only');
+    expect(moneyInWords(1500000, 'BDT')).toBe('Fifteen Thousand Taka only');
+    expect(moneyInWords(350050, 'QAR')).toBe(
+      'Three Thousand Five Hundred Qatari Riyal and Fifty Dirham only',
+    );
+    expect(moneyInWords(0, 'QAR')).toBe('Zero Qatari Riyal only');
+    expect(() => numberToWords(-1)).toThrow();
   });
 });

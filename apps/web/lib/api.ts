@@ -849,7 +849,16 @@ export const api = {
     ),
   rentalProperties: () =>
     request<{ items: RentalProperty[] }>('/rental/properties', { method: 'GET' }, true),
-  createRentalProperty: (input: { name: string; address?: string; note?: string }) =>
+  createRentalProperty: (input: {
+    name: string;
+    address?: string;
+    buildingNo?: string;
+    zone?: string;
+    street?: string;
+    eleNo?: string;
+    area?: string;
+    note?: string;
+  }) =>
     request<RentalProperty>(
       '/rental/properties',
       { method: 'POST', body: JSON.stringify(input) },
@@ -867,6 +876,7 @@ export const api = {
     propertyId: string;
     name: string;
     floor?: string;
+    propertyType?: string;
     monthlyRent: number;
     status?: 'VACANT' | 'MAINTENANCE';
     note?: string;
@@ -900,6 +910,7 @@ export const api = {
     dueDay?: number;
     advanceAmount?: number;
     securityDepositAmount?: number;
+    kahramaaIncluded?: boolean;
     note?: string;
   }) =>
     request<RentalLease & { currentMonthInvoice: { id: string; number: string } | null }>(
@@ -907,6 +918,8 @@ export const api = {
       { method: 'POST', body: JSON.stringify(input) },
       true,
     ),
+  rentalLeaseContract: (id: string) =>
+    request<RentalLeaseContract>(`/rental/leases/${id}/contract`, { method: 'GET' }, true),
   endRentalLease: (id: string, input: { endDate?: string } = {}) =>
     request<RentalLease>(
       `/rental/leases/${id}/end`,
@@ -929,17 +942,22 @@ export const api = {
     if (params.period) qs.set('period', params.period);
     if (params.dueOnly) qs.set('dueOnly', 'true');
     if (params.search) qs.set('search', params.search);
-    return request<{ items: RentInvoice[]; total: number }>(
-      `/rental/invoices?${qs.toString()}`,
-      { method: 'GET' },
-      true,
-    );
+    return request<{
+      items: RentInvoice[];
+      total: number;
+      currency?: string;
+      company?: RentalCompany;
+    }>(`/rental/invoices?${qs.toString()}`, { method: 'GET' }, true);
   },
   rentInvoice: (id: string) =>
     request<RentInvoice>(`/rental/invoices/${id}`, { method: 'GET' }, true),
   addRentCharge: (
     id: string,
-    input: { type: 'GAS' | 'WATER' | 'ELECTRICITY' | 'OTHER'; label?: string; amount: number },
+    input: {
+      type: 'GAS' | 'WATER' | 'ELECTRICITY' | 'KAHRAMAA' | 'OTHER';
+      label?: string;
+      amount: number;
+    },
   ) =>
     request<RentInvoice>(
       `/rental/invoices/${id}/charges`,
@@ -2327,7 +2345,10 @@ export interface BusinessType {
 }
 
 export interface BusinessSettings {
-  currency: string;
+  /** BDT default; QAR changes rental/settings display only. */
+  currency: 'BDT' | 'QAR' | string;
+  /** Qatar company CR no. (rental contract header/footer). */
+  crNo?: string;
   timezone: string;
   invoicePrefix: string;
   purchasePrefix?: string;
@@ -2730,7 +2751,26 @@ export interface EmiSummary {
 }
 
 // ------------------------------------------------------ Home Rent plan
+export interface RentalCompany {
+  name: string;
+  crNo: string | null;
+  phone: string | null;
+  email: string | null;
+}
+export interface RentalPropertyRef {
+  id: string;
+  name: string;
+  address?: string | null;
+  buildingNo?: string | null;
+  zone?: string | null;
+  street?: string | null;
+  eleNo?: string | null;
+  area?: string | null;
+  branchId?: string | null;
+}
 export interface RentalSummary {
+  currency?: string;
+  company?: RentalCompany;
   period: string;
   properties: number;
   units: number;
@@ -2753,15 +2793,21 @@ export interface RentalProperty {
   branchId: string | null;
   name: string;
   address: string | null;
+  buildingNo: string | null;
+  zone: string | null;
+  street: string | null;
+  eleNo: string | null;
+  area: string | null;
   note: string | null;
   units?: RentalUnit[];
 }
 export interface RentalUnit {
   id: string;
   propertyId: string;
-  property?: { id: string; name: string };
+  property?: RentalPropertyRef;
   name: string;
   floor: string | null;
+  propertyType: string | null;
   monthlyRent: string;
   status: 'VACANT' | 'OCCUPIED' | 'MAINTENANCE';
   note: string | null;
@@ -2769,6 +2815,7 @@ export interface RentalUnit {
     id: string;
     rentalTenant: { id: string; name: string; phone: string };
     monthlyRent: string;
+    kahramaaIncluded?: boolean;
     startDate: string | null;
     endDate: string | null;
   } | null;
@@ -2790,8 +2837,9 @@ export interface RentalLease {
     id: string;
     name: string;
     floor: string | null;
+    propertyType: string | null;
     status: string;
-    property?: { id: string; name: string };
+    property?: RentalPropertyRef;
   };
   rentalTenant?: { id: string; name: string; phone: string };
   startDate: string | null;
@@ -2800,10 +2848,13 @@ export interface RentalLease {
   dueDay: number;
   advanceAmount: string;
   securityDepositAmount: string;
+  kahramaaIncluded: boolean;
   status: 'ACTIVE' | 'ENDED' | 'CANCELLED';
   note: string | null;
 }
 export interface RentInvoice {
+  currency?: string;
+  company?: RentalCompany;
   id: string;
   leaseId: string;
   number: string;
@@ -2828,11 +2879,16 @@ export interface RentInvoice {
     id: string;
     monthlyRent: string;
     dueDay: number;
+    kahramaaIncluded?: boolean;
+    startDate?: string | null;
+    endDate?: string | null;
+    securityDepositAmount?: string;
     unit?: {
       id: string;
       name: string;
       floor: string | null;
-      property?: { id: string; name: string; branchId: string | null };
+      propertyType: string | null;
+      property?: RentalPropertyRef;
     };
     rentalTenant?: { id: string; name: string; phone: string };
   };
@@ -2848,6 +2904,33 @@ export interface RentalMaintenance {
   amount: string;
   expenseDate: string;
   note: string | null;
+}
+
+/** Tenancy contract print data; rentalTenant.nid is the FULL Qatar
+ * ID/NID (contract print only — masked everywhere else). */
+export interface RentalLeaseContract {
+  currency: string;
+  company: RentalCompany;
+  leaseId: string;
+  status: string;
+  contractDate: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  monthlyRent: string;
+  advanceAmount: string;
+  securityDepositAmount: string;
+  kahramaaIncluded: boolean;
+  dueDay: number;
+  property: RentalProperty;
+  unit: { id: string; name: string; floor: string | null; propertyType: string | null };
+  rentalTenant: {
+    id: string;
+    name: string;
+    phone: string;
+    nid: string | null;
+    nidMasked: string | null;
+    address: string | null;
+  };
 }
 
 export interface SaleExchangeInput {

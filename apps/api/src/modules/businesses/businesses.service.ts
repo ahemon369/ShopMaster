@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import {
   BUSINESS_CATEGORIES,
+  normalizeCurrency,
   DEFAULT_BUSINESS_SETTINGS,
   LEGACY_SHOP_TYPE_BY_CATEGORY,
   ROLE_LABELS,
@@ -39,6 +40,8 @@ function mergedSettings(raw: unknown): BusinessSettings {
   return {
     ...DEFAULT_BUSINESS_SETTINGS,
     ...stored,
+    currency: normalizeCurrency(stored.currency),
+    crNo: typeof stored.crNo === 'string' ? stored.crNo : '',
     loyaltyCategoryRates: {
       ...DEFAULT_BUSINESS_SETTINGS.loyaltyCategoryRates,
       ...(stored.loyaltyCategoryRates ?? {}),
@@ -227,6 +230,7 @@ export class BusinessesService {
           ...(dto.settings.emiBanks !== undefined
             ? { emiBanks: sanitizeEmiBanks(dto.settings.emiBanks) }
             : {}),
+          ...(dto.settings.crNo !== undefined ? { crNo: dto.settings.crNo.trim() } : {}),
         }
       : undefined;
 

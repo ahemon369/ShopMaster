@@ -3138,20 +3138,30 @@ enum RentChargeType {
   GAS
   WATER
   ELECTRICITY
+  /// Qatar utilities (water+electricity) billed by Kahramaa.
+  KAHRAMAA
   OTHER
 }
 
 model RentalProperty {
-  id        String    @id @default(cuid())
-  tenantId  String
+  id         String    @id @default(cuid())
+  tenantId   String
   /// Branch attribution for day-closing/accounting (defaults to main).
-  branchId  String?
-  name      String
-  address   String?
-  note      String?
-  deletedAt DateTime?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  branchId   String?
+  name       String
+  address    String?
+  /// Qatar address parts (tenancy contract ADDRESS line); all optional,
+  /// BD properties keep using address only.
+  buildingNo String?
+  zone       String?
+  street     String?
+  /// Electricity number (ELE NO on the Qatar contract).
+  eleNo      String?
+  area       String?
+  note       String?
+  deletedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 
   tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch       Branch?             @relation(fields: [branchId], references: [id], onDelete: SetNull)
@@ -3163,18 +3173,21 @@ model RentalProperty {
 }
 
 model RentalUnit {
-  id          String           @id @default(cuid())
-  tenantId    String
-  propertyId  String
-  /// Flat/room label, e.g. "3B", "Ground floor".
-  name        String
-  floor       String?
-  monthlyRent Decimal          @default(0) @db.Decimal(14, 2)
-  status      RentalUnitStatus @default(VACANT)
-  note        String?
-  deletedAt   DateTime?
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
+  id           String           @id @default(cuid())
+  tenantId     String
+  propertyId   String
+  /// Flat/room label, e.g. "3B", "Ground floor", "VILLA-04".
+  name         String
+  floor        String?
+  /// Contract TYPE OF PROPERTY description, e.g.
+  /// "Family Accommodation (Two Bedroom, Hall, Kitchen, Bathroom)".
+  propertyType String?
+  monthlyRent  Decimal          @default(0) @db.Decimal(14, 2)
+  status       RentalUnitStatus @default(VACANT)
+  note         String?
+  deletedAt    DateTime?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
 
   tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   property     RentalProperty      @relation(fields: [propertyId], references: [id], onDelete: Cascade)
@@ -3192,7 +3205,8 @@ model RentalTenant {
   tenantId  String
   name      String
   phone     String
-  /// National ID — optional, stored as given, only returned masked.
+  /// National ID (BD) / Qatar ID (QAR businesses) — optional, stored as
+  /// given, returned masked except the owner contract print endpoint.
   nid       String?
   address   String?
   note      String?
@@ -3220,6 +3234,9 @@ model RentalLease {
   dueDay                Int               @default(5)
   advanceAmount         Decimal           @default(0) @db.Decimal(14, 2)
   securityDepositAmount Decimal           @default(0) @db.Decimal(14, 2)
+  /// Qatar: rent includes Kahramaa (utilities) when true; when false the
+  /// contract rent line reads "+ Kahramaa" and charges are billed extra.
+  kahramaaIncluded      Boolean           @default(false)
   status                RentalLeaseStatus @default(ACTIVE)
   endedAt               DateTime?
   note                  String?
