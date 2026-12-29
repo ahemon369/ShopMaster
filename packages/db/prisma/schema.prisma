@@ -917,6 +917,7 @@ model Customer {
   giftCards        GiftCard[]
   walletEntries    WalletEntry[]
   deliveries       Delivery[]
+  orderRequests    OrderRequest[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -1054,6 +1055,7 @@ model Sale {
   giftCardEntries        GiftCardEntry[]
   walletEntries          WalletEntry[]
   deliveries             Delivery[]
+  orderRequestsConverted OrderRequest[]    @relation("OrderRequestConvertedSale")
 
   @@unique([tenantId, invoiceNo])
   @@unique([tenantId, idempotencyKey])
@@ -1191,6 +1193,7 @@ model Quotation {
   convertedSale Sale?           @relation("QuotationConvertedSale", fields: [convertedSaleId], references: [id], onDelete: SetNull)
   createdBy     Membership?     @relation("QuotationCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
   items         QuotationItem[]
+  orderRequests OrderRequest[]  @relation("OrderRequestConvertedQuotation")
 
   @@unique([tenantId, number])
   @@index([tenantId, status, createdAt])
@@ -2652,30 +2655,51 @@ enum OrderRequestStatus {
   CANCELLED
 }
 
+/// Where an order request came from. FACEBOOK = seller pasted a
+/// Messenger/Facebook order message (Step 9; no Graph API — that needs
+/// a Page token + Meta app review). MANUAL = typed in by staff.
+enum OrderRequestSource {
+  CATALOG
+  FACEBOOK
+  MANUAL
+}
+
 /// Public catalog order request (lead, NOT a sale): a visitor submits
 /// name/phone + items from /shop/[slug]; prices are re-computed
 /// server-side from retail salePricePoisha at submit time and snapshotted
 /// on the items. Owner follows up (WhatsApp/call) and marks CONVERTED
 /// once a real sale/quotation exists. No stock/money movement.
 model OrderRequest {
-  id            String             @id @default(cuid())
-  tenantId      String
-  number        String
-  status        OrderRequestStatus @default(NEW)
-  customerName  String
-  customerPhone String
-  note          String?
-  totalAmount   Decimal            @default(0) @db.Decimal(14, 2)
-  createdAt     DateTime           @default(now())
-  updatedAt     DateTime           @updatedAt
+  id                   String             @id @default(cuid())
+  tenantId             String
+  number               String
+  status               OrderRequestStatus @default(NEW)
+  source               OrderRequestSource @default(CATALOG)
+  customerId           String?
+  customerName         String
+  customerPhone        String
+  customerAddress      String?
+  /// Original pasted Messenger/Facebook message (FACEBOOK source).
+  rawText              String?
+  note                 String?
+  totalAmount          Decimal            @default(0) @db.Decimal(14, 2)
+  convertedSaleId      String?
+  convertedQuotationId String?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
 
-  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  items      OrderRequestItem[]
-  deliveries Delivery[]
+  tenant             Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer           Customer?          @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  convertedSale      Sale?              @relation("OrderRequestConvertedSale", fields: [convertedSaleId], references: [id], onDelete: SetNull)
+  convertedQuotation Quotation?         @relation("OrderRequestConvertedQuotation", fields: [convertedQuotationId], references: [id], onDelete: SetNull)
+  items              OrderRequestItem[]
+  deliveries         Delivery[]
 
   @@unique([tenantId, number])
   @@index([tenantId, status, createdAt])
+  @@index([tenantId, source, createdAt])
   @@index([tenantId, customerPhone])
+  @@index([tenantId, customerId])
 }
 
 model OrderRequestItem {

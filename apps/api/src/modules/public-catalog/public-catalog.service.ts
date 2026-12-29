@@ -1,17 +1,10 @@
-import {
-  BadRequestException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { createNotification } from '@shopmaster/db';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { normalizeCatalogSlug } from '../../common/catalog-slug';
 import { bdt, dec, poishaOf } from '../../common/money';
 import { PrismaService } from '../prisma/prisma.service';
-import type {
-  CreateOrderRequestDto,
-  ListOrderRequestsQueryDto,
-} from './public-catalog.dto';
+import type { CreateOrderRequestDto, ListOrderRequestsQueryDto } from './public-catalog.dto';
 
 /**
  * Public online catalog (/shop/[slug]) + order-request inbox.
@@ -254,16 +247,23 @@ export function serializeOrderRequest(row: any) {
     id: row.id,
     number: row.number,
     status: row.status,
+    source: row.source ?? 'CATALOG',
+    customerId: row.customerId ?? null,
     customerName: row.customerName,
     customerPhone: row.customerPhone,
+    customerAddress: row.customerAddress ?? null,
+    rawText: row.rawText ?? null,
     note: row.note,
     totalAmount: dec(poishaOf(row.totalAmount)),
+    convertedSaleId: row.convertedSaleId ?? null,
+    convertedQuotationId: row.convertedQuotationId ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     items: (row.items ?? []).map((i: any) => ({
       id: i.id,
       productId: i.productId,
+      custom: !i.productId,
       productName: i.productName,
       unitPrice: dec(poishaOf(i.unitPrice)),
       quantity: i.quantity,

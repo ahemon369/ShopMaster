@@ -870,6 +870,41 @@ export const api = {
       true,
     ),
 
+  parseFacebookOrder: (text: string) =>
+    request<ParsedFacebookOrder>(
+      '/facebook-orders/parse',
+      { method: 'POST', body: JSON.stringify({ text }) },
+      true,
+    ),
+  facebookOrders: (params: { status?: string; search?: string } = {}) => {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<{ items: OrderRequest[]; total: number }>(
+      `/facebook-orders?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  createFacebookOrder: (input: FacebookOrderInput) =>
+    request<FacebookOrderResult>(
+      '/facebook-orders',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  convertFacebookOrder: (
+    id: string,
+    input: {
+      branchId: string;
+      mode: 'QUOTATION' | 'INVOICE';
+      delivery?: FacebookOrderInput['delivery'];
+    },
+  ) =>
+    request<FacebookOrderResult>(
+      `/facebook-orders/${id}/convert`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+
   customers: (search?: string, opts?: { groupId?: string; dueOnly?: boolean }) => {
     const qs = new URLSearchParams({ pageSize: '50' });
     if (search) qs.set('search', search);
@@ -2213,20 +2248,78 @@ export interface OrderRequest {
   id: string;
   number: string;
   status: 'NEW' | 'CONTACTED' | 'CONVERTED' | 'CANCELLED';
+  source?: 'CATALOG' | 'FACEBOOK' | 'MANUAL';
+  customerId?: string | null;
   customerName: string;
   customerPhone: string;
+  customerAddress?: string | null;
+  rawText?: string | null;
   note: string | null;
   totalAmount: string;
+  convertedSaleId?: string | null;
+  convertedQuotationId?: string | null;
   createdAt: string;
   updatedAt: string;
   items: {
     id: string;
     productId: string | null;
+    custom?: boolean;
     productName: string;
     unitPrice: string;
     quantity: number;
     lineTotal: string;
   }[];
+}
+
+export interface ParsedFacebookOrder {
+  customerName: string | null;
+  customerPhone: string | null;
+  address: string | null;
+  deliveryChargeHint: number | null;
+  totalHint: number | null;
+  items: {
+    name: string;
+    quantity: number;
+    unitPriceHint: number | null;
+    suggestedProductId: string | null;
+    matches: {
+      productId: string;
+      name: string;
+      brand: string | null;
+      salePrice: string;
+      score: number;
+      confident: boolean;
+    }[];
+  }[];
+}
+
+export interface FacebookOrderInput {
+  branchId: string;
+  source?: 'FACEBOOK' | 'MANUAL';
+  rawText?: string;
+  customerName: string;
+  customerPhone: string;
+  customerAddress?: string;
+  note?: string;
+  mode: 'ORDER_REQUEST' | 'QUOTATION' | 'INVOICE';
+  items: { productId?: string; name: string; quantity: number; unitPrice?: number }[];
+  delivery?: {
+    charge: number;
+    area?: string;
+    city?: string;
+    riderName?: string;
+    riderPhone?: string;
+    timeSlot?: string;
+  };
+  advance?: { amount: number; method: string; reference?: string };
+}
+
+export interface FacebookOrderResult {
+  order: OrderRequest;
+  customerCreated?: boolean;
+  sale?: { id: string; invoiceNo: string; totalAmount: string; dueAmount: string };
+  quotation?: { id: string; number: string; totalAmount: string };
+  delivery?: { id: string; number: string };
 }
 
 export interface Member {
