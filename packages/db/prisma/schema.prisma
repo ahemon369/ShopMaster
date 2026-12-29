@@ -144,6 +144,7 @@ model Tenant {
   saleExchanges             SaleExchange[]
   orderRequests             OrderRequest[]
   orderRequestItems         OrderRequestItem[]
+  commissionPayouts         CommissionPayout[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -223,26 +224,27 @@ model Membership {
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
 
-  tenant                  Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user                    User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role                    Role               @relation(fields: [roleId], references: [id])
-  branches                MembershipBranch[]
-  salesAsCashier          Sale[]             @relation("SaleCashier")
-  purchasesCreated        Purchase[]         @relation("PurchaseCreatedBy")
-  paymentsCreated         Payment[]          @relation("PaymentCreatedBy")
-  expensesCreated         Expense[]          @relation("ExpenseCreatedBy")
-  incomeCreated           IncomeEntry[]      @relation("IncomeCreatedBy")
-  salaryCreated           SalaryPayment[]    @relation("SalaryCreatedBy")
-  attendanceMarked        Attendance[]       @relation("AttendanceMarkedBy")
-  dayClosingsClosed       DayClosing[]       @relation("DayClosingClosedBy")
-  quotationsCreated       Quotation[]        @relation("QuotationCreatedBy")
-  offerCampaignsCreated   OfferCampaign[]    @relation("OfferCreatedBy")
-  offerSendsSent          OfferSendLog[]     @relation("OfferSentBy")
-  installmentPlansCreated InstallmentPlan[]  @relation("InstallmentPlanCreatedBy")
-  challansCreated         DeliveryChallan[]  @relation("ChallanCreatedBy")
-  serviceJobsCreated      ServiceJob[]       @relation("ServiceJobCreatedBy")
-  saleExchangesCreated    SaleExchange[]     @relation("SaleExchangeCreatedBy")
-  employeeRecord          Employee?
+  tenant                   Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user                     User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role                     Role               @relation(fields: [roleId], references: [id])
+  branches                 MembershipBranch[]
+  salesAsCashier           Sale[]             @relation("SaleCashier")
+  purchasesCreated         Purchase[]         @relation("PurchaseCreatedBy")
+  paymentsCreated          Payment[]          @relation("PaymentCreatedBy")
+  expensesCreated          Expense[]          @relation("ExpenseCreatedBy")
+  incomeCreated            IncomeEntry[]      @relation("IncomeCreatedBy")
+  salaryCreated            SalaryPayment[]    @relation("SalaryCreatedBy")
+  commissionPayoutsCreated CommissionPayout[] @relation("CommissionCreatedBy")
+  attendanceMarked         Attendance[]       @relation("AttendanceMarkedBy")
+  dayClosingsClosed        DayClosing[]       @relation("DayClosingClosedBy")
+  quotationsCreated        Quotation[]        @relation("QuotationCreatedBy")
+  offerCampaignsCreated    OfferCampaign[]    @relation("OfferCreatedBy")
+  offerSendsSent           OfferSendLog[]     @relation("OfferSentBy")
+  installmentPlansCreated  InstallmentPlan[]  @relation("InstallmentPlanCreatedBy")
+  challansCreated          DeliveryChallan[]  @relation("ChallanCreatedBy")
+  serviceJobsCreated       ServiceJob[]       @relation("ServiceJobCreatedBy")
+  saleExchangesCreated     SaleExchange[]     @relation("SaleExchangeCreatedBy")
+  employeeRecord           Employee?
 
   @@unique([tenantId, userId])
   @@index([tenantId, status])
@@ -977,6 +979,17 @@ model Sale {
   /// Included in paidAmount (due = total - paid); NOT a Payment row, so
   /// cash collected / day-closing never count it as money received.
   exchangeAmount             Decimal       @default(0) @db.Decimal(14, 2)
+  /// Staff commission snapshot: salesperson chosen at POS (default: the
+  /// employee linked to the cashier login), rate/base/amount frozen at
+  /// sale time. Base = taxable (after all discounts, excl. VAT).
+  /// commissionClawedAmount grows proportionally on returns; void claws
+  /// the full amount. Effective earned = amount − clawed (cancelled
+  /// sales are excluded from commission reports entirely).
+  salespersonEmployeeId      String?
+  commissionRatePercent      Decimal?      @db.Decimal(5, 2)
+  commissionBaseAmount       Decimal       @default(0) @db.Decimal(14, 2)
+  commissionAmount           Decimal       @default(0) @db.Decimal(14, 2)
+  commissionClawedAmount     Decimal       @default(0) @db.Decimal(14, 2)
   /// Phase 14 offline POS: device that captured the sale offline, the
   /// on-device completion time (also used as soldAt), and the
   /// idempotency key of the conflicted entry this sale supersedes.
@@ -993,6 +1006,7 @@ model Sale {
   branch                 Branch            @relation(fields: [branchId], references: [id])
   customer               Customer?         @relation(fields: [customerId], references: [id], onDelete: SetNull)
   cashier                Membership?       @relation("SaleCashier", fields: [cashierMembershipId], references: [id], onDelete: SetNull)
+  salesperson            Employee?         @relation("SaleSalesperson", fields: [salespersonEmployeeId], references: [id], onDelete: SetNull)
   coupon                 Coupon?           @relation(fields: [couponId], references: [id], onDelete: SetNull)
   items                  SaleItem[]
   payments               Payment[]
@@ -1012,6 +1026,7 @@ model Sale {
   @@index([tenantId, paymentStatus, soldAt])
   @@index([tenantId, deletedAt])
   @@index([tenantId, cashierMembershipId, soldAt])
+  @@index([tenantId, salespersonEmployeeId, soldAt])
 }
 
 enum SalePriceType {
@@ -1481,13 +1496,14 @@ model Expense {
   createdAt             DateTime              @default(now())
   updatedAt             DateTime              @updatedAt
 
-  tenant        Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch        Branch?          @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  categoryRef   ExpenseCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  bankAccount   BankAccount?     @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
-  createdBy     Membership?      @relation("ExpenseCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
-  payments      Payment[]
-  salaryPayment SalaryPayment?
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch           Branch?           @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  categoryRef      ExpenseCategory?  @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  bankAccount      BankAccount?      @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  createdBy        Membership?       @relation("ExpenseCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+  payments         Payment[]
+  salaryPayment    SalaryPayment?
+  commissionPayout CommissionPayout?
 
   @@index([tenantId, expenseDate])
   @@index([tenantId, category, expenseDate])
@@ -1500,36 +1516,42 @@ model Expense {
 
 /// Staff record; optionally linked to a login User. Salary is monthly BDT.
 model Employee {
-  id           String     @id @default(cuid())
-  tenantId     String
-  branchId     String?
-  userId       String?
+  id                      String     @id @default(cuid())
+  tenantId                String
+  branchId                String?
+  userId                  String?
   /// Phase 10: optional link to the login membership of this tenant
   /// (role assignment + activity log + self-service views).
-  membershipId String?    @unique
-  name         String
-  phone        String?
-  email        String?
-  designation  String?
-  department   String?
-  address      String?
+  membershipId            String?    @unique
+  name                    String
+  phone                   String?
+  email                   String?
+  designation             String?
+  department              String?
+  address                 String?
   /// National ID — stored as given, only ever returned masked.
-  nid          String?
-  salary       Decimal    @default(0) @db.Decimal(14, 2)
-  salaryType   SalaryType @default(MONTHLY)
-  joinedAt     DateTime?
-  isActive     Boolean    @default(true)
-  deletedAt    DateTime?
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  nid                     String?
+  salary                  Decimal    @default(0) @db.Decimal(14, 2)
+  salaryType              SalaryType @default(MONTHLY)
+  /// Staff commission: default percent of net sale base (after discount,
+  /// excl. VAT) + optional per-category overrides {categoryId: percent}.
+  commissionRatePercent   Decimal    @default(0) @db.Decimal(5, 2)
+  commissionCategoryRates Json?
+  joinedAt                DateTime?
+  isActive                Boolean    @default(true)
+  deletedAt               DateTime?
+  createdAt               DateTime   @default(now())
+  updatedAt               DateTime   @updatedAt
 
-  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch         Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  user           User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
-  membership     Membership?     @relation(fields: [membershipId], references: [id], onDelete: SetNull)
-  attendances    Attendance[]
-  salaryPayments SalaryPayment[]
-  serviceJobs    ServiceJob[]
+  tenant             Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch             Branch?            @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  user               User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  membership         Membership?        @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+  attendances        Attendance[]
+  salaryPayments     SalaryPayment[]
+  serviceJobs        ServiceJob[]
+  salesAsSalesperson Sale[]             @relation("SaleSalesperson")
+  commissionPayouts  CommissionPayout[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -2012,11 +2034,12 @@ model BankAccount {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  payments       Payment[]
-  expenses       Expense[]
-  incomeEntries  IncomeEntry[]
-  salaryPayments SalaryPayment[]
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  payments          Payment[]
+  expenses          Expense[]
+  incomeEntries     IncomeEntry[]
+  salaryPayments    SalaryPayment[]
+  commissionPayouts CommissionPayout[]
 
   @@unique([tenantId, bankName, accountNumber])
   @@index([tenantId, isActive, name])
@@ -2097,6 +2120,40 @@ model SalaryPayment {
   bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
   expense     Expense?     @relation(fields: [expenseId], references: [id], onDelete: SetNull)
   createdBy   Membership?  @relation("SalaryCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, employeeId, periodMonth])
+  @@index([tenantId, periodMonth, status])
+  @@index([tenantId, bankAccountId, paidAt])
+}
+
+/// Staff commission payout for one payroll month (YYYY-MM, Dhaka).
+/// Mirrors SalaryPayment money flow: Expense (Salary category) + Payment
+/// OUT atomically; voiding reverses both. Amount is capped server-side
+/// at the month's unpaid commission (earned − already paid) at pay time.
+model CommissionPayout {
+  id                    String               @id @default(cuid())
+  tenantId              String
+  employeeId            String
+  periodMonth           String
+  amount                Decimal              @db.Decimal(14, 2)
+  method                PaymentMethod        @default(CASH)
+  bankAccountId         String?
+  expenseId             String?              @unique
+  paymentId             String?              @unique
+  paidAt                DateTime             @default(now())
+  note                  String?
+  status                FinancialEntryStatus @default(POSTED)
+  voidedAt              DateTime?
+  voidReason            String?
+  createdByMembershipId String?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee    Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  expense     Expense?     @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  createdBy   Membership?  @relation("CommissionCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, employeeId, periodMonth])
   @@index([tenantId, periodMonth, status])
@@ -2545,16 +2602,16 @@ enum OrderRequestStatus {
 /// on the items. Owner follows up (WhatsApp/call) and marks CONVERTED
 /// once a real sale/quotation exists. No stock/money movement.
 model OrderRequest {
-  id           String             @id @default(cuid())
-  tenantId     String
-  number       String
-  status       OrderRequestStatus @default(NEW)
-  customerName String
+  id            String             @id @default(cuid())
+  tenantId      String
+  number        String
+  status        OrderRequestStatus @default(NEW)
+  customerName  String
   customerPhone String
-  note         String?
-  totalAmount  Decimal            @default(0) @db.Decimal(14, 2)
-  createdAt    DateTime           @default(now())
-  updatedAt    DateTime           @updatedAt
+  note          String?
+  totalAmount   Decimal            @default(0) @db.Decimal(14, 2)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
 
   tenant Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   items  OrderRequestItem[]

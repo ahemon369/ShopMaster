@@ -9,6 +9,8 @@ import {
 import {
   COUPON_REJECT_MESSAGES,
   DEFAULT_BUSINESS_SETTINGS,
+  commissionClawbackPoisha,
+  computeSaleCommission,
   evaluateCoupon,
   loyaltyEarnCategory,
   roundPoints,
@@ -88,10 +90,15 @@ export function serializeSale(sale: any) {
     'loyaltyDiscountAmount',
     'couponDiscountAmount',
     'exchangeAmount',
+    'commissionBaseAmount',
+    'commissionAmount',
+    'commissionClawedAmount',
   ] as const;
   const out = { ...sale };
   for (const key of money) out[key] = Number(sale[key] ?? 0).toFixed(2);
   out.taxRatePercent = Number(sale.taxRatePercent ?? 0);
+  out.commissionRatePercent =
+    sale.commissionRatePercent == null ? null : Number(sale.commissionRatePercent);
   out.loyaltyPointsEarned = Number(sale.loyaltyPointsEarned ?? 0);
   out.loyaltyPointsRedeemed = Number(sale.loyaltyPointsRedeemed ?? 0);
   out.loyaltyPointsPotential =
@@ -218,6 +225,7 @@ const SALE_INCLUDE = {
   returns: { orderBy: { createdAt: 'asc' } },
   exchanges: { orderBy: { createdAt: 'asc' } },
   cashier: { select: { id: true, user: { select: { fullName: true } } } },
+  salesperson: { select: { id: true, name: true, designation: true } },
 } as const;
 
 @Injectable()
@@ -458,6 +466,55 @@ export class SalesService {
     });
     if (!branch) throw new NotFoundException('Branch not found');
 
+    // Staff commission salesperson: explicit id must be an active employee
+    // of this tenant assigned to this branch (or unassigned); explicit
+    // null = no salesperson; omitted = employee linked to the cashier
+    // login when one exists (branch-compatible), else none. Client-sent
+    // rates are never accepted — the snapshot comes from the employee row.
+    let salesperson: {
+      id: string;
+      name: string;
+      commissionRatePercent: unknown;
+      commissionCategoryRates: unknown;
+    } | null = null;
+    if (dto.salespersonEmployeeId) {
+      const employee = await db.employee.findFirst({
+        where: { id: dto.salespersonEmployeeId, deletedAt: null },
+        select: {
+          id: true,
+          name: true,
+          branchId: true,
+          isActive: true,
+          commissionRatePercent: true,
+          commissionCategoryRates: true,
+        },
+      });
+      if (!employee) throw new NotFoundException('Salesperson not found in this business');
+      if (!employee.isActive) {
+        throw new UnprocessableEntityException(`Salesperson is not active: ${employee.name}`);
+      }
+      if (employee.branchId && employee.branchId !== branch.id) {
+        throw new UnprocessableEntityException(
+          `Salesperson ${employee.name} belongs to another branch`,
+        );
+      }
+      salesperson = employee;
+    } else if (dto.salespersonEmployeeId === undefined) {
+      const linked = await db.employee.findFirst({
+        where: { membershipId: user.membershipId, deletedAt: null, isActive: true },
+        select: {
+          id: true,
+          name: true,
+          branchId: true,
+          commissionRatePercent: true,
+          commissionCategoryRates: true,
+        },
+      });
+      if (linked && (!linked.branchId || linked.branchId === branch.id)) {
+        salesperson = linked;
+      }
+    }
+
     // Exchange stock targets: linked products must be this tenant's,
     // sellable and stock-tracked; the same IMEI cannot be traded in twice
     // while the first unit is still in stock.
@@ -497,7 +554,7 @@ export class SalesService {
     const productIds = [...new Set(dto.items.map((i) => i.productId))];
     const products = await db.product.findMany({
       where: { id: { in: productIds } },
-      include: { variants: true, category: { select: { name: true } } },
+      include: { variants: true, category: { select: { id: true, name: true } } },
     });
     const productById = new Map(products.map((p) => [p.id, p]));
     for (const id of productIds) {
@@ -789,6 +846,23 @@ export class SalesService {
         ? loyaltyEarnCategory(loyaltyLines, loyaltyDiscountScale * (paid / total), settings)
         : 0;
 
+    // Staff commission snapshot: rate% of the net base (taxable = after
+    // every discount, excl. VAT), per-category overrides by line weight.
+    const commission = salesperson
+      ? computeSaleCommission({
+          basePoisha: taxable,
+          lines: lines.map((l) => ({
+            lineTotalPoisha: l.lineTotalPoisha,
+            categoryId: l.product.categoryId,
+          })),
+          defaultRatePercent: Number(salesperson.commissionRatePercent ?? 0),
+          categoryRatePercents: salesperson.commissionCategoryRates as Record<
+            string,
+            number
+          > | null,
+        })
+      : { commissionPoisha: 0, effectiveRatePercent: 0 };
+
     // Aggregate tracked stock need per (product, variant) identity
     // (branch-specific). A variant line deducts ONLY the variant row; a
     // product-level line deducts ONLY the null-variant row (Phase 8).
@@ -1007,6 +1081,12 @@ export class SalesService {
             couponCode: coupon?.code ?? null,
             couponDiscountAmount: dec(coupon?.discountPoisha ?? 0),
             exchangeAmount: dec(exchangeTotal),
+            salespersonEmployeeId: salesperson?.id ?? null,
+            commissionRatePercent: salesperson
+              ? Number(salesperson.commissionRatePercent ?? 0).toFixed(2)
+              : null,
+            commissionBaseAmount: dec(salesperson ? taxable : 0),
+            commissionAmount: dec(commission.commissionPoisha),
             taxRatePercent: taxRatePercent.toFixed(2),
             note: dto.note?.trim() || null,
             idempotencyKey,
@@ -1287,6 +1367,13 @@ export class SalesService {
               ...(exchangeTotal > 0
                 ? { exchangeAmount: dec(exchangeTotal), exchangeItems: exchangeInputs.length }
                 : {}),
+              ...(salesperson
+                ? {
+                    salespersonEmployeeId: salesperson.id,
+                    salespersonName: salesperson.name,
+                    commissionAmount: dec(commission.commissionPoisha),
+                  }
+                : {}),
               items: lines.length,
               ...(options.offlineMeta
                 ? {
@@ -1416,6 +1503,7 @@ export class SalesService {
         include: {
           customer: { select: { id: true, name: true, phone: true } },
           branch: { select: { id: true, name: true, code: true } },
+          salesperson: { select: { id: true, name: true, designation: true } },
           _count: { select: { items: true } },
         },
       }),
@@ -1777,6 +1865,14 @@ export class SalesService {
       const refundCash = refundTotal - dueReduced;
       const dueAfter = dueBefore - dueReduced;
       const paidAfter = Math.max(0, paidBefore - refundCash);
+      // Commission clawback: proportional to the returned share of the
+      // sale total, cumulative-rounded (full return reverses exactly).
+      const commissionClawNow = commissionClawbackPoisha(
+        poishaOf(sale.commissionAmount),
+        alreadyReturned,
+        alreadyReturned + refundTotal,
+        totalPoisha,
+      );
       const fullyReturned = sale.items.every((item) => {
         const returnedNow = returnLines.find((l) => l.saleItemId === item.id)?.quantity ?? 0;
         return item.returnedQuantity + returnedNow >= item.quantity;
@@ -1854,6 +1950,9 @@ export class SalesService {
           paidAmount: dec(paidAfter),
           dueAmount: dec(dueAfter),
           returnedAmount: dec(alreadyReturned + refundTotal),
+          commissionClawedAmount: dec(
+            poishaOf(sale.commissionClawedAmount) + commissionClawNow,
+          ),
           paymentStatus: dueAfter > 0 ? (paidAfter > 0 ? 'PARTIALLY_PAID' : 'UNPAID') : 'PAID',
         },
       });
@@ -1878,6 +1977,9 @@ export class SalesService {
             dueReduced: dec(dueReduced),
             refundAmount: dec(refundCash),
             refundMethod: refundCash > 0 ? refundMethod : null,
+            ...(commissionClawNow > 0
+              ? { commissionClawed: dec(commissionClawNow) }
+              : {}),
           },
         },
       });
@@ -2096,7 +2198,13 @@ export class SalesService {
       }
       await tx.sale.update({
         where: { id: sale.id },
-        data: { status: 'CANCELLED', paymentStatus: 'REFUNDED', dueAmount: '0.00' },
+        data: {
+          status: 'CANCELLED',
+          paymentStatus: 'REFUNDED',
+          dueAmount: '0.00',
+          // Commission fully clawed back on void.
+          commissionClawedAmount: sale.commissionAmount,
+        },
       });
       await tx.invoice.updateMany({
         where: { saleId: sale.id, tenantId: user.tenantId },
@@ -2113,6 +2221,9 @@ export class SalesService {
             invoiceNo: sale.invoiceNo,
             total: Number(sale.totalAmount).toFixed(2),
             ...(sale.couponCode ? { couponCode: sale.couponCode } : {}),
+            ...(poishaOf(sale.commissionAmount) > 0
+              ? { commissionClawed: dec(poishaOf(sale.commissionAmount)) }
+              : {}),
           },
         },
       });

@@ -8,6 +8,7 @@ import {
   IsEnum,
   IsInt,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   Matches,
@@ -98,6 +99,24 @@ export class CreateEmployeeDto {
   @IsEnum(['MONTHLY', 'DAILY'])
   salaryType?: 'MONTHLY' | 'DAILY';
 
+  @ApiPropertyOptional({
+    example: 2,
+    description: 'Staff commission: percent of net sale base (after discount, excl. VAT)',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  commissionRatePercent?: number;
+
+  @ApiPropertyOptional({
+    description: 'Per-category commission overrides {categoryId: percent}; {} clears',
+    example: { cat_123: 5 },
+  })
+  @IsOptional()
+  @IsObject()
+  commissionCategoryRates?: Record<string, number>;
+
   @ApiPropertyOptional({ example: '2026-01-15' })
   @IsOptional()
   @Matches(DATE_RE)
@@ -169,6 +188,24 @@ export class UpdateEmployeeDto {
   @IsOptional()
   @IsEnum(['MONTHLY', 'DAILY'])
   salaryType?: 'MONTHLY' | 'DAILY';
+
+  @ApiPropertyOptional({
+    example: 2,
+    description: 'Staff commission: percent of net sale base (after discount, excl. VAT)',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  commissionRatePercent?: number;
+
+  @ApiPropertyOptional({
+    description: 'Per-category commission overrides {categoryId: percent}; {} clears',
+    example: { cat_123: 5 },
+  })
+  @IsOptional()
+  @IsObject()
+  commissionCategoryRates?: Record<string, number>;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -322,4 +359,40 @@ export class PayrollQueryDto extends MonthQueryDto {
   @Transform(({ value }) => value === true || value === 'true')
   @IsBoolean()
   includeInactive?: boolean;
+}
+
+export class CommissionPayoutDto {
+  @ApiProperty({ example: '2026-12', description: 'Commission month YYYY-MM (Dhaka)' })
+  @Matches(MONTH_RE)
+  periodMonth!: string;
+
+  @ApiPropertyOptional({
+    description: 'Taka amount; defaults to the full unpaid commission for the month',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100000000)
+  amount?: number;
+
+  @ApiPropertyOptional({ enum: PAYMENT_METHODS, default: 'CASH' })
+  @IsOptional()
+  @IsEnum(PAYMENT_METHODS)
+  method?: PaymentMethodInput;
+
+  @ApiPropertyOptional({ description: 'Bank account to debit; method must be BANK' })
+  @IsOptional()
+  @IsString()
+  bankAccountId?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-31', description: 'Dhaka paid date; defaults to today' })
+  @IsOptional()
+  @Matches(DATE_RE)
+  paidAt?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
 }

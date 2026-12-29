@@ -117,6 +117,8 @@ export const TENANT_OWNED_MODELS = [
   // Public online catalog order requests
   'OrderRequest',
   'OrderRequestItem',
+  // Staff commission payouts
+  'CommissionPayout',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

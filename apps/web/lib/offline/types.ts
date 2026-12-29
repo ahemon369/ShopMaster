@@ -13,6 +13,8 @@
 export interface OfflineSalePayload {
   branchId: string;
   customerId?: string;
+  /** Salesperson earning commission; server validates + snapshots at sync. */
+  salespersonEmployeeId?: string | null;
   items: {
     productId: string;
     variantId?: string;

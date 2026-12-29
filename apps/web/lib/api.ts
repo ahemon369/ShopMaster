@@ -1307,6 +1307,45 @@ export const api = {
       { method: 'GET' },
       true,
     ),
+  salespeople: (branchId?: string) =>
+    request<{ items: Salesperson[] }>(
+      `/employees/salespeople${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  commissionReport: (month?: string) =>
+    request<CommissionReport>(
+      `/employees/commission${month ? `?month=${month}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  commissionDetail: (id: string, month?: string) =>
+    request<CommissionDetail>(
+      `/employees/${id}/commission${month ? `?month=${month}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  payCommission: (
+    id: string,
+    input: {
+      periodMonth: string;
+      amount?: number;
+      method?: string;
+      bankAccountId?: string;
+      note?: string;
+    },
+  ) =>
+    request<CommissionPayout>(
+      `/employees/${id}/commission-payouts`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  voidCommissionPayout: (id: string, reason?: string) =>
+    request<CommissionPayout>(
+      `/commission-payouts/${id}/void`,
+      { method: 'POST', body: JSON.stringify({ reason }) },
+      true,
+    ),
   employeeActivity: (id: string) =>
     request<{ items: ActivityLogEntry[]; total: number; note?: string }>(
       `/employees/${id}/activity`,
@@ -2166,6 +2205,8 @@ export interface PosProduct {
 export interface CreateSaleInput {
   branchId: string;
   customerId?: string;
+  /** Salesperson earning commission; omit = linked employee, null = none. */
+  salespersonEmployeeId?: string | null;
   items: {
     productId: string;
     variantId?: string;
@@ -2380,6 +2421,12 @@ export interface SaleDetail {
   couponDiscountAmount?: string;
   exchangeAmount?: string;
   exchanges?: SaleExchange[];
+  salespersonEmployeeId?: string | null;
+  salesperson?: { id: string; name: string; designation: string | null } | null;
+  commissionRatePercent?: number | null;
+  commissionBaseAmount?: string;
+  commissionAmount?: string;
+  commissionClawedAmount?: string;
   note: string | null;
   soldAt: string;
   idempotentReplay?: boolean;
@@ -2437,6 +2484,9 @@ export interface SaleListItem {
   soldAt: string;
   customer: { id: string; name: string; phone: string | null } | null;
   branch: { id: string; name: string; code: string };
+  salesperson?: { id: string; name: string; designation: string | null } | null;
+  commissionAmount?: string;
+  commissionClawedAmount?: string;
   _count: { items: number };
 }
 
@@ -3422,6 +3472,8 @@ export interface EmployeeInput {
   nid?: string;
   salary?: number;
   salaryType?: 'MONTHLY' | 'DAILY';
+  commissionRatePercent?: number;
+  commissionCategoryRates?: Record<string, number>;
   joinedAt?: string;
 }
 export interface Employee {
@@ -3445,6 +3497,8 @@ export interface Employee {
   nidMasked: string | null;
   salary: string | null;
   salaryType: 'MONTHLY' | 'DAILY';
+  commissionRatePercent: number | null;
+  commissionCategoryRates: Record<string, number> | null;
   joinedAt: string | null;
   isActive: boolean;
 }
@@ -3504,6 +3558,9 @@ export interface Payroll {
     cashPaid: string;
     deductions: string;
     remaining: string;
+    commissionEarned: string;
+    commissionPaid: string;
+    commissionUnpaid: string;
   };
   formula: string;
   items: {
@@ -3519,6 +3576,11 @@ export interface Payroll {
     cashPaid: string;
     deductions: string;
     remaining: string;
+    commissionRatePercent: number;
+    commissionSalesCount: number;
+    commissionEarned: string;
+    commissionPaid: string;
+    commissionUnpaid: string;
   }[];
 }
 export interface MyEmployee {
@@ -3526,6 +3588,84 @@ export interface MyEmployee {
   currentMonth: string;
   attendance: EmployeeAttendance;
   salaryHistory: SalaryEntry[];
+  commission: CommissionRow | null;
+}
+
+export interface Salesperson {
+  id: string;
+  name: string;
+  designation: string | null;
+  branchId: string | null;
+  isSelf: boolean;
+}
+
+export interface CommissionRow {
+  employeeId: string;
+  name: string;
+  designation: string | null;
+  branch: { id: string; name: string; code: string } | null;
+  isActive: boolean;
+  commissionRatePercent: number;
+  salesCount: number;
+  grossSalesTotal: string;
+  returnedTotal: string;
+  netSalesTotal: string;
+  commissionBase: string;
+  commissionEarned: string;
+  commissionPaid: string;
+  commissionUnpaid: string;
+}
+
+export interface CommissionReport {
+  month: string;
+  formula: string;
+  totals: {
+    salesCount: number;
+    netSalesTotal: string;
+    commissionEarned: string;
+    commissionPaid: string;
+    commissionUnpaid: string;
+  };
+  items: CommissionRow[];
+}
+
+export interface CommissionPayout {
+  id: string;
+  employeeId: string;
+  employee?: { id: string; name: string; designation: string | null };
+  periodMonth: string;
+  amount: string;
+  method: string;
+  bankAccountId: string | null;
+  bankAccount: { id: string; name: string; bankName: string } | null;
+  expenseId: string | null;
+  paymentId: string | null;
+  paidAt: string;
+  paidDate: string;
+  note: string | null;
+  status: 'POSTED' | 'VOID';
+  voidReason: string | null;
+}
+
+export interface CommissionDetail {
+  employee: { id: string; name: string; designation: string | null };
+  month: string;
+  summary: CommissionRow | null;
+  payouts: CommissionPayout[];
+  sales: {
+    id: string;
+    invoiceNo: string;
+    soldAt: string;
+    soldDate: string;
+    status: string;
+    totalAmount: string;
+    returnedAmount: string;
+    commissionRatePercent: number | null;
+    commissionBase: string;
+    commissionAmount: string;
+    commissionClawed: string;
+    commissionEarned: string;
+  }[];
 }
 
 // ------------------------------------------------ Phase 11 specialized types

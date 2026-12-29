@@ -20,6 +20,7 @@ import { VoidEntryDto } from '../accounting/accounting.dto';
 import {
   AttendanceQueryDto,
   CheckInOutDto,
+  CommissionPayoutDto,
   CreateEmployeeDto,
   ListEmployeesQueryDto,
   MarkAttendanceDto,
@@ -60,6 +61,24 @@ export class EmployeesController {
   @ApiOperation({ summary: 'Own employee profile + this month attendance + own salary history' })
   me(@CurrentUser() user: AuthenticatedUser) {
     return this.employees.me(user);
+  }
+
+  @Get('salespeople')
+  @RequirePermissions('sale.create')
+  @ApiOperation({
+    summary: 'POS salesperson picker: active employees (branch or unassigned), no pay figures',
+  })
+  salespeople(@CurrentUser() user: AuthenticatedUser, @Query('branchId') branchId?: string) {
+    return this.employees.salespeople(user, branchId);
+  }
+
+  @Get('commission')
+  @RequirePermissions('salary.manage')
+  @ApiOperation({
+    summary: 'Staff commission report for a Dhaka month: sales, earned, paid, unpaid per employee',
+  })
+  commissionReport(@CurrentUser() user: AuthenticatedUser, @Query() query: MonthQueryDto) {
+    return this.employees.commissionReport(user, query);
   }
 
   @Get('payroll')
@@ -130,6 +149,31 @@ export class EmployeesController {
     return this.employees.paySalary(user, id, dto);
   }
 
+  @Get(':id/commission')
+  @RequirePermissions('salary.manage')
+  @ApiOperation({ summary: 'Employee commission detail for a month: summary, payouts, sales' })
+  commissionDetail(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Query() query: MonthQueryDto,
+  ) {
+    return this.employees.commissionDetail(user, id, query);
+  }
+
+  @Post(':id/commission-payouts')
+  @RequirePermissions('salary.manage')
+  @ApiOperation({
+    summary:
+      'Mark commission paid for a month (capped at unpaid; Expense + Payment OUT atomically)',
+  })
+  payCommission(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: CommissionPayoutDto,
+  ) {
+    return this.employees.payCommission(user, id, dto);
+  }
+
   @Get(':id/activity')
   @RequirePermissions('audit.view')
   @ApiOperation({ summary: 'Activity log of the linked login membership' })
@@ -156,6 +200,27 @@ export class SalaryPaymentsController {
     @Body() dto: VoidEntryDto,
   ) {
     return this.employees.voidSalary(user, id, dto);
+  }
+}
+
+@ApiTags('commission')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller({ path: 'commission-payouts', version: '1' })
+export class CommissionPayoutsController {
+  constructor(private readonly employees: EmployeesService) {}
+
+  @Post(':id/void')
+  @RequirePermissions('salary.manage')
+  @ApiOperation({
+    summary: 'Void commission payout: expense voided + reversal payment + bank balance restored',
+  })
+  voidCommission(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: VoidEntryDto,
+  ) {
+    return this.employees.voidCommissionPayout(user, id, dto);
   }
 }
 
@@ -195,7 +260,12 @@ export class AttendanceController {
 
 @Module({
   imports: [AccountingModule],
-  controllers: [EmployeesController, SalaryPaymentsController, AttendanceController],
+  controllers: [
+    EmployeesController,
+    SalaryPaymentsController,
+    CommissionPayoutsController,
+    AttendanceController,
+  ],
   providers: [EmployeesService, BranchAccessService],
 })
 export class EmployeesModule {}

@@ -206,6 +206,10 @@ export default function PosPage() {
   const [couponApplying, setCouponApplying] = useState(false);
   const [taxRate, setTaxRate] = useState<string>('');
   const [customer, setCustomer] = useState<Customer | null>(null);
+  // Salesperson for commission: '' = auto (employee linked to my login),
+  // 'none' = explicitly nobody, otherwise an employee id. Kept across
+  // sales (same salesman all day) — clearCart deliberately leaves it.
+  const [salespersonChoice, setSalespersonChoice] = useState('');
   // Wholesale-tier customer select korlei wholesale price auto; cashier
   // toggle diye override korte pare (server permission check kore).
   useEffect(() => {
@@ -445,6 +449,11 @@ export default function PosPage() {
     queryKey: ['customers', customerSearch],
     queryFn: () => api.customers(customerSearch || undefined),
     enabled: ready && online && !cachedSession && customerSearch.trim().length >= 2 && !customer,
+  });
+  const salespeople = useQuery({
+    queryKey: ['salespeople', branchId],
+    queryFn: () => api.salespeople(branchId || undefined),
+    enabled: ready && online && !cachedSession && Boolean(branchId),
   });
   const offlineCustomers = useMemo<Customer[]>(() => {
     if (!offlineMode || !snapshot || customer || customerSearch.trim().length < 1) return [];
@@ -789,6 +798,8 @@ export default function PosPage() {
     return {
       branchId,
       customerId: customer?.id,
+      salespersonEmployeeId:
+        salespersonChoice === '' ? undefined : salespersonChoice === 'none' ? null : salespersonChoice,
       items: cart.map((l) => ({
         productId: l.productId,
         variantId: l.variantId,
@@ -1512,6 +1523,33 @@ export default function PosPage() {
                   ) : null}
                 </>
               )}
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="salesperson">{t('pos.salesperson')}</Label>
+              <select
+                id="salesperson"
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                value={salespersonChoice}
+                onChange={(e) => setSalespersonChoice(e.target.value)}
+              >
+                <option value="">{t('pos.salespersonAuto')}</option>
+                <option value="none">{t('pos.salespersonNone')}</option>
+                {(salespeople.data?.items ?? []).map((sp) => (
+                  <option key={sp.id} value={sp.id}>
+                    {sp.name}
+                    {sp.designation ? ` · ${sp.designation}` : ''}
+                  </option>
+                ))}
+                {salespersonChoice &&
+                salespersonChoice !== 'none' &&
+                !(salespeople.data?.items ?? []).some((sp) => sp.id === salespersonChoice) ? (
+                  <option value={salespersonChoice}>{salespersonChoice}</option>
+                ) : null}
+              </select>
+              {offlineMode ? (
+                <p className="text-xs text-muted-foreground">{t('pos.salespersonOffline')}</p>
+              ) : null}
             </div>
 
             <div className="grid grid-cols-2 gap-3">

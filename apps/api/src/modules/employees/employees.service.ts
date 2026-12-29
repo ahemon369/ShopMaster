@@ -6,6 +6,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { sanitizeCategoryRates } from '@shopmaster/shared';
 import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
 import {
   assertValidDhakaDate,
@@ -24,6 +25,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import type {
   AttendanceQueryDto,
   CheckInOutDto,
+  CommissionPayoutDto,
   CreateEmployeeDto,
   ListEmployeesQueryDto,
   MarkAttendanceDto,
@@ -87,6 +89,10 @@ function serializeEmployee(e: Row, includeSalary: boolean) {
     nidMasked: maskNid(e.nid),
     salary: includeSalary ? dec(poishaOf(e.salary)) : null,
     salaryType: e.salaryType,
+    commissionRatePercent: includeSalary ? Number(e.commissionRatePercent ?? 0) : null,
+    commissionCategoryRates: includeSalary
+      ? sanitizeCategoryRates(e.commissionCategoryRates)
+      : null,
     joinedAt: e.joinedAt ? e.joinedAt.toISOString().slice(0, 10) : null,
     isActive: e.isActive,
     createdAt: e.createdAt,
@@ -105,6 +111,21 @@ function serializeSalary(s: Row) {
       : undefined,
     bankAccount: s.bankAccount
       ? { id: s.bankAccount.id, name: s.bankAccount.name, bankName: s.bankAccount.bankName }
+      : null,
+  };
+}
+
+function serializeCommissionPayout(p: Row) {
+  return {
+    ...p,
+    amount: dec(poishaOf(p.amount)),
+    paidAt: p.paidAt.toISOString(),
+    paidDate: dhakaDateString(p.paidAt),
+    employee: p.employee
+      ? { id: p.employee.id, name: p.employee.name, designation: p.employee.designation }
+      : undefined,
+    bankAccount: p.bankAccount
+      ? { id: p.bankAccount.id, name: p.bankAccount.name, bankName: p.bankAccount.bankName }
       : null,
   };
 }
@@ -169,6 +190,27 @@ export class EmployeesService {
     return { membershipId: membership.id, userId: membership.userId };
   }
 
+  /** Validate + sanitize per-category commission overrides (tenant categories only). */
+  private async resolveCategoryRates(
+    user: AuthenticatedUser,
+    raw: Record<string, number> | undefined,
+  ): Promise<Record<string, number> | null | undefined> {
+    if (raw === undefined) return undefined;
+    const rates = sanitizeCategoryRates(raw);
+    const ids = Object.keys(rates);
+    if (ids.length === 0) return null;
+    const found = await this.tenant(user).category.findMany({
+      where: { id: { in: ids } },
+      select: { id: true },
+    });
+    if (found.length !== ids.length) {
+      throw new UnprocessableEntityException(
+        'Commission category override references a category that does not exist in this business',
+      );
+    }
+    return rates;
+  }
+
   async list(user: AuthenticatedUser, query: ListEmployeesQueryDto) {
     if (query.branchId) await this.assertBranch(user, query.branchId);
     const where: Row = {
@@ -228,6 +270,7 @@ export class EmployeesService {
     }
     const branchId = await this.assertBranch(user, dto.branchId);
     const link = await this.resolveMembership(user, dto.membershipId);
+    const categoryRates = await this.resolveCategoryRates(user, dto.commissionCategoryRates);
     if (dto.joinedAt) assertValidDhakaDate(dto.joinedAt, 'joinedAt');
     const created = await this.tenant(user).employee.create({
       data: {
@@ -244,6 +287,8 @@ export class EmployeesService {
         nid: dto.nid?.trim() || null,
         salary: dec(poishaOf(dto.salary ?? 0)),
         salaryType: dto.salaryType ?? 'MONTHLY',
+        commissionRatePercent: (dto.commissionRatePercent ?? 0).toFixed(2),
+        commissionCategoryRates: categoryRates ?? {},
         joinedAt: dto.joinedAt ? dhakaDateOnly(dto.joinedAt) : null,
       },
       include: employeeInclude,
@@ -284,6 +329,7 @@ export class EmployeesService {
         : { membershipId: null, userId: null };
     }
     if (dto.joinedAt) assertValidDhakaDate(dto.joinedAt, 'joinedAt');
+    const categoryRates = await this.resolveCategoryRates(user, dto.commissionCategoryRates);
     await db.employee.updateMany({
       where: { id },
       data: {
@@ -299,6 +345,12 @@ export class EmployeesService {
         ...(dto.nid !== undefined ? { nid: dto.nid.trim() || null } : {}),
         ...(dto.salary !== undefined ? { salary: dec(poishaOf(dto.salary)) } : {}),
         ...(dto.salaryType !== undefined ? { salaryType: dto.salaryType } : {}),
+        ...(dto.commissionRatePercent !== undefined
+          ? { commissionRatePercent: dto.commissionRatePercent.toFixed(2) }
+          : {}),
+        ...(categoryRates !== undefined
+          ? { commissionCategoryRates: categoryRates ?? {} }
+          : {}),
         ...(dto.joinedAt !== undefined ? { joinedAt: dhakaDateOnly(dto.joinedAt) } : {}),
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
       },
@@ -351,15 +403,17 @@ export class EmployeesService {
   async me(user: AuthenticatedUser) {
     const employee = await this.ownEmployee(user);
     const month = dhakaToday().slice(0, 7);
-    const [attendance, salaryHistory] = await Promise.all([
+    const [attendance, salaryHistory, commission] = await Promise.all([
       this.employeeAttendance(user, employee.id, { month }, true),
       this.salaryHistory(user, employee.id, true),
+      this.commissionRows(user, month),
     ]);
     return {
       employee: serializeEmployee(employee, true),
       currentMonth: month,
       attendance,
       salaryHistory: salaryHistory.items,
+      commission: commission.items.find((r) => r.employeeId === employee.id) ?? null,
     };
   }
 
@@ -809,6 +863,8 @@ export class EmployeesService {
   async payroll(user: AuthenticatedUser, query: PayrollQueryDto) {
     const { month, start, end } = this.monthRange(query.month);
     const db = this.tenant(user);
+    const commission = await this.commissionRows(user, month);
+    const commissionBy = new Map(commission.items.map((r) => [r.employeeId, r]));
     const [employees, entries, attendance] = await Promise.all([
       db.employee.findMany({
         where: {
@@ -880,6 +936,11 @@ export class EmployeesService {
         cashPaid: dec(paid.cash),
         deductions: dec(paid.deductions),
         remaining: dec(remaining),
+        commissionRatePercent: Number(e.commissionRatePercent ?? 0),
+        commissionSalesCount: commissionBy.get(e.id)?.salesCount ?? 0,
+        commissionEarned: commissionBy.get(e.id)?.commissionEarned ?? '0.00',
+        commissionPaid: commissionBy.get(e.id)?.commissionPaid ?? '0.00',
+        commissionUnpaid: commissionBy.get(e.id)?.commissionUnpaid ?? '0.00',
       };
     });
     return {
@@ -889,11 +950,453 @@ export class EmployeesService {
         cashPaid: dec(totalCashPaid),
         deductions: dec(totalDeductions),
         remaining: dec(totalExpected - totalCashPaid - totalDeductions),
+        commissionEarned: commission.totals.commissionEarned,
+        commissionPaid: commission.totals.commissionPaid,
+        commissionUnpaid: commission.totals.commissionUnpaid,
       },
       formula:
-        'MONTHLY expected = salary − salary/30×absent − salary/60×half-days; DAILY expected = rate × (present + late + ½ half-day). Remaining = expected − cash paid (salary/advance/bonus) − deductions.',
+        'MONTHLY expected = salary − salary/30×absent − salary/60×half-days; DAILY expected = rate × (present + late + ½ half-day). Remaining = expected − cash paid (salary/advance/bonus) − deductions. Commission (rate% of net sales) is tracked separately: earned/paid/unpaid per employee.',
       items,
     };
+  }
+
+  // ---------------------------------------------------------- commission
+  /**
+   * POS salesperson picker (sale.create): active employees of this tenant
+   * assigned to the branch or unassigned. No salary/rate figures leak.
+   */
+  async salespeople(user: AuthenticatedUser, branchId?: string) {
+    if (branchId) await this.assertBranch(user, branchId);
+    const items = await this.tenant(user).employee.findMany({
+      where: {
+        deletedAt: null,
+        isActive: true,
+        ...(branchId ? { OR: [{ branchId }, { branchId: null }] } : {}),
+      },
+      select: { id: true, name: true, designation: true, branchId: true, membershipId: true },
+      orderBy: { name: 'asc' },
+    });
+    return {
+      items: items.map((e) => ({
+        id: e.id,
+        name: e.name,
+        designation: e.designation,
+        branchId: e.branchId,
+        isSelf: e.membershipId === user.membershipId,
+      })),
+    };
+  }
+
+  /** Dhaka month [start, end) UTC instants for soldAt bucketing. */
+  private dhakaMonthRange(monthInput?: string): { month: string; start: Date; end: Date } {
+    const month = monthInput ?? dhakaToday().slice(0, 7);
+    const [y, m] = month.split('-').map(Number);
+    const next = m === 12 ? `${y! + 1}-01` : `${y}-${String(m! + 1).padStart(2, '0')}`;
+    return {
+      month,
+      start: dhakaDayStartUtc(`${month}-01`),
+      end: dhakaDayStartUtc(`${next}-01`),
+    };
+  }
+
+  /**
+   * Per-employee commission aggregation for one Dhaka month. Earned =
+   * Σ(snapshot amount − clawed) over non-cancelled sales sold in the
+   * month; paid = POSTED payouts for the period; unpaid = earned − paid
+   * (negative when a return claws back after payout — shown as-is).
+   * Archived employees with activity stay visible (commission still owed).
+   */
+  private async commissionRows(user: AuthenticatedUser, monthInput?: string) {
+    const { month, start, end } = this.dhakaMonthRange(monthInput);
+    const db = this.tenant(user);
+    const [employees, sales, payouts] = await Promise.all([
+      db.employee.findMany({
+        include: { branch: { select: { id: true, name: true, code: true } } },
+        orderBy: { name: 'asc' },
+      }),
+      db.sale.findMany({
+        where: {
+          salespersonEmployeeId: { not: null },
+          status: { not: 'CANCELLED' },
+          deletedAt: null,
+          soldAt: { gte: start, lt: end },
+        },
+        select: {
+          salespersonEmployeeId: true,
+          totalAmount: true,
+          returnedAmount: true,
+          commissionBaseAmount: true,
+          commissionAmount: true,
+          commissionClawedAmount: true,
+        },
+      }),
+      db.commissionPayout.findMany({
+        where: { periodMonth: month, status: 'POSTED' },
+        select: { employeeId: true, amount: true },
+      }),
+    ]);
+    type Agg = {
+      salesCount: number;
+      gross: number;
+      returned: number;
+      base: number;
+      earned: number;
+      paid: number;
+    };
+    const byEmployee = new Map<string, Agg>();
+    const agg = (id: string): Agg => {
+      const row =
+        byEmployee.get(id) ??
+        { salesCount: 0, gross: 0, returned: 0, base: 0, earned: 0, paid: 0 };
+      byEmployee.set(id, row);
+      return row;
+    };
+    for (const sale of sales) {
+      const row = agg(sale.salespersonEmployeeId!);
+      const total = poishaOf(sale.totalAmount);
+      const returned = poishaOf(sale.returnedAmount);
+      row.salesCount += 1;
+      row.gross += total;
+      row.returned += returned;
+      row.base +=
+        total > 0
+          ? Math.round((poishaOf(sale.commissionBaseAmount) * (total - returned)) / total)
+          : 0;
+      row.earned += poishaOf(sale.commissionAmount) - poishaOf(sale.commissionClawedAmount);
+    }
+    for (const payout of payouts) agg(payout.employeeId).paid += poishaOf(payout.amount);
+
+    const items = employees
+      .map((e) => {
+        const a = byEmployee.get(e.id) ?? {
+          salesCount: 0,
+          gross: 0,
+          returned: 0,
+          base: 0,
+          earned: 0,
+          paid: 0,
+        };
+        return {
+          employeeId: e.id,
+          name: e.name,
+          designation: e.designation,
+          branch: e.branch,
+          isActive: e.isActive && !e.deletedAt,
+          commissionRatePercent: Number(e.commissionRatePercent ?? 0),
+          salesCount: a.salesCount,
+          grossSalesTotal: dec(a.gross),
+          returnedTotal: dec(a.returned),
+          netSalesTotal: dec(a.gross - a.returned),
+          commissionBase: dec(a.base),
+          commissionEarned: dec(a.earned),
+          commissionPaid: dec(a.paid),
+          commissionUnpaid: dec(a.earned - a.paid),
+          _earned: a.earned,
+          _paid: a.paid,
+          _net: a.gross - a.returned,
+        };
+      })
+      .filter(
+        (row) =>
+          row.isActive || row.salesCount > 0 || row._paid > 0 || row.commissionRatePercent > 0,
+      );
+    const totals = {
+      salesCount: items.reduce((s, r) => s + r.salesCount, 0),
+      netSalesTotal: dec(items.reduce((s, r) => s + r._net, 0)),
+      commissionEarned: dec(items.reduce((s, r) => s + r._earned, 0)),
+      commissionPaid: dec(items.reduce((s, r) => s + r._paid, 0)),
+      commissionUnpaid: dec(items.reduce((s, r) => s + (r._earned - r._paid), 0)),
+    };
+    return {
+      month,
+      totals,
+      items: items.map(({ _earned, _paid, _net, ...row }) => row),
+    };
+  }
+
+  async commissionReport(user: AuthenticatedUser, query: MonthQueryDto) {
+    const report = await this.commissionRows(user, query.month);
+    return {
+      ...report,
+      formula:
+        'Commission = rate% of net sale base (after all discounts, excl. VAT), snapshotted at checkout; returns claw back proportionally, void claws in full. Unpaid = earned − paid for the month.',
+    };
+  }
+
+  async commissionDetail(user: AuthenticatedUser, employeeId: string, query: MonthQueryDto) {
+    const employee = await this.tenant(user).employee.findFirst({
+      where: { id: employeeId },
+      select: { id: true, name: true, designation: true },
+    });
+    if (!employee) throw new NotFoundException('Employee not found');
+    const { month, start, end } = this.dhakaMonthRange(query.month);
+    const [report, payouts, sales] = await Promise.all([
+      this.commissionRows(user, month),
+      this.tenant(user).commissionPayout.findMany({
+        where: { employeeId, periodMonth: month },
+        include: {
+          employee: { select: { id: true, name: true, designation: true } },
+          bankAccount: { select: { id: true, name: true, bankName: true } },
+        },
+        orderBy: { paidAt: 'desc' },
+      }),
+      this.tenant(user).sale.findMany({
+        where: {
+          salespersonEmployeeId: employeeId,
+          status: { not: 'CANCELLED' },
+          deletedAt: null,
+          soldAt: { gte: start, lt: end },
+        },
+        select: {
+          id: true,
+          invoiceNo: true,
+          soldAt: true,
+          status: true,
+          totalAmount: true,
+          returnedAmount: true,
+          commissionRatePercent: true,
+          commissionBaseAmount: true,
+          commissionAmount: true,
+          commissionClawedAmount: true,
+        },
+        orderBy: { soldAt: 'desc' },
+        take: 100,
+      }),
+    ]);
+    const row = report.items.find((r) => r.employeeId === employeeId) ?? null;
+    return {
+      employee,
+      month,
+      summary: row,
+      payouts: payouts.map(serializeCommissionPayout),
+      sales: sales.map((sale) => ({
+        id: sale.id,
+        invoiceNo: sale.invoiceNo,
+        soldAt: sale.soldAt.toISOString(),
+        soldDate: dhakaDateString(sale.soldAt),
+        status: sale.status,
+        totalAmount: dec(poishaOf(sale.totalAmount)),
+        returnedAmount: dec(poishaOf(sale.returnedAmount)),
+        commissionRatePercent:
+          sale.commissionRatePercent == null ? null : Number(sale.commissionRatePercent),
+        commissionBase: dec(poishaOf(sale.commissionBaseAmount)),
+        commissionAmount: dec(poishaOf(sale.commissionAmount)),
+        commissionClawed: dec(poishaOf(sale.commissionClawedAmount)),
+        commissionEarned: dec(
+          poishaOf(sale.commissionAmount) - poishaOf(sale.commissionClawedAmount),
+        ),
+      })),
+    };
+  }
+
+  /**
+   * Mark commission paid for a month (partial allowed, capped at unpaid).
+   * Expense (Salary category) + Payment OUT + CommissionPayout atomically,
+   * exactly like salary. Employee row lock serializes concurrent payouts
+   * so the unpaid cap cannot be overdrawn.
+   */
+  async payCommission(user: AuthenticatedUser, employeeId: string, dto: CommissionPayoutDto) {
+    const method = dto.method ?? 'CASH';
+    if (method === 'CREDIT') throw new BadRequestException('Commission method cannot be CREDIT');
+    assertMethodBankAccount(method, dto.bankAccountId);
+    const employee = await this.tenant(user).employee.findFirst({
+      where: { id: employeeId },
+    });
+    if (!employee) throw new NotFoundException('Employee not found');
+    const paidDate = dto.paidAt ?? dhakaToday();
+    assertValidDhakaDate(paidDate, 'paidAt');
+    const paidAt = new Date(dhakaDayStartUtc(paidDate).getTime() + 12 * 60 * 60 * 1000);
+    const { start, end } = this.dhakaMonthRange(dto.periodMonth);
+    await this.accounting.ensureExpenseCategories(user.tenantId);
+
+    const created = await this.prisma.db.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "Employee" WHERE "id" = ${employeeId} AND "tenantId" = ${user.tenantId} FOR UPDATE`;
+      if (!locked[0]) throw new NotFoundException('Employee not found');
+      const [sales, payouts] = await Promise.all([
+        tx.sale.findMany({
+          where: {
+            tenantId: user.tenantId,
+            salespersonEmployeeId: employeeId,
+            status: { not: 'CANCELLED' },
+            deletedAt: null,
+            soldAt: { gte: start, lt: end },
+          },
+          select: { commissionAmount: true, commissionClawedAmount: true },
+        }),
+        tx.commissionPayout.findMany({
+          where: {
+            tenantId: user.tenantId,
+            employeeId,
+            periodMonth: dto.periodMonth,
+            status: 'POSTED',
+          },
+          select: { amount: true },
+        }),
+      ]);
+      const earned = sales.reduce(
+        (s, sale) =>
+          s + poishaOf(sale.commissionAmount) - poishaOf(sale.commissionClawedAmount),
+        0,
+      );
+      const alreadyPaid = payouts.reduce((s, p) => s + poishaOf(p.amount), 0);
+      const unpaid = earned - alreadyPaid;
+      const amount = dto.amount != null ? poishaOf(dto.amount) : unpaid;
+      if (unpaid <= 0) {
+        throw new UnprocessableEntityException(
+          `No unpaid commission for ${employee.name} in ${dto.periodMonth} (earned ${dec(earned)}, paid ${dec(alreadyPaid)})`,
+        );
+      }
+      if (amount <= 0) throw new BadRequestException('Amount must be positive');
+      if (amount > unpaid) {
+        throw new UnprocessableEntityException(
+          `Commission payout ${dec(amount)} exceeds unpaid ${dec(unpaid)} for ${dto.periodMonth}`,
+        );
+      }
+      const salaryCategory = await tx.expenseCategory.findFirst({
+        where: { tenantId: user.tenantId, name: { equals: 'Salary', mode: 'insensitive' } },
+        select: { id: true },
+      });
+      const expense = await tx.expense.create({
+        data: {
+          tenantId: user.tenantId,
+          branchId: employee.branchId,
+          createdByMembershipId: user.membershipId,
+          category: 'SALARY',
+          categoryId: salaryCategory?.id ?? null,
+          title: `Commission — ${employee.name} (${dto.periodMonth})`,
+          amount: dec(amount),
+          paymentMethod: method,
+          bankAccountId: dto.bankAccountId ?? null,
+          note: dto.note?.trim() || null,
+          expenseDate: paidAt,
+        },
+      });
+      if (dto.bankAccountId) {
+        await applyBankDelta(tx, user.tenantId, dto.bankAccountId, -amount);
+      }
+      const payment = await tx.payment.create({
+        data: {
+          tenantId: user.tenantId,
+          direction: 'OUT',
+          method,
+          amount: dec(amount),
+          expenseId: expense.id,
+          bankAccountId: dto.bankAccountId ?? null,
+          createdByMembershipId: user.membershipId,
+          note: `Commission — ${employee.name} (${dto.periodMonth})`,
+          paidAt,
+        },
+      });
+      const entry = await tx.commissionPayout.create({
+        data: {
+          tenantId: user.tenantId,
+          employeeId,
+          periodMonth: dto.periodMonth,
+          amount: dec(amount),
+          method,
+          bankAccountId: dto.bankAccountId ?? null,
+          expenseId: expense.id,
+          paymentId: payment.id,
+          paidAt,
+          note: dto.note?.trim() || null,
+          createdByMembershipId: user.membershipId,
+        },
+        include: {
+          employee: { select: { id: true, name: true, designation: true } },
+          bankAccount: { select: { id: true, name: true, bankName: true } },
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenantId: user.tenantId,
+          actorUserId: user.userId,
+          action: 'commission.pay',
+          entityType: 'CommissionPayout',
+          entityId: entry.id,
+          metadata: {
+            employeeId,
+            employeeName: employee.name,
+            periodMonth: dto.periodMonth,
+            amount: dec(amount),
+            method,
+          },
+        },
+      });
+      return entry;
+    });
+    await this.notifications.notifyRolesSafe(user.tenantId, ['OWNER', 'ADMIN'], {
+      type: 'EMPLOYEE_ACTIVITY',
+      severity: 'INFO',
+      title: `Commission paid: ${bdt(poishaOf(created.amount))} to ${employee.name}`,
+      body: `Commission of ${bdt(poishaOf(created.amount))} for ${dto.periodMonth} paid to ${employee.name} via ${method}.`,
+      entityType: 'CommissionPayout',
+      entityId: created.id,
+      dedupeKey: `commission-paid:${created.id}`,
+      metadata: { employeeId, periodMonth: dto.periodMonth, amount: dec(poishaOf(created.amount)) },
+    });
+    return serializeCommissionPayout(created);
+  }
+
+  async voidCommissionPayout(user: AuthenticatedUser, payoutId: string, dto: VoidEntryDto) {
+    const entry = await this.tenant(user).commissionPayout.findFirst({
+      where: { id: payoutId },
+      include: { employee: { select: { id: true, name: true, designation: true } } },
+    });
+    if (!entry) throw new NotFoundException('Commission payout not found');
+    if (entry.status === 'VOID') {
+      throw new UnprocessableEntityException('Commission payout is already void');
+    }
+    const amount = poishaOf(entry.amount);
+    const updated = await this.prisma.db.$transaction(async (tx) => {
+      if (entry.expenseId) {
+        await tx.expense.updateMany({
+          where: { id: entry.expenseId, tenantId: user.tenantId, status: 'POSTED' },
+          data: {
+            status: 'VOID',
+            voidedAt: new Date(),
+            voidReason: dto.reason?.trim() || 'Commission payout voided',
+          },
+        });
+      }
+      if (entry.paymentId) {
+        if (entry.bankAccountId) {
+          await applyBankDelta(tx, user.tenantId, entry.bankAccountId, amount);
+        }
+        await tx.payment.create({
+          data: {
+            tenantId: user.tenantId,
+            direction: 'IN',
+            method: entry.method,
+            amount: dec(amount),
+            expenseId: entry.expenseId,
+            bankAccountId: entry.bankAccountId,
+            createdByMembershipId: user.membershipId,
+            note: `Commission void reversal — ${entry.employee.name} (${entry.periodMonth})`,
+          },
+        });
+      }
+      const row = await tx.commissionPayout.update({
+        where: { id: payoutId },
+        data: { status: 'VOID', voidedAt: new Date(), voidReason: dto.reason?.trim() || null },
+        include: {
+          employee: { select: { id: true, name: true, designation: true } },
+          bankAccount: { select: { id: true, name: true, bankName: true } },
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          tenantId: user.tenantId,
+          actorUserId: user.userId,
+          action: 'commission.void',
+          entityType: 'CommissionPayout',
+          entityId: payoutId,
+          metadata: { amount: dec(amount), reason: dto.reason ?? null },
+        },
+      });
+      return row;
+    });
+    return serializeCommissionPayout(updated);
   }
 
   async employeeActivity(user: AuthenticatedUser, employeeId: string) {

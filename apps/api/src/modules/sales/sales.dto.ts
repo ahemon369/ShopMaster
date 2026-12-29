@@ -216,6 +216,15 @@ export class CreateSaleDto {
   @IsString()
   customerId?: string;
 
+  @ApiPropertyOptional({
+    description:
+      'Salesperson (employee) earning commission on this sale. Omit = employee linked to the cashier login (if any); null = explicitly no salesperson.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  salespersonEmployeeId?: string | null;
+
   @ApiProperty({ type: [SaleItemInputDto] })
   @IsArray()
   @ArrayMinSize(1)

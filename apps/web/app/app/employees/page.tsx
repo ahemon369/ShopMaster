@@ -23,11 +23,12 @@ function todayDhaka(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
 }
 
-type Tab = 'employees' | 'attendance' | 'payroll' | 'activity';
+type Tab = 'employees' | 'attendance' | 'payroll' | 'commission' | 'activity';
 const TABS: { id: Tab; labelKey: string }[] = [
   { id: 'employees', labelKey: 'nav.employees' },
   { id: 'attendance', labelKey: 'employees.attendance' },
   { id: 'payroll', labelKey: 'employees.payrollSalary' },
+  { id: 'commission', labelKey: 'employees.commission' },
   { id: 'activity', labelKey: 'employees.activityLogs' },
 ];
 
@@ -65,6 +66,8 @@ export default function EmployeesPage() {
   const [membershipId, setMembershipId] = useState('');
   const [salary, setSalary] = useState('');
   const [salaryType, setSalaryType] = useState<'MONTHLY' | 'DAILY'>('MONTHLY');
+  const [commissionRate, setCommissionRate] = useState('');
+  const [categoryRates, setCategoryRates] = useState<{ categoryId: string; rate: string }[]>([]);
   const [joinedAt, setJoinedAt] = useState('');
   const [address, setAddress] = useState('');
   const [nid, setNid] = useState('');
@@ -85,6 +88,14 @@ export default function EmployeesPage() {
   const [salaryBankId, setSalaryBankId] = useState('');
   const [salaryNote, setSalaryNote] = useState('');
   const [historyEmployeeId, setHistoryEmployeeId] = useState('');
+
+  // commission payout
+  const [commEmployeeId, setCommEmployeeId] = useState('');
+  const [commAmount, setCommAmount] = useState('');
+  const [commMethod, setCommMethod] = useState<string>('CASH');
+  const [commBankId, setCommBankId] = useState('');
+  const [commNote, setCommNote] = useState('');
+  const [commDetailId, setCommDetailId] = useState('');
 
   const employees = useQuery({
     queryKey: ['employees', search],
@@ -126,7 +137,25 @@ export default function EmployeesPage() {
   const bankAccounts = useQuery({
     queryKey: ['accounting', 'bank-accounts'],
     queryFn: () => api.bankAccounts(),
-    enabled: ready && tab === 'payroll',
+    enabled: ready && (tab === 'payroll' || tab === 'commission'),
+  });
+  const categories = useQuery({
+    queryKey: ['categories'],
+    queryFn: () => api.categories(),
+    enabled: ready && tab === 'employees',
+  });
+  const commission = useQuery({
+    queryKey: ['commission', month],
+    queryFn: () => api.commissionReport(month),
+    enabled: ready && (tab === 'commission' || tab === 'payroll'),
+  });
+  const commissionDetail = useQuery({
+    queryKey: ['commission-detail', commDetailId || historyEmployeeId, month],
+    queryFn: () => api.commissionDetail(commDetailId || historyEmployeeId, month),
+    enabled:
+      ready &&
+      ((tab === 'commission' && Boolean(commDetailId)) ||
+        (tab === 'payroll' && Boolean(historyEmployeeId))),
   });
   const activity = useQuery({
     queryKey: ['activity-logs'],
@@ -149,6 +178,9 @@ export default function EmployeesPage() {
       ['attendance'],
       ['attendance-month'],
       ['payroll'],
+      ['commission'],
+      ['commission-detail'],
+      ['salespeople'],
       ['salary-history'],
       ['accounting'],
       ['dashboard'],
@@ -196,6 +228,8 @@ export default function EmployeesPage() {
     setMembershipId('');
     setSalary('');
     setSalaryType('MONTHLY');
+    setCommissionRate('');
+    setCategoryRates([]);
     setJoinedAt('');
     setAddress('');
     setNid('');
@@ -215,6 +249,12 @@ export default function EmployeesPage() {
         nid: nid.trim() || undefined,
         salary: salary ? Number(salary) : undefined,
         salaryType,
+        commissionRatePercent: commissionRate ? Number(commissionRate) : 0,
+        commissionCategoryRates: Object.fromEntries(
+          categoryRates
+            .filter((r) => r.categoryId && r.rate !== '')
+            .map((r) => [r.categoryId, Number(r.rate)]),
+        ),
         joinedAt: joinedAt || undefined,
       };
       return editing ? api.updateEmployee(editing.id, input) : api.createEmployee(input);
@@ -299,6 +339,36 @@ export default function EmployeesPage() {
     onError: fail,
   });
 
+  const payCommission = useMutation({
+    mutationFn: () =>
+      api.payCommission(commEmployeeId, {
+        periodMonth: month,
+        amount: commAmount ? Number(commAmount) : undefined,
+        method: commMethod,
+        bankAccountId: commMethod === 'BANK' && commBankId ? commBankId : undefined,
+        note: commNote.trim() || undefined,
+      }),
+    onSuccess: (entry) => {
+      setError(null);
+      setNotice(
+        `${t('employees.commissionPaidNotice')}: ${taka(entry.amount)} — ${entry.employee?.name ?? ''} (${entry.periodMonth}).`,
+      );
+      setCommAmount('');
+      setCommNote('');
+      setCommDetailId(commEmployeeId);
+      invalidate();
+    },
+    onError: fail,
+  });
+  const voidCommission = useMutation({
+    mutationFn: (id: string) => api.voidCommissionPayout(id, 'Voided from employees page'),
+    onSuccess: () => {
+      setNotice(t('employees.commissionVoidedNotice'));
+      invalidate();
+    },
+    onError: fail,
+  });
+
   function onSave(e: FormEvent) {
     e.preventDefault();
     if (name.trim()) saveEmployee.mutate();
@@ -314,6 +384,15 @@ export default function EmployeesPage() {
     setMembershipId(emp.membershipId ?? '');
     setSalary(emp.salary ?? '');
     setSalaryType(emp.salaryType);
+    setCommissionRate(
+      emp.commissionRatePercent ? String(emp.commissionRatePercent) : '',
+    );
+    setCategoryRates(
+      Object.entries(emp.commissionCategoryRates ?? {}).map(([categoryId, rate]) => ({
+        categoryId,
+        rate: String(rate),
+      })),
+    );
     setJoinedAt(emp.joinedAt ?? '');
     setAddress(emp.address ?? '');
     setNid('');
@@ -478,6 +557,18 @@ export default function EmployeesPage() {
                 </select>
               </div>
               <div className="space-y-1">
+                <Label htmlFor="emp-commission-rate">{t('employees.commissionRate')}</Label>
+                <Input
+                  id="emp-commission-rate"
+                  value={commissionRate}
+                  inputMode="decimal"
+                  placeholder="0"
+                  title={t('employees.commissionRateHelp')}
+                  onChange={(e) => setCommissionRate(e.target.value)}
+                  className="w-32"
+                />
+              </div>
+              <div className="space-y-1">
                 <Label htmlFor="emp-joined">{t('employees.joined')}</Label>
                 <Input
                   id="emp-joined"
@@ -511,6 +602,66 @@ export default function EmployeesPage() {
                   onChange={(e) => setNid(e.target.value)}
                   placeholder={editing?.nidMasked ?? ''}
                 />
+              </div>
+              <div className="w-full space-y-2">
+                <Label>{t('employees.commissionCategoryRates')}</Label>
+                {categoryRates.map((row, idx) => (
+                  <div key={idx} className="flex flex-wrap items-center gap-2">
+                    <select
+                      className={selectClass}
+                      aria-label={t('employees.commissionCategory')}
+                      value={row.categoryId}
+                      onChange={(e) =>
+                        setCategoryRates((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, categoryId: e.target.value } : r,
+                          ),
+                        )
+                      }
+                    >
+                      <option value="">{t('employees.commissionCategory')}</option>
+                      {(categories.data ?? [])
+                        .filter((c) => c.isActive)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                    </select>
+                    <Input
+                      value={row.rate}
+                      inputMode="decimal"
+                      placeholder="%"
+                      aria-label={t('employees.commissionRate')}
+                      onChange={(e) =>
+                        setCategoryRates((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, rate: e.target.value } : r)),
+                        )
+                      }
+                      className="w-24"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        setCategoryRates((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                    >
+                      {t('employees.commissionRemoveOverride')}
+                    </Button>
+                  </div>
+                ))}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    setCategoryRates((prev) => [...prev, { categoryId: '', rate: '' }])
+                  }
+                >
+                  {t('employees.commissionAddOverride')}
+                </Button>
               </div>
               <Button type="submit" disabled={saveEmployee.isPending || !name.trim()}>
                 {editing ? t('employees.saveChanges') : t('employees.addEmployee')}
@@ -562,6 +713,9 @@ export default function EmployeesPage() {
                         </span>
                       </span>
                       <span className="text-muted-foreground">
+                        {emp.commissionRatePercent
+                          ? `${emp.commissionRatePercent}% ${t('employees.commissionRateBadge')} · `
+                          : ''}
                         {emp.salary !== null
                           ? `${taka(emp.salary)} / ${emp.salaryType === 'DAILY' ? t('employees.perDay') : t('employees.perMonth')}`
                           : t('employees.salaryHidden')}
@@ -747,7 +901,9 @@ export default function EmployeesPage() {
                     {t('employees.remaining')}{' '}
                     <span className="font-semibold text-foreground">
                       {taka(payroll.data.totals.remaining)}
-                    </span>
+                    </span>{' '}
+                    · {t('employees.commissionUnpaid')}{' '}
+                    {taka(payroll.data.totals.commissionUnpaid)}
                   </span>
                 ) : null}
               </div>
@@ -778,8 +934,11 @@ export default function EmployeesPage() {
                           <th className="py-2 pr-2 text-right font-medium">
                             {t('employees.deduction')}
                           </th>
-                          <th className="py-2 text-right font-medium">
+                          <th className="py-2 pr-2 text-right font-medium">
                             {t('employees.remaining')}
+                          </th>
+                          <th className="py-2 text-right font-medium">
+                            {t('employees.commissionUnpaid')}
                           </th>
                         </tr>
                       </thead>
@@ -813,7 +972,10 @@ export default function EmployeesPage() {
                             <td className="py-2 pr-2 text-right">{taka(i.expectedPayable)}</td>
                             <td className="py-2 pr-2 text-right">{taka(i.cashPaid)}</td>
                             <td className="py-2 pr-2 text-right">{taka(i.deductions)}</td>
-                            <td className="py-2 text-right font-semibold">{taka(i.remaining)}</td>
+                            <td className="py-2 pr-2 text-right font-semibold">
+                              {taka(i.remaining)}
+                            </td>
+                            <td className="py-2 text-right">{taka(i.commissionUnpaid)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -993,6 +1155,271 @@ export default function EmployeesPage() {
           </div>
         ) : null}
 
+        {tab === 'commission' ? (
+          <div className="space-y-4">
+            <section className="rounded-xl border bg-card p-4">
+              <div className="mb-3 flex flex-wrap items-end gap-2">
+                <h2 className="font-semibold">{t('employees.commissionReport')}</h2>
+                <div className="space-y-1">
+                  <Label htmlFor="comm-month">{t('employees.month')}</Label>
+                  <Input
+                    id="comm-month"
+                    type="month"
+                    value={month}
+                    onChange={(e) => setMonth(e.target.value)}
+                  />
+                </div>
+                {commission.data ? (
+                  <span className="text-sm text-muted-foreground">
+                    {t('employees.commissionNetSales')}{' '}
+                    {taka(commission.data.totals.netSalesTotal)} ·{' '}
+                    {t('employees.commissionEarned')}{' '}
+                    {taka(commission.data.totals.commissionEarned)} ·{' '}
+                    {t('employees.commissionPaid')}{' '}
+                    {taka(commission.data.totals.commissionPaid)} ·{' '}
+                    {t('employees.commissionUnpaid')}{' '}
+                    <span className="font-semibold text-foreground">
+                      {taka(commission.data.totals.commissionUnpaid)}
+                    </span>
+                  </span>
+                ) : null}
+              </div>
+              {commission.isLoading ? (
+                <p className="text-sm text-muted-foreground">
+                  {t('employees.commissionLoading')}
+                </p>
+              ) : commission.isError ? (
+                <SectionError
+                  message={t('employees.commissionCouldNotLoad')}
+                  retry={() => commission.refetch()}
+                />
+              ) : !commission.data || commission.data.items.length === 0 ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  {t('employees.commissionEmpty')}
+                </p>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead>
+                        <tr className="border-b text-xs text-muted-foreground">
+                          <th className="py-2 pr-2 font-medium">{t('employees.employee')}</th>
+                          <th className="py-2 pr-2 text-right font-medium">
+                            {t('employees.commissionRate')}
+                          </th>
+                          <th className="py-2 pr-2 text-right font-medium">
+                            {t('employees.commissionSales')}
+                          </th>
+                          <th className="py-2 pr-2 text-right font-medium">
+                            {t('employees.commissionNetSales')}
+                          </th>
+                          <th className="py-2 pr-2 text-right font-medium">
+                            {t('employees.commissionEarned')}
+                          </th>
+                          <th className="py-2 pr-2 text-right font-medium">
+                            {t('employees.commissionPaid')}
+                          </th>
+                          <th className="py-2 pr-2 text-right font-medium">
+                            {t('employees.commissionUnpaid')}
+                          </th>
+                          <th className="py-2 font-medium" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {commission.data.items.map((r) => (
+                          <tr key={r.employeeId}>
+                            <td className="py-2 pr-2">
+                              <button
+                                type="button"
+                                className="font-medium underline-offset-2 hover:underline"
+                                onClick={() => {
+                                  setCommDetailId(r.employeeId);
+                                  setCommEmployeeId(r.employeeId);
+                                }}
+                              >
+                                {r.name}
+                              </button>
+                              <span className="block text-xs text-muted-foreground">
+                                {[r.designation, r.branch?.name].filter(Boolean).join(' · ')}
+                                {r.isActive ? '' : ` ${t('employees.archivedSuffix')}`}
+                              </span>
+                            </td>
+                            <td className="py-2 pr-2 text-right">{r.commissionRatePercent}%</td>
+                            <td className="py-2 pr-2 text-right">{r.salesCount}</td>
+                            <td className="py-2 pr-2 text-right">{taka(r.netSalesTotal)}</td>
+                            <td className="py-2 pr-2 text-right">{taka(r.commissionEarned)}</td>
+                            <td className="py-2 pr-2 text-right">{taka(r.commissionPaid)}</td>
+                            <td className="py-2 pr-2 text-right font-semibold">
+                              {taka(r.commissionUnpaid)}
+                            </td>
+                            <td className="py-2">
+                              {Number(r.commissionUnpaid) > 0 ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    setCommEmployeeId(r.employeeId);
+                                    setCommAmount('');
+                                    setCommDetailId(r.employeeId);
+                                  }}
+                                >
+                                  {t('employees.commissionPay')}
+                                </Button>
+                              ) : null}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="mt-2 text-xs text-muted-foreground">{commission.data.formula}</p>
+                </>
+              )}
+            </section>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (commEmployeeId) payCommission.mutate();
+              }}
+              className="flex flex-wrap items-end gap-2 rounded-xl border bg-card p-4"
+            >
+              <div className="space-y-1">
+                <Label htmlFor="comm-emp">{t('employees.employee')}</Label>
+                <select
+                  id="comm-emp"
+                  className={selectClass}
+                  value={commEmployeeId}
+                  onChange={(e) => setCommEmployeeId(e.target.value)}
+                  required
+                >
+                  <option value="">{t('employees.selectEmployee')}</option>
+                  {(commission.data?.items ?? []).map((r) => (
+                    <option key={r.employeeId} value={r.employeeId}>
+                      {r.name} · {t('employees.commissionUnpaid')} {taka(r.commissionUnpaid)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="comm-amount">{t('employees.amountTaka')}</Label>
+                <Input
+                  id="comm-amount"
+                  value={commAmount}
+                  inputMode="decimal"
+                  placeholder={t('employees.commissionPayFull')}
+                  onChange={(e) => setCommAmount(e.target.value)}
+                  className="w-44"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="comm-method">{t('employees.method')}</Label>
+                <select
+                  id="comm-method"
+                  className={selectClass}
+                  value={commMethod}
+                  onChange={(e) => setCommMethod(e.target.value)}
+                >
+                  {METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {methodLabel(m)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {commMethod === 'BANK' ? (
+                <div className="space-y-1">
+                  <Label htmlFor="comm-bank">{t('employees.bankAccount')}</Label>
+                  <select
+                    id="comm-bank"
+                    className={selectClass}
+                    value={commBankId}
+                    onChange={(e) => setCommBankId(e.target.value)}
+                  >
+                    <option value="">{t('employees.notTracked')}</option>
+                    {(bankAccounts.data?.items ?? [])
+                      .filter((b) => b.isActive)
+                      .map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name} · {b.accountNumberMasked}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              ) : null}
+              <div className="min-w-40 flex-1 space-y-1">
+                <Label htmlFor="comm-note">{t('employees.note')}</Label>
+                <Input
+                  id="comm-note"
+                  value={commNote}
+                  onChange={(e) => setCommNote(e.target.value)}
+                  placeholder={`${t('employees.forMonth')} ${month}`}
+                />
+              </div>
+              <Button type="submit" disabled={payCommission.isPending || !commEmployeeId}>
+                {t('employees.commissionPay')}
+              </Button>
+              <p className="w-full text-xs text-muted-foreground">
+                {t('employees.commissionAmountHelp')}
+              </p>
+            </form>
+
+            {commDetailId ? (
+              <section className="rounded-xl border bg-card p-4">
+                <h2 className="mb-2 font-semibold">
+                  {t('employees.commissionHistory')}
+                  {commissionDetail.data ? ` — ${commissionDetail.data.employee.name}` : ''}
+                </h2>
+                {commissionDetail.isLoading ? (
+                  <p className="text-sm text-muted-foreground">{t('employees.loadingHistory')}</p>
+                ) : commissionDetail.isError ? (
+                  <SectionError
+                    message={t('employees.commissionCouldNotLoad')}
+                    retry={() => commissionDetail.refetch()}
+                  />
+                ) : !commissionDetail.data || commissionDetail.data.payouts.length === 0 ? (
+                  <p className="py-4 text-sm text-muted-foreground">
+                    {t('employees.commissionNoPayouts')}
+                  </p>
+                ) : (
+                  <ul className="divide-y text-sm">
+                    {commissionDetail.data.payouts.map((p) => (
+                      <li key={p.id} className="flex flex-wrap items-center gap-3 py-2">
+                        <span className="min-w-52 flex-1">
+                          <span
+                            className={`block font-medium ${p.status === 'VOID' ? 'line-through opacity-60' : ''}`}
+                          >
+                            {t('employees.commission')} · {p.periodMonth}
+                          </span>
+                          <span className="block text-xs text-muted-foreground">
+                            {t('sales.paid')} {p.paidDate} · {methodLabel(p.method)}
+                            {p.bankAccount ? ` · ${p.bankAccount.name}` : ''}
+                            {p.note ? ` · ${p.note}` : ''}
+                            {p.status === 'VOID' ? ` · ${t('employees.voidStatus')}` : ''}
+                          </span>
+                        </span>
+                        <span className="font-semibold">{taka(p.amount)}</span>
+                        {p.status === 'POSTED' ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={voidCommission.isPending}
+                            onClick={() => voidCommission.mutate(p.id)}
+                          >
+                            {t('employees.void')}
+                          </Button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            ) : null}
+          </div>
+        ) : null}
+
         {tab === 'activity' ? (
           <section className="rounded-xl border bg-card p-4">
             <h2 className="mb-2 font-semibold">{t('employees.activityLogs')}</h2>
@@ -1036,6 +1463,17 @@ export default function EmployeesPage() {
           }
           month={month}
           entries={salaryHistory.data.items}
+          commission={
+            commissionDetail.data?.summary
+              ? {
+                  earned: commissionDetail.data.summary.commissionEarned,
+                  paid: commissionDetail.data.summary.commissionPaid,
+                  unpaid: commissionDetail.data.summary.commissionUnpaid,
+                  salesCount: commissionDetail.data.summary.salesCount,
+                  payouts: commissionDetail.data.payouts,
+                }
+              : null
+          }
           onClose={() => setShowPayslip(false)}
         />
       ) : null}
