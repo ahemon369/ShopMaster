@@ -39,6 +39,7 @@ import { couponTerms } from './coupons.service';
 import type {
   CreateReturnDto,
   CreateSaleDto,
+  ListExchangesQueryDto,
   ListSalesQueryDto,
   PosProductsQueryDto,
 } from './sales.dto';
@@ -86,6 +87,7 @@ export function serializeSale(sale: any) {
     'returnedAmount',
     'loyaltyDiscountAmount',
     'couponDiscountAmount',
+    'exchangeAmount',
   ] as const;
   const out = { ...sale };
   for (const key of money) out[key] = Number(sale[key] ?? 0).toFixed(2);
@@ -103,6 +105,10 @@ export function serializeSale(sale: any) {
       discountAmount: Number(item.discountAmount).toFixed(2),
       lineTotal: Number(item.lineTotal).toFixed(2),
     }));
+  }
+  if (Array.isArray(sale.exchanges)) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    out.exchanges = sale.exchanges.map((e: any) => serializeExchange(e));
   }
   if (Array.isArray(sale.payments)) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -139,6 +145,15 @@ export function serializeSale(sale: any) {
   }
   delete out.idempotencyPayloadHash;
   return out;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function serializeExchange(exchange: any) {
+  if (!exchange) return exchange;
+  return {
+    ...exchange,
+    exchangeValue: Number(exchange.exchangeValue ?? 0).toFixed(2),
+  };
 }
 
 /**
@@ -201,6 +216,7 @@ const SALE_INCLUDE = {
   branch: { select: { id: true, name: true, code: true, address: true, phone: true } },
   invoice: true,
   returns: { orderBy: { createdAt: 'asc' } },
+  exchanges: { orderBy: { createdAt: 'asc' } },
   cashier: { select: { id: true, user: { select: { fullName: true } } } },
 } as const;
 
@@ -399,6 +415,28 @@ export class SalesService {
     if (hasDiscount && !options.quotationPricing && !user.permissions.includes('sale.discount')) {
       throw new ForbiddenException('You do not have permission to give discounts');
     }
+    // Exchange value is negotiated like a discount: same permission gate.
+    const exchangeInputs = (dto.exchanges ?? []).map((e) => ({
+      name: e.name.trim(),
+      brand: e.brand?.trim() || null,
+      model: e.model?.trim() || null,
+      imeiSerial: e.imeiSerial?.trim() || null,
+      condition: e.condition?.trim() || null,
+      valuePoisha: poishaOf(e.exchangeValue),
+      addToStock: e.addToStock !== false,
+      productId: e.productId ?? null,
+      resalePricePoisha: e.resalePrice != null ? poishaOf(e.resalePrice) : null,
+    }));
+    if (exchangeInputs.length > 0 && !user.permissions.includes('sale.discount')) {
+      throw new ForbiddenException('You do not have permission to take exchange / trade-in items');
+    }
+    for (const e of exchangeInputs) {
+      if (!e.name) throw new BadRequestException('Exchange item name is required');
+      if (e.valuePoisha <= 0) {
+        throw new UnprocessableEntityException(`Exchange value must be positive for ${e.name}`);
+      }
+    }
+    const exchangeTotal = exchangeInputs.reduce((sum, e) => sum + e.valuePoisha, 0);
     const payloadHash = hashSalePayload(dto);
 
     const existing = await this.tenant(user).sale.findFirst({
@@ -419,6 +457,42 @@ export class SalesService {
       select: { id: true, name: true },
     });
     if (!branch) throw new NotFoundException('Branch not found');
+
+    // Exchange stock targets: linked products must be this tenant's,
+    // sellable and stock-tracked; the same IMEI cannot be traded in twice
+    // while the first unit is still in stock.
+    for (const e of exchangeInputs) {
+      if (e.addToStock && e.productId) {
+        const linked = await db.product.findFirst({ where: { id: e.productId } });
+        if (!linked)
+          throw new NotFoundException(`Exchange stock product not found: ${e.productId}`);
+        if (!linked.isActive || linked.deletedAt) {
+          throw new UnprocessableEntityException(
+            `Exchange stock product is not active: ${linked.name}`,
+          );
+        }
+        if (!linked.trackStock) {
+          throw new UnprocessableEntityException(
+            `Exchange stock product does not track stock: ${linked.name}`,
+          );
+        }
+      }
+    }
+    const exchangeImeis = exchangeInputs.map((e) => e.imeiSerial).filter(Boolean) as string[];
+    if (new Set(exchangeImeis).size !== exchangeImeis.length) {
+      throw new UnprocessableEntityException('Duplicate IMEI/serial in exchange items');
+    }
+    if (exchangeImeis.length > 0) {
+      const clash = await db.saleExchange.findFirst({
+        where: { imeiSerial: { in: exchangeImeis }, status: 'IN_STOCK' },
+        select: { imeiSerial: true },
+      });
+      if (clash) {
+        throw new UnprocessableEntityException(
+          `IMEI/serial ${clash.imeiSerial} is already in stock from an earlier trade-in`,
+        );
+      }
+    }
 
     const productIds = [...new Set(dto.items.map((i) => i.productId))];
     const products = await db.product.findMany({
@@ -649,9 +723,23 @@ export class SalesService {
     const creditDeclared = dto.payments
       .filter((p) => p.method === 'CREDIT')
       .reduce((s, p) => s + poishaOf(p.amount), 0);
+    // Exchange / trade-in: payment-in-kind. Value is capped at the sale
+    // total (excess is never customer credit); money tendered only needs
+    // to cover total - exchange, and due is computed after exchange.
+    // paidAmount includes the exchange value; no Payment row is created
+    // for it, so cash collected / day-closing stay money-only. Loyalty
+    // earn below uses paid/total, so exchange counts as paid (the shop
+    // received value), and due collections award up to the same potential
+    // with no double-count.
+    if (exchangeTotal > total) {
+      throw new UnprocessableEntityException(
+        `Exchange value ${dec(exchangeTotal)} cannot exceed the sale total ${dec(total)}`,
+      );
+    }
     const tendered = tenderedEntries.reduce((s, p) => s + p.poisha, 0);
-    const paid = Math.min(tendered, total);
-    const change = tendered - paid;
+    const paidMoney = Math.min(tendered, total - exchangeTotal);
+    const paid = paidMoney + exchangeTotal;
+    const change = tendered - paidMoney;
     const due = total - paid;
     if (change > 0) {
       const cashTendered = tenderedEntries
@@ -680,7 +768,10 @@ export class SalesService {
       afterLineDiscount > 0
         ? Math.max(
             0,
-            (afterLineDiscount - (coupon?.discountPoisha ?? 0) - invoiceDiscount - loyalty.discountPoisha) /
+            (afterLineDiscount -
+              (coupon?.discountPoisha ?? 0) -
+              invoiceDiscount -
+              loyalty.discountPoisha) /
               afterLineDiscount,
           )
         : 0;
@@ -781,7 +872,9 @@ export class SalesService {
             where: { id: customer.id },
             data: {
               currentBalance: dec(balance + due),
-              loyaltyPoints: roundPoints(Number(row.loyaltyPoints) - loyalty.points + loyaltyEarned),
+              loyaltyPoints: roundPoints(
+                Number(row.loyaltyPoints) - loyalty.points + loyaltyEarned,
+              ),
             },
           });
         }
@@ -913,6 +1006,7 @@ export class SalesService {
             couponId: coupon?.id ?? null,
             couponCode: coupon?.code ?? null,
             couponDiscountAmount: dec(coupon?.discountPoisha ?? 0),
+            exchangeAmount: dec(exchangeTotal),
             taxRatePercent: taxRatePercent.toFixed(2),
             note: dto.note?.trim() || null,
             idempotencyKey,
@@ -1046,6 +1140,128 @@ export class SalesService {
             dueAmount: dec(due),
           },
         });
+        // Exchange / trade-in stock-in: auto-create a "(Used)" product
+        // (cost = exchange value, category "Used / Trade-in") or link the
+        // chosen product, then +1 with an EXCHANGE_IN ledger movement.
+        // Record-only exchanges create no product and move no stock.
+        for (let i = 0; i < exchangeInputs.length; i++) {
+          const e = exchangeInputs[i]!;
+          let stockProductId: string | null = null;
+          let autoCreatedProduct = false;
+          if (e.addToStock) {
+            if (e.productId) {
+              stockProductId = e.productId;
+            } else {
+              let unit = await tx.unit.findFirst({
+                where: { tenantId: user.tenantId, shortCode: 'pcs' },
+              });
+              if (!unit) {
+                unit = await tx.unit.create({
+                  data: { tenantId: user.tenantId, name: 'Piece', shortCode: 'pcs' },
+                });
+              }
+              let category = await tx.category.findFirst({
+                where: { tenantId: user.tenantId, name: 'Used / Trade-in' },
+              });
+              if (!category) {
+                category = await tx.category.create({
+                  data: { tenantId: user.tenantId, name: 'Used / Trade-in' },
+                });
+              } else if (category.deletedAt || !category.isActive) {
+                category = await tx.category.update({
+                  where: { id: category.id },
+                  data: { deletedAt: null, isActive: true },
+                });
+              }
+              let brandId: string | null = null;
+              if (e.brand) {
+                let brand = await tx.brand.findFirst({
+                  where: { tenantId: user.tenantId, name: e.brand },
+                });
+                if (!brand) {
+                  brand = await tx.brand.create({
+                    data: { tenantId: user.tenantId, name: e.brand },
+                  });
+                } else if (brand.deletedAt || !brand.isActive) {
+                  brand = await tx.brand.update({
+                    where: { id: brand.id },
+                    data: { deletedAt: null, isActive: true },
+                  });
+                }
+                brandId = brand.id;
+              }
+              const description = [
+                e.model ? `Model: ${e.model}` : null,
+                e.imeiSerial ? `IMEI/Serial: ${e.imeiSerial}` : null,
+                e.condition ? `Condition: ${e.condition}` : null,
+                `Trade-in against ${invoiceNo}`,
+              ]
+                .filter(Boolean)
+                .join(' · ');
+              const used = await tx.product.create({
+                data: {
+                  tenantId: user.tenantId,
+                  categoryId: category.id,
+                  brandId,
+                  unitId: unit.id,
+                  name: `(Used) ${e.name}`,
+                  sku: `EX-${invoiceNo}-${i + 1}`,
+                  description,
+                  costPricePoisha: e.valuePoisha,
+                  salePricePoisha: e.resalePricePoisha ?? e.valuePoisha,
+                  trackStock: true,
+                },
+              });
+              stockProductId = used.id;
+              autoCreatedProduct = true;
+            }
+          }
+          const exchange = await tx.saleExchange.create({
+            data: {
+              tenantId: user.tenantId,
+              saleId: sale.id,
+              branchId: branch.id,
+              customerId: customer?.id ?? null,
+              productId: stockProductId,
+              autoCreatedProduct,
+              name: e.name,
+              brand: e.brand,
+              model: e.model,
+              imeiSerial: e.imeiSerial,
+              condition: e.condition,
+              exchangeValue: dec(e.valuePoisha),
+              addToStock: e.addToStock,
+              status: e.addToStock ? 'IN_STOCK' : 'RECORD_ONLY',
+              createdByMembershipId: user.membershipId,
+            },
+          });
+          if (e.addToStock && stockProductId) {
+            const { after } = await applyStockDelta(tx, {
+              tenantId: user.tenantId,
+              location: { branchId: branch.id },
+              productId: stockProductId,
+              variantId: null,
+              delta: 1,
+              allowNegative: true, // inbound
+              label: e.name,
+            });
+            await tx.stockMovement.create({
+              data: {
+                tenantId: user.tenantId,
+                branchId: branch.id,
+                productId: stockProductId,
+                type: 'EXCHANGE_IN',
+                quantityDelta: 1,
+                balanceAfter: after,
+                reason: `Exchange / trade-in against ${invoiceNo}`,
+                referenceType: 'SaleExchange',
+                referenceId: exchange.id,
+                createdByMembershipId: user.membershipId,
+              },
+            });
+          }
+        }
+
         await tx.auditLog.create({
           data: {
             tenantId: user.tenantId,
@@ -1067,6 +1283,9 @@ export class SalesService {
                 : {}),
               ...(coupon
                 ? { couponCode: coupon.code, couponDiscount: dec(coupon.discountPoisha) }
+                : {}),
+              ...(exchangeTotal > 0
+                ? { exchangeAmount: dec(exchangeTotal), exchangeItems: exchangeInputs.length }
                 : {}),
               items: lines.length,
               ...(options.offlineMeta
@@ -1131,12 +1350,12 @@ export class SalesService {
         return sale.id;
       });
       const sale = await this.detail(user, saleId);
-      if (Number(sale.paidAmount) > 0) {
+      if (paidMoney > 0) {
         await this.notifications.notifyRolesSafe(user.tenantId, ['OWNER', 'ADMIN', 'MANAGER'], {
           type: 'PAYMENT_RECEIVED',
           severity: 'INFO',
-          title: `Payment received: ${bdtTaka(sale.paidAmount)} (${sale.invoiceNo})`,
-          body: `POS sale ${sale.invoiceNo} collected ${bdtTaka(sale.paidAmount)} of ${bdtTaka(sale.totalAmount)}${Number(sale.dueAmount) > 0 ? `, due ${bdtTaka(sale.dueAmount)}` : ''}.`,
+          title: `Payment received: ${bdtTaka(dec(paidMoney))} (${sale.invoiceNo})`,
+          body: `POS sale ${sale.invoiceNo} collected ${bdtTaka(dec(paidMoney))} of ${bdtTaka(sale.totalAmount)}${exchangeTotal > 0 ? ` plus ${bdtTaka(dec(exchangeTotal))} exchange` : ''}${Number(sale.dueAmount) > 0 ? `, due ${bdtTaka(sale.dueAmount)}` : ''}.`,
           entityType: 'Sale',
           entityId: sale.id,
           dedupeKey: `sale-payment:${sale.id}`,
@@ -1215,6 +1434,123 @@ export class SalesService {
   }
 
   /**
+   * Exchange / trade-in register: every traded-in item with its resale
+   * status. Stored status is IN_STOCK / RECORD_ONLY / REVERSED; RESOLD is
+   * computed (unit gone from branch stock AND a later non-cancelled sale
+   * line exists for the stock product), OUT_OF_STOCK when the unit left
+   * stock without a resale line (adjustment/transfer).
+   */
+  async listExchanges(user: AuthenticatedUser, query: ListExchangesQueryDto) {
+    const allowed = await this.branchAccess.allowedBranchIds(user);
+    if (query.branchId) await this.branchAccess.assertBranchAccess(user, query.branchId);
+    const search = query.search?.trim();
+    const where = {
+      ...(query.branchId
+        ? { branchId: query.branchId }
+        : allowed !== null
+          ? { branchId: { in: allowed } }
+          : {}),
+      ...(search
+        ? {
+            OR: [
+              { name: { contains: search, mode: 'insensitive' as const } },
+              { brand: { contains: search, mode: 'insensitive' as const } },
+              { model: { contains: search, mode: 'insensitive' as const } },
+              { imeiSerial: { contains: search, mode: 'insensitive' as const } },
+              { sale: { invoiceNo: { contains: search, mode: 'insensitive' as const } } },
+            ],
+          }
+        : {}),
+    };
+    const db = this.tenant(user);
+    const include = {
+      sale: { select: { id: true, invoiceNo: true, soldAt: true } },
+      customer: { select: { id: true, name: true, phone: true } },
+      branch: { select: { id: true, name: true } },
+      product: { select: { id: true, name: true, sku: true } },
+    } as const;
+
+    // RESOLD is computed, so that filter runs over the IN_STOCK set in
+    // memory (capped); stored-status filters page in the database.
+    const storedStatus = query.status === 'RESOLD' ? 'IN_STOCK' : query.status;
+    const rows = await db.saleExchange.findMany({
+      where: { ...where, ...(storedStatus ? { status: storedStatus as never } : {}) },
+      orderBy: { createdAt: 'desc' },
+      ...(query.status === 'RESOLD'
+        ? { take: 1000 }
+        : { skip: (query.page - 1) * query.pageSize, take: query.pageSize }),
+      include,
+    });
+    const total =
+      query.status === 'RESOLD'
+        ? rows.length
+        : await db.saleExchange.count({
+            where: { ...where, ...(storedStatus ? { status: storedStatus as never } : {}) },
+          });
+
+    const inStock = rows.filter((r) => r.status === 'IN_STOCK' && r.productId);
+    const productIds = [...new Set(inStock.map((r) => r.productId!))];
+    const [stocks, resaleLines] = await Promise.all([
+      productIds.length
+        ? db.branchStock.findMany({
+            where: { productId: { in: productIds }, variantId: null },
+            select: { branchId: true, productId: true, quantity: true },
+          })
+        : Promise.resolve([]),
+      productIds.length
+        ? db.saleItem.findMany({
+            where: {
+              productId: { in: productIds },
+              sale: { status: { in: ['COMPLETED', 'PARTIALLY_RETURNED', 'RETURNED'] } },
+            },
+            select: { productId: true, sale: { select: { createdAt: true } } },
+          })
+        : Promise.resolve([]),
+    ]);
+    const stockQty = new Map(stocks.map((st) => [`${st.branchId}|${st.productId}`, st.quantity]));
+    const withStatus = rows.map((r) => {
+      let resaleStatus: string = r.status;
+      if (r.status === 'IN_STOCK' && r.productId) {
+        const qty = stockQty.get(`${r.branchId}|${r.productId}`) ?? 0;
+        const resold = resaleLines.some(
+          (l) => l.productId === r.productId && l.sale.createdAt > r.createdAt,
+        );
+        resaleStatus = qty > 0 ? 'IN_STOCK' : resold ? 'RESOLD' : 'OUT_OF_STOCK';
+      }
+      return { ...serializeExchange(r), resaleStatus };
+    });
+    const filtered =
+      query.status === 'RESOLD'
+        ? withStatus.filter((r) => r.resaleStatus === 'RESOLD')
+        : withStatus;
+    const items =
+      query.status === 'RESOLD'
+        ? filtered.slice((query.page - 1) * query.pageSize, query.page * query.pageSize)
+        : filtered;
+
+    const [agg, inStockAgg] = await Promise.all([
+      db.saleExchange.aggregate({ where, _count: true, _sum: { exchangeValue: true } }),
+      db.saleExchange.aggregate({
+        where: { ...where, status: 'IN_STOCK' },
+        _count: true,
+        _sum: { exchangeValue: true },
+      }),
+    ]);
+    return {
+      items,
+      total: query.status === 'RESOLD' ? filtered.length : total,
+      page: query.page,
+      pageSize: query.pageSize,
+      summary: {
+        count: agg._count,
+        totalValue: Number(agg._sum.exchangeValue ?? 0).toFixed(2),
+        inStockCount: inStockAgg._count,
+        inStockValue: Number(inStockAgg._sum.exchangeValue ?? 0).toFixed(2),
+      },
+    };
+  }
+
+  /**
    * Sales return. Refund value per line is proportional:
    *   (returnedQty / soldQty) × lineTotal × totalAmount/(subtotal−discount)
    * i.e. the customer gets back what they effectively paid for those units,
@@ -1245,17 +1581,29 @@ export class SalesService {
     if (opts.idempotencyKey) {
       const existing = await this.tenant(user).saleReturn.findFirst({
         where: { idempotencyKey: opts.idempotencyKey },
-        select: { id: true, saleId: true, idempotencyPayloadHash: true, refundAmount: true, dueReduced: true },
+        select: {
+          id: true,
+          saleId: true,
+          idempotencyPayloadHash: true,
+          refundAmount: true,
+          dueReduced: true,
+        },
       });
       if (existing) {
-        if (existing.idempotencyPayloadHash && opts.payloadHash &&
-            existing.idempotencyPayloadHash !== opts.payloadHash) {
+        if (
+          existing.idempotencyPayloadHash &&
+          opts.payloadHash &&
+          existing.idempotencyPayloadHash !== opts.payloadHash
+        ) {
           throw new ConflictException('Idempotency key already used with a different payload');
         }
         const sale = await this.detail(user, existing.saleId);
         return {
-          returnId: existing.id, sale, replayed: true,
-          refundAmount: existing.refundAmount.toFixed(2), dueReduced: existing.dueReduced.toFixed(2),
+          returnId: existing.id,
+          sale,
+          replayed: true,
+          refundAmount: existing.refundAmount.toFixed(2),
+          dueReduced: existing.dueReduced.toFixed(2),
         };
       }
     }
@@ -1312,12 +1660,15 @@ export class SalesService {
         const item = entry.saleItemId
           ? itemById.get(entry.saleItemId)
           : sale.items.find(
-              (i) => i.productId === entry.productId &&
+              (i) =>
+                i.productId === entry.productId &&
                 (entry.variantId ? i.variantId === entry.variantId : !i.variantId) &&
                 !seen.has(i.id),
             );
-        if (!item) throw new NotFoundException(
-          `Sale item not found: ${entry.saleItemId ?? entry.productId ?? 'unknown'}`);
+        if (!item)
+          throw new NotFoundException(
+            `Sale item not found: ${entry.saleItemId ?? entry.productId ?? 'unknown'}`,
+          );
         seen.add(item.id);
         const returnable = item.quantity - item.returnedQuantity;
         if (entry.quantity > returnable) {
@@ -1534,8 +1885,11 @@ export class SalesService {
     });
     const sale = await this.detail(user, saleId);
     return {
-      returnId: resultId.id, sale, replayed: false,
-      refundAmount: dec(resultId.refundCash), dueReduced: dec(resultId.dueReduced),
+      returnId: resultId.id,
+      sale,
+      replayed: false,
+      refundAmount: dec(resultId.refundCash),
+      dueReduced: dec(resultId.dueReduced),
     };
   }
 
@@ -1559,6 +1913,7 @@ export class SalesService {
             },
           },
           payments: { where: { direction: 'IN' } },
+          exchanges: true,
         },
       });
       if (!sale || sale.deletedAt) throw new NotFoundException('Sale not found');
@@ -1631,6 +1986,70 @@ export class SalesService {
           });
         }
       }
+      // Exchange reversal: remove the traded-in unit if it is still in
+      // stock (EXCHANGE_OUT); if it was already resold/adjusted out, stock
+      // is left alone. Auto-created used products with no stock and no
+      // resale history are archived; linked products are never touched.
+      for (const exchange of sale.exchanges) {
+        if (exchange.status === 'REVERSED') continue;
+        if (exchange.addToStock && exchange.productId) {
+          const stock = await tx.branchStock.findFirst({
+            where: {
+              tenantId: user.tenantId,
+              branchId: sale.branchId,
+              productId: exchange.productId,
+              variantId: null,
+            },
+            select: { quantity: true },
+          });
+          if (stock && stock.quantity > 0) {
+            const { after } = await applyStockDelta(tx, {
+              tenantId: user.tenantId,
+              location: { branchId: sale.branchId },
+              productId: exchange.productId,
+              variantId: null,
+              delta: -1,
+              allowNegative: false,
+              label: exchange.name,
+            });
+            await tx.stockMovement.create({
+              data: {
+                tenantId: user.tenantId,
+                branchId: sale.branchId,
+                productId: exchange.productId,
+                type: 'EXCHANGE_OUT',
+                quantityDelta: -1,
+                balanceAfter: after,
+                reason: `Void of sale ${sale.invoiceNo} (exchange reversed)`,
+                referenceType: 'SaleExchange',
+                referenceId: exchange.id,
+                createdByMembershipId: user.membershipId,
+              },
+            });
+          }
+          if (exchange.autoCreatedProduct) {
+            const [remaining, resaleCount] = await Promise.all([
+              tx.branchStock.aggregate({
+                where: { tenantId: user.tenantId, productId: exchange.productId },
+                _sum: { quantity: true },
+              }),
+              tx.saleItem.count({
+                where: { tenantId: user.tenantId, productId: exchange.productId },
+              }),
+            ]);
+            if ((remaining._sum.quantity ?? 0) <= 0 && resaleCount === 0) {
+              await tx.product.update({
+                where: { id: exchange.productId },
+                data: { isActive: false, deletedAt: new Date() },
+              });
+            }
+          }
+        }
+        await tx.saleExchange.update({
+          where: { id: exchange.id },
+          data: { status: 'REVERSED', reversedAt: new Date() },
+        });
+      }
       for (const payment of sale.payments) {
         if (payment.bankAccountId) {
           await applyBankDelta(tx, user.tenantId, payment.bankAccountId, -poishaOf(payment.amount));
@@ -1651,7 +2070,9 @@ export class SalesService {
         });
       }
       const due = poishaOf(sale.dueAmount);
-      const pointsBack = roundPoints(Number(sale.loyaltyPointsRedeemed ?? 0) - Number(sale.loyaltyPointsEarned ?? 0));
+      const pointsBack = roundPoints(
+        Number(sale.loyaltyPointsRedeemed ?? 0) - Number(sale.loyaltyPointsEarned ?? 0),
+      );
       if (sale.customerId && (due > 0 || pointsBack !== 0)) {
         const rows = await tx.$queryRaw<{ currentBalance: string; loyaltyPoints: string }[]>`
           SELECT "currentBalance"::text AS "currentBalance", "loyaltyPoints"::text AS "loyaltyPoints" FROM "Customer"

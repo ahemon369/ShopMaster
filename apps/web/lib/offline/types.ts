@@ -30,6 +30,18 @@ export interface OfflineSalePayload {
   couponCode?: string;
   taxRatePercent?: number;
   payments: { method: string; amount: number; reference?: string }[];
+  /** Exchange/trade-in captured online; server applies it at sync like any sale. */
+  exchanges?: {
+    name: string;
+    brand?: string;
+    model?: string;
+    imeiSerial?: string;
+    condition?: string;
+    exchangeValue: number;
+    addToStock?: boolean;
+    productId?: string;
+    resalePrice?: number;
+  }[];
   idempotencyKey: string;
   note?: string;
 }
@@ -100,7 +112,13 @@ export interface PosSnapshot {
 export interface OfflineReturnPayload {
   saleId?: string;
   invoiceNo?: string;
-  items: { saleItemId?: string; productId?: string; variantId?: string; quantity: number; productName?: string }[];
+  items: {
+    saleItemId?: string;
+    productId?: string;
+    variantId?: string;
+    quantity: number;
+    productName?: string;
+  }[];
   refundMethod?: string;
   reason?: string;
   bankAccountId?: string;

@@ -132,6 +132,80 @@ export class SalePaymentInputDto {
   bankAccountId?: string;
 }
 
+/**
+ * Exchange / trade-in line: the customer gives an old product toward this
+ * purchase. exchangeValue is the agreed value in taka, taken as
+ * payment-in-kind (included in paidAmount, due computed after it, no
+ * Payment row). Total exchange value may not exceed the sale total
+ * (422; excess is never converted to customer credit). addToStock
+ * (default true) puts the used unit into branch stock (+1 EXCHANGE_IN):
+ * linked to productId when given, otherwise an auto-created "(Used)"
+ * product with cost = exchange value and sale price = resalePrice
+ * (default: exchange value; owner can reprice later). Setting an
+ * exchange value requires the sale.discount permission (negotiated
+ * value, same class as a discount).
+ */
+export class SaleExchangeInputDto {
+  @ApiProperty({ example: 'Samsung Galaxy A52' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  name!: string;
+
+  @ApiPropertyOptional({ example: 'Samsung' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  brand?: string;
+
+  @ApiPropertyOptional({ example: 'Galaxy A52 128GB' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  model?: string;
+
+  @ApiPropertyOptional({ description: 'IMEI / serial of the traded-in unit' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  imeiSerial?: string;
+
+  @ApiPropertyOptional({ example: 'Good — battery 85%, minor scratches' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  condition?: string;
+
+  @ApiProperty({ example: 8000, description: 'Agreed exchange value in taka' })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  exchangeValue!: number;
+
+  @ApiPropertyOptional({
+    default: true,
+    description: 'Add the used unit to branch stock; false = record only',
+  })
+  @IsOptional()
+  @IsBoolean()
+  addToStock?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Link the used unit to this existing product instead of auto-creating one',
+  })
+  @IsOptional()
+  @IsString()
+  productId?: string;
+
+  @ApiPropertyOptional({
+    example: 10500,
+    description: 'Suggested resale price (taka) for the auto-created used product',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  resalePrice?: number;
+}
+
 export class CreateSaleDto {
   @ApiProperty({ description: 'Branch the sale happens at (access re-validated server-side)' })
   @IsString()
@@ -207,6 +281,18 @@ export class CreateSaleDto {
   payments!: SalePaymentInputDto[];
 
   @ApiPropertyOptional({
+    type: [SaleExchangeInputDto],
+    description:
+      'Exchange / trade-in items taken as payment-in-kind; total value capped at the sale total',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => SaleExchangeInputDto)
+  exchanges?: SaleExchangeInputDto[];
+
+  @ApiPropertyOptional({
     description:
       'Duplicate-sale prevention key (UUID per checkout attempt). May also be sent as the Idempotency-Key header. Required.',
   })
@@ -273,13 +359,50 @@ export class ListSalesQueryDto {
   pageSize = 20;
 }
 
+export class ListExchangesQueryDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  branchId?: string;
+
+  @ApiPropertyOptional({ enum: ['IN_STOCK', 'RECORD_ONLY', 'REVERSED', 'RESOLD'] })
+  @IsOptional()
+  @IsEnum(['IN_STOCK', 'RECORD_ONLY', 'REVERSED', 'RESOLD'])
+  status?: 'IN_STOCK' | 'RECORD_ONLY' | 'REVERSED' | 'RESOLD';
+
+  @ApiPropertyOptional({ description: 'Search name / brand / model / IMEI / invoice no' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  search?: string;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page = 1;
+
+  @ApiPropertyOptional({ default: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  pageSize = 50;
+}
+
 export class ReturnItemInputDto {
-  @ApiPropertyOptional({ description: 'Sale line id (online return); offline returns may use productId instead' })
+  @ApiPropertyOptional({
+    description: 'Sale line id (online return); offline returns may use productId instead',
+  })
   @IsOptional()
   @IsString()
   saleItemId?: string;
 
-  @ApiPropertyOptional({ description: 'Offline return: resolve the sale line by product (+variant)' })
+  @ApiPropertyOptional({
+    description: 'Offline return: resolve the sale line by product (+variant)',
+  })
   @IsOptional()
   @IsString()
   productId?: string;
@@ -423,15 +546,25 @@ export class SyncSaleItemDto {
 
 export class SyncReturnPayloadDto {
   @ApiPropertyOptional({ description: 'Original sale id when known (cached sale)' })
-  @IsOptional() @IsString() saleId?: string;
+  @IsOptional()
+  @IsString()
+  saleId?: string;
   @ApiPropertyOptional({ description: 'Manual invoice reference when sale id unknown offline' })
-  @IsOptional() @IsString() @MaxLength(64) invoiceNo?: string;
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  invoiceNo?: string;
   @ApiProperty({ type: [ReturnItemInputDto] })
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200)
-  @ValidateNested({ each: true }) @Type(() => ReturnItemInputDto)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => ReturnItemInputDto)
   items!: ReturnItemInputDto[];
   @ApiPropertyOptional({ enum: PAYMENT_METHODS, default: 'CASH' })
-  @IsOptional() @IsEnum(PAYMENT_METHODS) refundMethod?: PaymentMethodInput;
+  @IsOptional()
+  @IsEnum(PAYMENT_METHODS)
+  refundMethod?: PaymentMethodInput;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) reason?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() bankAccountId?: string;
 }
@@ -439,12 +572,15 @@ export class SyncReturnPayloadDto {
 /** One offline-captured return; loosely typed like SyncSaleItemDto. */
 export class SyncReturnItemDto {
   @ApiProperty({ description: 'Client UUID; idempotency key for this return (8-128 chars)' })
-  @IsOptional() idempotencyKey?: string;
+  @IsOptional()
+  idempotencyKey?: string;
   @ApiProperty({ example: '2026-12-26T10:15:00.000Z' })
-  @IsOptional() clientCreatedAt?: string;
+  @IsOptional()
+  clientCreatedAt?: string;
   @ApiPropertyOptional() @IsOptional() supersedesKey?: string;
   @ApiProperty({ type: SyncReturnPayloadDto })
-  @IsOptional() return?: SyncReturnPayloadDto;
+  @IsOptional()
+  return?: SyncReturnPayloadDto;
 }
 
 export class SyncSalesDto {
@@ -551,7 +687,11 @@ export class CreateCustomerDto {
   @Min(0)
   openingBalance?: number;
 
-  @ApiPropertyOptional({ enum: ['RETAIL', 'WHOLESALE'], default: 'RETAIL', description: 'WHOLESALE = auto wholesale prices at POS' })
+  @ApiPropertyOptional({
+    enum: ['RETAIL', 'WHOLESALE'],
+    default: 'RETAIL',
+    description: 'WHOLESALE = auto wholesale prices at POS',
+  })
   @IsOptional()
   @IsEnum(['RETAIL', 'WHOLESALE'])
   priceTier?: 'RETAIL' | 'WHOLESALE';

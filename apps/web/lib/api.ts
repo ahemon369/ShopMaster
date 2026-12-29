@@ -578,6 +578,13 @@ export const api = {
     ),
   voidSale: (id: string) =>
     request<SaleDetail>(`/sales/${id}/void`, { method: 'POST', body: '{}' }, true),
+  exchanges: (
+    params: { status?: string; branchId?: string; search?: string; page?: number } = {},
+  ) => {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, String(v));
+    return request<ExchangeRegister>(`/sales/exchanges?${qs.toString()}`, { method: 'GET' }, true);
+  },
   quotations: (params: { status?: string; branchId?: string; search?: string } = {}) => {
     const qs = new URLSearchParams({ pageSize: '50' });
     for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
@@ -2135,8 +2142,61 @@ export interface CreateSaleInput {
   couponCode?: string;
   taxRatePercent?: number;
   payments: { method: string; amount: number; reference?: string }[];
+  exchanges?: SaleExchangeInput[];
   idempotencyKey: string;
   note?: string;
+}
+
+export interface SaleExchangeInput {
+  name: string;
+  brand?: string;
+  model?: string;
+  imeiSerial?: string;
+  condition?: string;
+  exchangeValue: number;
+  addToStock?: boolean;
+  productId?: string;
+  resalePrice?: number;
+}
+
+export interface SaleExchange {
+  id: string;
+  saleId: string;
+  branchId: string;
+  customerId: string | null;
+  productId: string | null;
+  autoCreatedProduct: boolean;
+  name: string;
+  brand: string | null;
+  model: string | null;
+  imeiSerial: string | null;
+  condition: string | null;
+  exchangeValue: string;
+  addToStock: boolean;
+  status: 'IN_STOCK' | 'RECORD_ONLY' | 'REVERSED';
+  reversedAt: string | null;
+  createdAt: string;
+}
+
+export interface ExchangeRegisterItem extends SaleExchange {
+  resaleStatus: 'IN_STOCK' | 'RESOLD' | 'RECORD_ONLY' | 'REVERSED' | 'OUT_OF_STOCK';
+  sale: { id: string; invoiceNo: string; soldAt: string };
+  customer: { id: string; name: string; phone: string | null } | null;
+  branch: { id: string; name: string };
+  product: { id: string; name: string; sku: string | null } | null;
+}
+
+export interface ExchangeRegister {
+  items: ExchangeRegisterItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  summary: {
+    count: number;
+    totalValue: string;
+    inStockCount: number;
+    inStockValue: string;
+  };
 }
 
 export interface OfferCampaign {
@@ -2278,6 +2338,8 @@ export interface SaleDetail {
   couponId?: string | null;
   couponCode?: string | null;
   couponDiscountAmount?: string;
+  exchangeAmount?: string;
+  exchanges?: SaleExchange[];
   note: string | null;
   soldAt: string;
   idempotentReplay?: boolean;

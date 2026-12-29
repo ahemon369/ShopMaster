@@ -99,21 +99,35 @@ export default function SalesPage() {
     if (!sale || !tenantId) return;
     const items = sale.items
       .map((item) => ({
-        saleItemId: item.id, productId: item.productId, productName: item.productName,
+        saleItemId: item.id,
+        productId: item.productId,
+        productName: item.productName,
         quantity: Math.floor(Number(returnQty[item.id]) || 0),
       }))
       .filter((i) => i.quantity > 0);
-    if (!items.length) { setError('Enter a return quantity for at least one item'); return; }
+    if (!items.length) {
+      setError('Enter a return quantity for at least one item');
+      return;
+    }
     const entry = await enqueueReturn({
-      tenantId, branchId: sale.branchId, userId: '',
+      tenantId,
+      branchId: sale.branchId,
+      userId: '',
       deviceId: await getDeviceId(),
-      returnPayload: { saleId: sale.id, invoiceNo: sale.invoiceNo, items,
-        refundMethod, reason: returnReason.trim() || undefined },
+      returnPayload: {
+        saleId: sale.id,
+        invoiceNo: sale.invoiceNo,
+        items,
+        refundMethod,
+        reason: returnReason.trim() || undefined,
+      },
       itemSummary: `RETURN ${sale.invoiceNo}: ${items.map((i) => `${i.productName} × ${i.quantity}`).join(', ')}`,
     });
     await registerBackgroundSync();
     notifyOutboxChanged();
-    setReturnQty({}); setReturnReason(''); setError(null);
+    setReturnQty({});
+    setReturnReason('');
+    setError(null);
     setNotice(`${t('offlineReturn.pendingSync')} · ref ${entry.idempotencyKey.slice(0, 8)}`);
   }
 
@@ -390,6 +404,16 @@ export default function SalesPage() {
                     <dt>{t('sales.paid')}</dt>
                     <dd>{taka(sale.paidAmount)}</dd>
                   </div>
+                  {(sale.exchanges ?? []).map((e) => (
+                    <div key={e.id} className="flex justify-between text-muted-foreground">
+                      <dt>
+                        {t('pos.exchangeTotal')}: {e.name}
+                        {e.imeiSerial ? ` (${e.imeiSerial})` : ''}
+                        {e.status === 'REVERSED' ? ` · ${t('exchanges.status.REVERSED')}` : ''}
+                      </dt>
+                      <dd>-{taka(e.exchangeValue)}</dd>
+                    </div>
+                  ))}
                   {Number(sale.dueAmount) > 0 ? (
                     <div className="flex justify-between font-semibold">
                       <dt>Due (baki)</dt>

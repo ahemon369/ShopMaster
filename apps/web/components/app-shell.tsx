@@ -29,6 +29,7 @@ import {
   Package,
   Plus,
   ReceiptText,
+  Repeat,
   Settings,
   ShieldCheck,
   Pill,
@@ -83,7 +84,13 @@ const NAV: NavItem[] = [
   { href: '/app/offers', label: 'Offers', labelKey: 'nav.offers', icon: Megaphone },
   { href: '/app/challans', label: 'Challans', labelKey: 'nav.challans', icon: Truck },
   { href: '/app/service-jobs', label: 'Service jobs', labelKey: 'nav.serviceJobs', icon: Wrench },
-  { href: '/app/order-requests', label: 'Online orders', labelKey: 'nav.orderRequests', icon: Globe },
+  {
+    href: '/app/order-requests',
+    label: 'Online orders',
+    labelKey: 'nav.orderRequests',
+    icon: Globe,
+  },
+  { href: '/app/exchanges', label: 'Exchange / trade-in', labelKey: 'nav.exchanges', icon: Repeat },
   { href: '/app/customers', label: 'Customers & baki', labelKey: 'nav.customers', icon: HandCoins },
   {
     href: '/app/due-reminders',

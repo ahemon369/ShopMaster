@@ -1,6 +1,12 @@
 'use client';
 
-import { evaluateCoupon, formatBDT, formatPoints, loyaltyRedeem, parseScaleBarcode } from '@shopmaster/shared';
+import {
+  evaluateCoupon,
+  formatBDT,
+  formatPoints,
+  loyaltyRedeem,
+  parseScaleBarcode,
+} from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Camera,
@@ -184,7 +190,11 @@ export default function PosPage() {
   const [showScanner, setShowScanner] = useState(false);
   const [pendingScan, setPendingScan] = useState<string | null>(null);
   const [pendingScaleGrams, setPendingScaleGrams] = useState<number | null>(null);
-  const [weightPrompt, setWeightPrompt] = useState<{ product: PosProduct; variantId?: string; grams: string } | null>(null);
+  const [weightPrompt, setWeightPrompt] = useState<{
+    product: PosProduct;
+    variantId?: string;
+    grams: string;
+  } | null>(null);
   const [highlight, setHighlight] = useState(0);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [priceType, setPriceType] = useState<'RETAIL' | 'WHOLESALE'>('RETAIL');
@@ -206,6 +216,19 @@ export default function PosPage() {
   const [newCustomerPhone, setNewCustomerPhone] = useState('');
   const [showNewCustomer, setShowNewCustomer] = useState(false);
   const [payments, setPayments] = useState<Record<string, string>>({ CASH: '' });
+  // Exchange / trade-in rows (old product taken as payment-in-kind).
+  const [exchanges, setExchanges] = useState<
+    {
+      name: string;
+      brand: string;
+      model: string;
+      imeiSerial: string;
+      condition: string;
+      value: string;
+      resalePrice: string;
+      addToStock: boolean;
+    }[]
+  >([]);
   const [references, setReferences] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<SaleDetail | null>(null);
@@ -510,9 +533,18 @@ export default function PosPage() {
     const taxable = subtotal - discount;
     const tax = pct(taxable, Number(taxRate) || 0);
     const total = taxable + tax;
+    // Exchange is payment-in-kind: money only covers total - exchange,
+    // paid includes the exchange value, due is after exchange. Mirrors
+    // the server cap (exchange > total is rejected there and flagged here).
+    const exchangeTotal = exchanges.reduce((s, e) => s + toPoisha(e.value), 0);
     const tendered = METHODS.reduce((s, m) => s + toPoisha(payments[m.key] ?? ''), 0);
-    const paid = Math.min(tendered, total);
+    const paidMoney = Math.min(tendered, Math.max(0, total - exchangeTotal));
+    const paid = paidMoney + exchangeTotal;
     return {
+      exchangeTotal,
+      exchangeOverTotal: exchangeTotal > total,
+      exchangeIncomplete: exchanges.some((e) => !e.name.trim() || toPoisha(e.value) <= 0),
+      payableAfterExchange: Math.max(0, total - exchangeTotal),
       subtotal,
       lineDiscount,
       couponDiscount,
@@ -526,8 +558,8 @@ export default function PosPage() {
       total,
       tendered,
       paid,
-      due: total - paid,
-      change: tendered - paid,
+      due: Math.max(0, total - paid),
+      change: tendered - paidMoney,
     };
   }, [
     cart,
@@ -539,6 +571,7 @@ export default function PosPage() {
     taxRate,
     payments,
     priceType,
+    exchanges,
   ]);
 
   function addToCart(product: PosProduct, variantId?: string, quantityOverride?: number) {
@@ -559,7 +592,12 @@ export default function PosPage() {
       if (existing) {
         return prev.map((l) =>
           l.key === key
-            ? { ...l, quantity: +(l.quantity + (quantityOverride ?? (l.sellByWeight ? 0.25 : 1))).toFixed(3) }
+            ? {
+                ...l,
+                quantity: +(l.quantity + (quantityOverride ?? (l.sellByWeight ? 0.25 : 1))).toFixed(
+                  3,
+                ),
+              }
             : l,
         );
       }
@@ -646,7 +684,11 @@ export default function PosPage() {
         (v) => v.barcode === pendingScan || v.sku === pendingScan,
       );
       setPendingScan(null);
-      addToCart(exact, variant?.variantId, pendingScaleGrams ? pendingScaleGrams / 1000 : undefined);
+      addToCart(
+        exact,
+        variant?.variantId,
+        pendingScaleGrams ? pendingScaleGrams / 1000 : undefined,
+      );
       setPendingScaleGrams(null);
       return;
     }
@@ -685,6 +727,7 @@ export default function PosPage() {
     setAppliedCoupon(null);
     setCouponError(null);
     setPayments({ CASH: '' });
+    setExchanges([]);
     setReferences({});
     setCustomer(null);
     setCustomerSearch('');
@@ -767,6 +810,19 @@ export default function PosPage() {
         toPoisha(invoiceDiscount) > 0 ? toPoisha(invoiceDiscount) / 100 : undefined,
       loyaltyPointsToRedeem: totals.loyaltyPoints > 0 ? totals.loyaltyPoints : undefined,
       couponCode: appliedCoupon && totals.couponValid ? appliedCoupon.code : undefined,
+      exchanges:
+        exchanges.length > 0
+          ? exchanges.map((e) => ({
+              name: e.name.trim(),
+              brand: e.brand.trim() || undefined,
+              model: e.model.trim() || undefined,
+              imeiSerial: e.imeiSerial.trim() || undefined,
+              condition: e.condition.trim() || undefined,
+              exchangeValue: toPoisha(e.value) / 100,
+              addToStock: e.addToStock,
+              resalePrice: toPoisha(e.resalePrice) > 0 ? toPoisha(e.resalePrice) / 100 : undefined,
+            }))
+          : undefined,
       taxRatePercent: taxRate === '' ? undefined : Number(taxRate),
       payments: paymentEntries,
       idempotencyKey: idempotencyRef.current,
@@ -822,6 +878,10 @@ export default function PosPage() {
           };
         }),
         totalPoisha: totals.total,
+        exchangeLines: exchanges.map((e) => ({
+          name: e.name.trim(),
+          valuePoisha: toPoisha(e.value),
+        })),
         paidPoisha: totals.paid,
         duePoisha: totals.due,
         changePoisha: totals.change,
@@ -870,6 +930,7 @@ export default function PosPage() {
         ['inventory'],
         ['sales'],
         ['customers'],
+        ['exchanges'],
         ['notifications'],
       ]) {
         queryClient.invalidateQueries({ queryKey: key });
@@ -893,6 +954,21 @@ export default function PosPage() {
   function completeSale() {
     setError(null);
     setNotice(null);
+    if (totals.exchangeOverTotal) {
+      setError(t('pos.exchangeOverTotal'));
+      return;
+    }
+    if (totals.exchangeIncomplete) {
+      setError(t('pos.exchangeIncomplete'));
+      return;
+    }
+    if (exchanges.length > 0 && (offlineMode || !navigator.onLine)) {
+      // Exchange stock-in is verified server-side; don't queue it offline.
+      // (A sale that loses connection mid-checkout still queues with its
+      // exchange rows and the server applies them at sync.)
+      setError(t('pos.exchangeOffline'));
+      return;
+    }
     if (offlineMode || !navigator.onLine) {
       void enqueueOffline(buildSalePayload(), 'You are offline.');
       return;
@@ -1397,7 +1473,9 @@ export default function PosPage() {
                               {offlineMode && Number(c.creditLimit) > 0
                                 ? ` · credit limit ${taka(c.creditLimit)}`
                                 : ''}
-                              {c.priceTier === 'WHOLESALE' ? ` · ${t('customers.wholesaleBadge')}` : ''}
+                              {c.priceTier === 'WHOLESALE'
+                                ? ` · ${t('customers.wholesaleBadge')}`
+                                : ''}
                               {c.group && c.group.discountPercent > 0
                                 ? ` · group -${c.group.discountPercent}%`
                                 : ''}
@@ -1462,7 +1540,8 @@ export default function PosPage() {
                 />
                 {totals.loyaltyDiscount > 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    {formatPoints(totals.loyaltyPoints)} points = -{formatBDT(totals.loyaltyDiscount)}
+                    {formatPoints(totals.loyaltyPoints)} points = -
+                    {formatBDT(totals.loyaltyDiscount)}
                   </p>
                 ) : null}
               </div>
@@ -1527,6 +1606,128 @@ export default function PosPage() {
               {couponError ? <p className="text-xs text-destructive">{couponError}</p> : null}
             </div>
 
+            <div className="space-y-2 rounded-lg border border-dashed p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Label>{t('pos.exchange')}</Label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="ml-auto"
+                  disabled={offlineMode || exchanges.length >= 10}
+                  title={offlineMode ? t('pos.exchangeOffline') : undefined}
+                  onClick={() =>
+                    setExchanges((prev) => [
+                      ...prev,
+                      {
+                        name: '',
+                        brand: '',
+                        model: '',
+                        imeiSerial: '',
+                        condition: '',
+                        value: '',
+                        resalePrice: '',
+                        addToStock: true,
+                      },
+                    ])
+                  }
+                >
+                  <Plus className="mr-1 h-4 w-4" aria-hidden /> {t('pos.exchangeAdd')}
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">{t('pos.exchangeHint')}</p>
+              {offlineMode && exchanges.length === 0 ? (
+                <p className="text-xs text-muted-foreground">{t('pos.exchangeOffline')}</p>
+              ) : null}
+              {exchanges.map((e, idx) => {
+                const set = (patch: Partial<typeof e>) =>
+                  setExchanges((prev) =>
+                    prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)),
+                  );
+                return (
+                  <div key={idx} className="space-y-2 rounded-md border bg-background p-2">
+                    <div className="flex gap-2">
+                      <Input
+                        value={e.name}
+                        placeholder={t('pos.exchangeName')}
+                        aria-label={t('pos.exchangeName')}
+                        className="min-w-0 flex-1"
+                        onChange={(ev) => set({ name: ev.target.value })}
+                      />
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-9 w-9 shrink-0"
+                        aria-label={t('pos.exchangeRemove')}
+                        onClick={() => setExchanges((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden />
+                      </Button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Input
+                        value={e.brand}
+                        placeholder={t('pos.exchangeBrand')}
+                        aria-label={t('pos.exchangeBrand')}
+                        onChange={(ev) => set({ brand: ev.target.value })}
+                      />
+                      <Input
+                        value={e.model}
+                        placeholder={t('pos.exchangeModel')}
+                        aria-label={t('pos.exchangeModel')}
+                        onChange={(ev) => set({ model: ev.target.value })}
+                      />
+                      <Input
+                        value={e.imeiSerial}
+                        placeholder={t('pos.exchangeImei')}
+                        aria-label={t('pos.exchangeImei')}
+                        onChange={(ev) => set({ imeiSerial: ev.target.value })}
+                      />
+                      <Input
+                        value={e.condition}
+                        placeholder={t('pos.exchangeCondition')}
+                        aria-label={t('pos.exchangeCondition')}
+                        onChange={(ev) => set({ condition: ev.target.value })}
+                      />
+                      <Input
+                        value={e.value}
+                        inputMode="decimal"
+                        placeholder={t('pos.exchangeValue')}
+                        aria-label={t('pos.exchangeValue')}
+                        onChange={(ev) => set({ value: ev.target.value })}
+                      />
+                      <Input
+                        value={e.resalePrice}
+                        inputMode="decimal"
+                        placeholder={t('pos.exchangeResale')}
+                        aria-label={t('pos.exchangeResale')}
+                        disabled={!e.addToStock}
+                        onChange={(ev) => set({ resalePrice: ev.target.value })}
+                      />
+                    </div>
+                    <label className="flex min-h-10 items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={e.addToStock}
+                        className="h-4 w-4"
+                        onChange={(ev) => set({ addToStock: ev.target.checked })}
+                      />
+                      {t('pos.exchangeAddToStock')}
+                    </label>
+                  </div>
+                );
+              })}
+              {totals.exchangeOverTotal ? (
+                <p className="text-xs font-semibold text-destructive">
+                  {t('pos.exchangeOverTotal')}
+                </p>
+              ) : null}
+              {totals.exchangeIncomplete ? (
+                <p className="text-xs text-destructive">{t('pos.exchangeIncomplete')}</p>
+              ) : null}
+            </div>
+
             <dl className="space-y-1 text-sm">
               <div className="flex justify-between">
                 <dt>{t('pos.subtotal')}</dt>
@@ -1556,6 +1757,18 @@ export default function PosPage() {
                 <dt>{t('pos.total')}</dt>
                 <dd>{formatBDT(totals.total)}</dd>
               </div>
+              {totals.exchangeTotal > 0 ? (
+                <>
+                  <div className="flex justify-between">
+                    <dt>{t('pos.exchangeTotal')}</dt>
+                    <dd>-{formatBDT(totals.exchangeTotal)}</dd>
+                  </div>
+                  <div className="flex justify-between font-semibold">
+                    <dt>{t('pos.exchangePayable')}</dt>
+                    <dd>{formatBDT(totals.payableAfterExchange)}</dd>
+                  </div>
+                </>
+              ) : null}
             </dl>
 
             <div className="space-y-2">
@@ -1594,7 +1807,7 @@ export default function PosPage() {
                         setPayments((prev) => ({
                           ...prev,
                           CASH: String(
-                            (totals.total -
+                            (totals.payableAfterExchange -
                               METHODS.filter((m) => m.key !== 'CASH').reduce(
                                 (s, m) => s + toPoisha(prev[m.key] ?? ''),
                                 0,
@@ -1642,6 +1855,8 @@ export default function PosPage() {
                   !branchId ||
                   checkout.isPending ||
                   completingOffline ||
+                  totals.exchangeOverTotal ||
+                  totals.exchangeIncomplete ||
                   (totals.due > 0 && !customer)
                 }
                 onClick={completeSale}
@@ -1686,29 +1901,84 @@ export default function PosPage() {
         }}
       />
       {weightPrompt ? (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label={t('pos.weightTitle')}>
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('pos.weightTitle')}
+        >
           <div className="w-full max-w-sm rounded-xl bg-background p-4 shadow-xl">
             <h2 className="text-base font-semibold">{weightPrompt.product.name}</h2>
             <p className="text-sm text-muted-foreground">
-              {formatBDT(priceType === 'WHOLESALE' ? (weightPrompt.product.wholesalePricePoisha ?? weightPrompt.product.salePricePoisha) : weightPrompt.product.salePricePoisha)} / {weightPrompt.product.displayUnitCode ?? 'kg'}
+              {formatBDT(
+                priceType === 'WHOLESALE'
+                  ? (weightPrompt.product.wholesalePricePoisha ??
+                      weightPrompt.product.salePricePoisha)
+                  : weightPrompt.product.salePricePoisha,
+              )}{' '}
+              / {weightPrompt.product.displayUnitCode ?? 'kg'}
             </p>
             <div className="mt-3 grid grid-cols-4 gap-2">
               {[250, 500, 750, 1000].map((g) => (
-                <Button key={g} type="button" variant={weightPrompt.grams === String(g) ? 'default' : 'outline'} className="h-11 px-1" onClick={() => setWeightPrompt({ ...weightPrompt, grams: String(g) })}>
+                <Button
+                  key={g}
+                  type="button"
+                  variant={weightPrompt.grams === String(g) ? 'default' : 'outline'}
+                  className="h-11 px-1"
+                  onClick={() => setWeightPrompt({ ...weightPrompt, grams: String(g) })}
+                >
                   {g === 1000 ? '1 kg' : `${g}g`}
                 </Button>
               ))}
             </div>
             <div className="mt-3 space-y-1.5">
               <Label htmlFor="weightGrams">{t('pos.weightGrams')}</Label>
-              <Input id="weightGrams" type="number" inputMode="numeric" min="1" step="1" value={weightPrompt.grams} onChange={(e) => setWeightPrompt({ ...weightPrompt, grams: e.target.value })} className="h-11 text-base" />
+              <Input
+                id="weightGrams"
+                type="number"
+                inputMode="numeric"
+                min="1"
+                step="1"
+                value={weightPrompt.grams}
+                onChange={(e) => setWeightPrompt({ ...weightPrompt, grams: e.target.value })}
+                className="h-11 text-base"
+              />
             </div>
             <p className="mt-2 text-sm font-medium">
-              {t('pos.weightTotal')}: {formatBDT(Math.round(((priceType === 'WHOLESALE' ? (weightPrompt.product.wholesalePricePoisha ?? weightPrompt.product.salePricePoisha) : weightPrompt.product.salePricePoisha) * (Number(weightPrompt.grams) || 0)) / 1000))}
+              {t('pos.weightTotal')}:{' '}
+              {formatBDT(
+                Math.round(
+                  ((priceType === 'WHOLESALE'
+                    ? (weightPrompt.product.wholesalePricePoisha ??
+                      weightPrompt.product.salePricePoisha)
+                    : weightPrompt.product.salePricePoisha) *
+                    (Number(weightPrompt.grams) || 0)) /
+                    1000,
+                ),
+              )}
             </p>
             <div className="mt-4 flex gap-2">
-              <Button type="button" variant="outline" className="h-11 flex-1" onClick={() => setWeightPrompt(null)}>{t('common.cancel')}</Button>
-              <Button type="button" className="h-11 flex-1" disabled={!(Number(weightPrompt.grams) > 0)} onClick={() => { addToCart(weightPrompt.product, weightPrompt.variantId, Number(weightPrompt.grams) / 1000); setWeightPrompt(null); }}>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-11 flex-1"
+                onClick={() => setWeightPrompt(null)}
+              >
+                {t('common.cancel')}
+              </Button>
+              <Button
+                type="button"
+                className="h-11 flex-1"
+                disabled={!(Number(weightPrompt.grams) > 0)}
+                onClick={() => {
+                  addToCart(
+                    weightPrompt.product,
+                    weightPrompt.variantId,
+                    Number(weightPrompt.grams) / 1000,
+                  );
+                  setWeightPrompt(null);
+                }}
+              >
                 {t('pos.weightAdd')}
               </Button>
             </div>

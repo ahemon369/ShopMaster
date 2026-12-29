@@ -112,6 +112,8 @@ export const TENANT_OWNED_MODELS = [
   'OfferSendLog',
   // Repair / service job cards
   'ServiceJob',
+  // Exchange / trade-in
+  'SaleExchange',
   // Public online catalog order requests
   'OrderRequest',
   'OrderRequestItem',

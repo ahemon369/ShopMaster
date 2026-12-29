@@ -26,6 +26,9 @@ export function invoiceQrPayload(sale: SaleDetail): string {
     `Total: ${taka(sale.totalAmount)}`,
     `Paid: ${taka(sale.paidAmount)}`,
   ];
+  if (Number(sale.exchangeAmount ?? 0) > 0) {
+    lines.push(`Exchange: ${taka(sale.exchangeAmount ?? 0)}`);
+  }
   if (Number(sale.dueAmount) > 0) lines.push(`Due: ${taka(sale.dueAmount)}`);
   return lines.join('\n');
 }
@@ -103,6 +106,13 @@ function ThermalReceipt({ sale, widthMm }: { sale: SaleDetail; widthMm: 58 | 80 
         .map((p) => (
           <Row key={p.id} label={p.method} value={taka(p.amount)} />
         ))}
+      {(sale.exchanges ?? []).map((e) => (
+        <Row
+          key={e.id}
+          label={`Exchange: ${e.name}${e.imeiSerial ? ` (${e.imeiSerial})` : ''}`}
+          value={`-${taka(e.exchangeValue)}`}
+        />
+      ))}
       <Row label="Paid" value={taka(sale.paidAmount)} />
       {Number(sale.changeAmount) > 0 ? (
         <Row label="Change" value={taka(sale.changeAmount)} />
@@ -129,7 +139,10 @@ function ThermalReceipt({ sale, widthMm }: { sale: SaleDetail; widthMm: 58 | 80 
         />
       ) : null}
       {(sale.loyaltyPointsEarned ?? 0) > 0 ? (
-        <Row label="Loyalty points earned" value={`${formatPoints(sale.loyaltyPointsEarned ?? 0)} pts`} />
+        <Row
+          label="Loyalty points earned"
+          value={`${formatPoints(sale.loyaltyPointsEarned ?? 0)} pts`}
+        />
       ) : null}
       <p>{line}</p>
       <InvoiceQr sale={sale} sizeMm={widthMm === 58 ? 20 : 24} />
@@ -225,6 +238,13 @@ function A4Invoice({ sale }: { sale: SaleDetail }) {
             key={p.id}
             label={`${p.direction === 'IN' ? 'Paid' : 'Refund'} · ${p.method}${p.reference ? ` (${p.reference})` : ''}`}
             value={`${p.direction === 'OUT' ? '-' : ''}${taka(p.amount)}`}
+          />
+        ))}
+        {(sale.exchanges ?? []).map((e) => (
+          <Row
+            key={e.id}
+            label={`Exchange: ${e.name}${e.brand ? ` · ${e.brand}` : ''}${e.model ? ` ${e.model}` : ''}${e.imeiSerial ? ` · IMEI ${e.imeiSerial}` : ''}${e.condition ? ` · ${e.condition}` : ''}`}
+            value={`-${taka(e.exchangeValue)}`}
           />
         ))}
         <Row label="Paid" value={taka(sale.paidAmount)} />

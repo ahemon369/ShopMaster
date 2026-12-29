@@ -141,6 +141,7 @@ model Tenant {
   deliveryChallans          DeliveryChallan[]
   deliveryChallanItems      DeliveryChallanItem[]
   serviceJobs               ServiceJob[]
+  saleExchanges             SaleExchange[]
   orderRequests             OrderRequest[]
   orderRequestItems         OrderRequestItem[]
 
@@ -240,6 +241,7 @@ model Membership {
   installmentPlansCreated InstallmentPlan[]  @relation("InstallmentPlanCreatedBy")
   challansCreated         DeliveryChallan[]  @relation("ChallanCreatedBy")
   serviceJobsCreated      ServiceJob[]       @relation("ServiceJobCreatedBy")
+  saleExchangesCreated    SaleExchange[]     @relation("SaleExchangeCreatedBy")
   employeeRecord          Employee?
 
   @@unique([tenantId, userId])
@@ -285,6 +287,7 @@ model Branch {
   installmentPlans       InstallmentPlan[]
   deliveryChallans       DeliveryChallan[]
   serviceJobs            ServiceJob[]
+  saleExchanges          SaleExchange[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -394,6 +397,9 @@ enum StockMovementType {
   // Phase 8 — explicit stock in/out (branch or warehouse):
   STOCK_IN
   STOCK_OUT
+  // Exchange / trade-in: used item taken in at POS / removed on void:
+  EXCHANGE_IN
+  EXCHANGE_OUT
 }
 
 model Category {
@@ -496,6 +502,7 @@ model Product {
   quotationItems       QuotationItem[]
   challanItems         DeliveryChallanItem[]
   orderRequestItems    OrderRequestItem[]
+  saleExchanges        SaleExchange[]
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
@@ -883,6 +890,7 @@ model Customer {
   deliveryChallans DeliveryChallan[]
   offerSendLogs    OfferSendLog[]
   serviceJobs      ServiceJob[]
+  saleExchanges    SaleExchange[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -965,6 +973,10 @@ model Sale {
   couponId                   String?
   couponCode                 String?
   couponDiscountAmount       Decimal       @default(0) @db.Decimal(14, 2)
+  /// Exchange / trade-in value taken as payment-in-kind on this sale.
+  /// Included in paidAmount (due = total - paid); NOT a Payment row, so
+  /// cash collected / day-closing never count it as money received.
+  exchangeAmount             Decimal       @default(0) @db.Decimal(14, 2)
   /// Phase 14 offline POS: device that captured the sale offline, the
   /// on-device completion time (also used as soldAt), and the
   /// idempotency key of the conflicted entry this sale supersedes.
@@ -989,6 +1001,7 @@ model Sale {
   convertedFromQuotation Quotation?        @relation("QuotationConvertedSale")
   installmentPlans       InstallmentPlan[]
   deliveryChallans       DeliveryChallan[]
+  exchanges              SaleExchange[]
 
   @@unique([tenantId, invoiceNo])
   @@unique([tenantId, idempotencyKey])
@@ -2567,4 +2580,61 @@ model OrderRequestItem {
 
   @@index([tenantId, orderRequestId])
   @@index([tenantId, productId])
+}
+
+// ---------------------------------------------------------------------------
+// Exchange / trade-in (Step 3): customer gives an old product toward a new
+// purchase. Exchange value is payment-in-kind: Sale.paidAmount includes it,
+// due is computed after it, and no Payment row is created (cash reports stay
+// clean). Optionally the used item enters stock (+1, EXCHANGE_IN movement)
+// as an auto-created "(Used)" product (cost = exchange value) or linked to
+// an existing product. Voiding the sale reverses stock (EXCHANGE_OUT, if the
+// unit is still present) and marks the record REVERSED.
+// ---------------------------------------------------------------------------
+
+enum SaleExchangeStatus {
+  IN_STOCK
+  RECORD_ONLY
+  REVERSED
+}
+
+model SaleExchange {
+  id                    String             @id @default(cuid())
+  tenantId              String
+  saleId                String
+  branchId              String
+  customerId            String?
+  /// Stock product holding the used unit (auto-created or linked);
+  /// null when recorded only (addToStock = false).
+  productId             String?
+  /// True when productId was auto-created for this exchange; void may
+  /// archive it once its unit is removed. Linked products are never
+  /// archived or repriced by exchange/void.
+  autoCreatedProduct    Boolean            @default(false)
+  name                  String
+  brand                 String?
+  model                 String?
+  imeiSerial            String?
+  condition             String?
+  exchangeValue         Decimal            @db.Decimal(14, 2)
+  addToStock            Boolean            @default(true)
+  status                SaleExchangeStatus @default(IN_STOCK)
+  createdByMembershipId String?
+  reversedAt            DateTime?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sale      Sale        @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  branch    Branch      @relation(fields: [branchId], references: [id])
+  customer  Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  product   Product?    @relation(fields: [productId], references: [id], onDelete: SetNull)
+  createdBy Membership? @relation("SaleExchangeCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, saleId])
+  @@index([tenantId, branchId, status])
+  @@index([tenantId, customerId])
+  @@index([tenantId, productId])
+  @@index([tenantId, imeiSerial])
 }

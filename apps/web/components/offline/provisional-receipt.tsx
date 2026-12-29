@@ -11,6 +11,8 @@ export interface ProvisionalReceiptData {
   customerName?: string | null;
   lines: { name: string; quantity: number; unitLabel?: string; lineTotalPoisha: number }[];
   totalPoisha: number;
+  /** Exchange/trade-in lines taken as payment-in-kind (included in paid). */
+  exchangeLines?: { name: string; valuePoisha: number }[];
   paidPoisha: number;
   duePoisha: number;
   changePoisha: number;
@@ -49,11 +51,17 @@ export function ProvisionalReceipt({
               Customer: {data.customerName ?? 'Walk-in'}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              This is a provisional receipt, not a tax invoice. The invoice number is assigned
-              when the sale syncs to the server.
+              This is a provisional receipt, not a tax invoice. The invoice number is assigned when
+              the sale syncs to the server.
             </p>
           </div>
-          <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label="Close receipt" onClick={onClose}>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-8 w-8 shrink-0"
+            aria-label="Close receipt"
+            onClick={onClose}
+          >
             <X className="h-4 w-4" aria-hidden />
           </Button>
         </div>
@@ -76,6 +84,12 @@ export function ProvisionalReceipt({
             <dt>Total</dt>
             <dd>{formatBDT(data.totalPoisha)}</dd>
           </div>
+          {(data.exchangeLines ?? []).map((e, i) => (
+            <div key={i} className="flex justify-between">
+              <dt>Exchange: {e.name}</dt>
+              <dd>-{formatBDT(e.valuePoisha)}</dd>
+            </div>
+          ))}
           <div className="flex justify-between">
             <dt>Paid</dt>
             <dd>{formatBDT(data.paidPoisha)}</dd>

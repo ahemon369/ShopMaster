@@ -386,6 +386,7 @@ describeLocal('Phase 14 offline POS snapshot + sync (integration)', () => {
       currentBalance: '200.00',
       creditLimit: '5000.00',
       groupDiscountPercent: 10,
+      priceTier: 'RETAIL',
     });
     const low = res.body.customers.find((c: { id: string }) => c.id === creditCustomerId);
     expect(low.groupDiscountPercent).toBe(0);

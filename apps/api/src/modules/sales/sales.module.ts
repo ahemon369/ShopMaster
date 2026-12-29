@@ -59,6 +59,7 @@ import {
   CreateReturnDto,
   CreateSaleDto,
   ListCustomersQueryDto,
+  ListExchangesQueryDto,
   ListSalesQueryDto,
   PosProductsQueryDto,
   PosSnapshotQueryDto,
@@ -129,7 +130,7 @@ export class SalesController {
   })
   @ApiOperation({
     summary:
-      'Create a sale in ONE transaction: server-priced lines, discounts, VAT, split/partial payments, atomic branch stock deduction + ledger, invoice numbering. 201 new, 200 idempotent replay.',
+      'Create a sale in ONE transaction: server-priced lines, discounts, VAT, split/partial payments, exchange/trade-in items as payment-in-kind (capped at total, optional used-stock in), atomic branch stock deduction + ledger, invoice numbering. 201 new, 200 idempotent replay.',
   })
   async create(
     @CurrentUser() user: AuthenticatedUser,
@@ -151,11 +152,21 @@ export class SalesController {
     return this.sales.list(user, query);
   }
 
+  @Get('exchanges')
+  @RequirePermissions('sale.view')
+  @ApiOperation({
+    summary:
+      'Exchange / trade-in register: traded-in items with resale status (IN_STOCK/RESOLD/RECORD_ONLY/REVERSED), branch-scoped, search + summary totals',
+  })
+  listExchanges(@CurrentUser() user: AuthenticatedUser, @Query() query: ListExchangesQueryDto) {
+    return this.sales.listExchanges(user, query);
+  }
+
   @Get(':id')
   @RequirePermissions('sale.view')
   @ApiOperation({
     summary:
-      'Sale detail incl. items/payments/invoice/returns + business block for receipt printing',
+      'Sale detail incl. items/payments/invoice/returns/exchanges + business block for receipt printing',
   })
   get(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.sales.get(user, id);
@@ -201,7 +212,9 @@ export class CustomersController {
 
   @Get('due-reminders')
   @RequirePermissions('customer.view')
-  @ApiOperation({ summary: 'Baki due reminders: customers with due, oldest-due first (?filter=7|30)' })
+  @ApiOperation({
+    summary: 'Baki due reminders: customers with due, oldest-due first (?filter=7|30)',
+  })
   dueReminders(@CurrentUser() user: AuthenticatedUser, @Query('filter') filter?: string) {
     return this.customers.dueReminders(user, filter);
   }
@@ -434,7 +447,6 @@ export class QuotationsController {
   }
 }
 
-
 @ApiTags('offers')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -484,7 +496,8 @@ export class OffersController {
   @Get(':id/audience')
   @RequirePermissions('sale.view')
   @ApiOperation({
-    summary: 'Broadcast audience (filter all/loyalty/due/wholesale) with personalized message + sent flags',
+    summary:
+      'Broadcast audience (filter all/loyalty/due/wholesale) with personalized message + sent flags',
   })
   audience(
     @CurrentUser() user: AuthenticatedUser,
