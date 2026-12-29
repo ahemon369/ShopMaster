@@ -667,6 +667,6 @@ export class ChallansController {
     InstallmentsService,
     ChallansService,
   ],
-  exports: [SalesService],
+  exports: [SalesService, QuotationsService],
 })
 export class SalesModule {}
