@@ -7,10 +7,13 @@
  *   Sale1 main   subtotal 1000 total 950  COGS 560 (2×250 + 1×60)
  *   Sale2 branch2 subtotal 500 total 500  COGS 300 (5×60), 00:30 Dhaka
  *   Cancelled + draft sales of 9999 must be excluded.
- *   Payments IN today: cash 600 + bKash 350 + cash 500 = 1450; OUT 200.
+ *   Payments IN today: cash 600 + bKash 350 + cash 500 = 1450.
+ *   Sale refund OUT cash 100 (sale1) => collected net 1350.
+ *   OUT also: bank 200 + unattributed supplier cash 100 (no sale/purchase/
+ *   expense link) => Paid out 400 in All AND main-branch views.
  *   Expenses today: rent 300 (main) + utilities 100 (no branch)
  *                   + transport 50 (branch2) = 450.
- *   => sales 1500, revenue 1450, collected 1450, expenses 450,
+ *   => sales 1500, revenue 1450, collected 1350 (net), expenses 450,
  *      COGS 860, net profit 1450-860-450 = 140, orders 2.
  * Yesterday: sale 200/200 COGS 100, expense 40 => profit 60, orders 1.
  */
@@ -268,6 +271,8 @@ describeLocal('Phase 6 dashboard analytics (integration)', () => {
         { tenantId: tenantA, direction: 'IN', method: 'BKASH', amount: 350, saleId: sale1.id, paidAt: dhakaInstant(today, 10, 6) },
         { tenantId: tenantA, direction: 'IN', method: 'CASH', amount: 500, saleId: sale2.id, paidAt: dhakaInstant(today, 0, 35) },
         { tenantId: tenantA, direction: 'OUT', method: 'BANK', amount: 200, paidAt: dhakaInstant(today, 12) },
+        { tenantId: tenantA, direction: 'OUT', method: 'CASH', amount: 100, saleId: sale1.id, paidAt: dhakaInstant(today, 12, 30) },
+        { tenantId: tenantA, direction: 'OUT', method: 'CASH', amount: 100, paidAt: dhakaInstant(today, 12, 45) },
         { tenantId: tenantA, direction: 'IN', method: 'CASH', amount: 200, paidAt: dhakaInstant(yesterday, 12, 5) },
       ],
     });
@@ -294,7 +299,7 @@ describeLocal('Phase 6 dashboard analytics (integration)', () => {
     expect(res.body.metrics).toEqual({
       totalSales: '1500.00',
       totalRevenue: '1450.00',
-      collectedAmount: '1450.00',
+      collectedAmount: '1350.00',
       totalExpenses: '450.00',
       cogs: '860.00',
       netProfit: '140.00',
@@ -315,7 +320,7 @@ describeLocal('Phase 6 dashboard analytics (integration)', () => {
     expect(res.body.metrics).toMatchObject({
       totalSales: '1000.00',
       totalRevenue: '950.00',
-      collectedAmount: '950.00',
+      collectedAmount: '850.00',
       totalExpenses: '300.00',
       cogs: '560.00',
       netProfit: '90.00',
@@ -332,7 +337,7 @@ describeLocal('Phase 6 dashboard analytics (integration)', () => {
     expect(res.body.metrics).toMatchObject({
       totalSales: '1500.00',
       totalRevenue: '1450.00',
-      collectedAmount: '1450.00',
+      collectedAmount: '1350.00',
       totalExpenses: '450.00',
       totalOrders: 2,
     });
@@ -402,14 +407,27 @@ describeLocal('Phase 6 dashboard analytics (integration)', () => {
       .get('/api/v1/dashboard/payment-statistics?preset=today')
       .set(auth(tokenA))
       .expect(200);
-    expect(res.body.totalIn).toBe('1450.00');
-    expect(res.body.totalOut).toBe('200.00');
+    expect(res.body.totalIn).toBe('1350.00'); // net of 100 sale refund
+    expect(res.body.totalOut).toBe('400.00');
+    expect(res.body.outCount).toBe(3);
     const cash = res.body.items.find((i: { method: string }) => i.method === 'CASH');
     const bkash = res.body.items.find((i: { method: string }) => i.method === 'BKASH');
     const nagad = res.body.items.find((i: { method: string }) => i.method === 'NAGAD');
-    expect(cash).toMatchObject({ amount: '1100.00', count: 2, sharePercent: 75.9 });
-    expect(bkash).toMatchObject({ amount: '350.00', count: 1, sharePercent: 24.1 });
+    expect(cash).toMatchObject({ amount: '1000.00', count: 2, sharePercent: 74.1 });
+    expect(bkash).toMatchObject({ amount: '350.00', count: 1, sharePercent: 25.9 });
     expect(nagad).toMatchObject({ amount: '0.00', count: 0, sharePercent: 0 });
+  });
+
+  it('paid out: unattributed payments count in main-branch view like All', async () => {
+    const main = await http()
+      .get(`/api/v1/dashboard/payment-statistics?preset=today&branchId=${mainBranchId}`)
+      .set(auth(tokenA))
+      .expect(200);
+    // Sale1 refund 100 + bank 200 + unattributed supplier 100; branch2
+    // sale payment excluded from collected (950 - 100 refund = 850).
+    expect(main.body.totalOut).toBe('400.00');
+    expect(main.body.outCount).toBe(3);
+    expect(main.body.totalIn).toBe('850.00');
   });
 
   it('recent transactions merged and sorted newest first', async () => {
@@ -417,10 +435,11 @@ describeLocal('Phase 6 dashboard analytics (integration)', () => {
       .get('/api/v1/dashboard/recent-transactions?preset=today&limit=10')
       .set(auth(tokenA))
       .expect(200);
-    expect(res.body.items).toHaveLength(9); // 2 sales + 4 payments + 3 expenses
+    expect(res.body.items).toHaveLength(10); // limit 10 of 2 sales + 6 payments + 3 expenses
     expect(res.body.items[0]).toMatchObject({ type: 'EXPENSE', amount: '50.00' });
+    // Limit 10 drops the oldest (00:30 branch2 sale); next is its payment.
     expect(res.body.items[res.body.items.length - 1]).toMatchObject({
-      type: 'SALE',
+      type: 'PAYMENT_IN',
       amount: '500.00',
     });
     const times = res.body.items.map((i: { at: string }) => i.at);

@@ -356,7 +356,7 @@ export default function DashboardPage() {
         <KpiCard
           label={t('dash.totalRevenue')}
           value={m ? formatTaka(m.totalRevenue) : '—'}
-          sub={m ? `${formatTaka(m.collectedAmount)} collected` : undefined}
+          sub={m ? `${formatTaka(m.collectedAmount)} collected (net of refunds)` : undefined}
           delta={d?.totalRevenue}
           icon={CircleDollarSign}
           loading={summary.isLoading}
@@ -400,8 +400,8 @@ export default function DashboardPage() {
             title={t('dash.salesAnalytics')}
             subtitle={
               analytics.data?.bucket === 'week'
-                ? 'Weekly sales vs expenses (Asia/Dhaka)'
-                : 'Daily sales vs expenses (Asia/Dhaka)'
+                ? 'Weekly gross sales vs expenses (Asia/Dhaka)'
+                : 'Daily gross sales vs expenses (Asia/Dhaka)'
             }
             query={analytics}
             empty={chartEmpty}
@@ -410,18 +410,18 @@ export default function DashboardPage() {
           >
             <div className="flex items-center gap-4 text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-primary" /> Sales
+                <span className="h-2.5 w-2.5 rounded-sm bg-primary" /> Gross sales
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2.5 w-2.5 rounded-sm bg-destructive/70" /> Expenses
               </span>
               <span className="ml-auto">Peak {formatTaka(String(chartMax))}</span>
             </div>
-            <div className="mt-4 flex h-52 items-end gap-1 sm:gap-2" role="img" aria-label="Sales and expenses bar chart">
+            <div className="mt-4 flex h-52 items-end gap-1 sm:gap-2" role="img" aria-label="Gross sales and expenses bar chart">
               {points.map((point) => (
                 <div key={point.date} className="flex min-w-0 flex-1 items-end justify-center gap-0.5">
                   <div
-                    title={`${point.date}: sales ${formatTaka(point.salesTotal)}, ${point.orders} orders`}
+                    title={`${point.date}: gross sales ${formatTaka(point.salesTotal)}, revenue ${formatTaka(point.revenueTotal)}, ${point.orders} orders`}
                     className="w-full max-w-6 rounded-t bg-primary transition-all"
                     style={{
                       height: `${chartMax ? Math.max(1.5, (Number(point.salesTotal) / chartMax) * 100) : 1.5}%`,

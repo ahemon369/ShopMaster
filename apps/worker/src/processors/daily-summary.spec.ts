@@ -41,7 +41,12 @@ function fakeDb(settings: Record<string, unknown> = {}) {
     },
     expense: { aggregate: async () => ({ _sum: { amount: '100.00' } }) },
     incomeEntry: { aggregate: async () => ({ _sum: { amount: '50.00' } }) },
-    payment: { aggregate: async () => ({ _sum: { amount: '800.00' } }) },
+    payment: {
+      // Collected is net: customer IN 900 − sale refund OUT 100 = 800.
+      aggregate: async ({ where }: never) => ({
+        _sum: { amount: (where as { direction: string }).direction === 'IN' ? '900.00' : '100.00' },
+      }),
+    },
     customer: {
       aggregate: async () => ({ _sum: { currentBalance: '250.00' }, _count: { _all: 2 } }),
     },

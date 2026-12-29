@@ -197,6 +197,11 @@ describeLocal('Phase 4 auth completion (integration)', () => {
       .set('Cookie', cookie2)
       .expect(200);
     expect(list.body.length).toBeGreaterThanOrEqual(2);
+    // Strictly newest activity first.
+    const stamps = list.body.map((x: { lastUsedAt: string | null; createdAt: string }) =>
+      new Date(x.lastUsedAt ?? x.createdAt).getTime(),
+    );
+    expect([...stamps].sort((a, b) => b - a)).toEqual(stamps);
     const current = list.body.find((s: { isCurrent: boolean }) => s.isCurrent);
     expect(current).toBeTruthy();
     expect(current.userAgent).toBe('P4 Device Two');

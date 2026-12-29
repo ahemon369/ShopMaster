@@ -672,6 +672,12 @@ export class AuthService {
     }
     return [...families.values()]
       .filter((f) => !f.newest.revokedAt && f.newest.expiresAt > now)
+      // Strictly newest activity first (lastUsed, then sign-in).
+      .sort(
+        (a, b) =>
+          (b.lastUsedAt ?? b.signedInAt).getTime() - (a.lastUsedAt ?? a.signedInAt).getTime() ||
+          b.signedInAt.getTime() - a.signedInAt.getTime(),
+      )
       .map((f) => ({
         familyId: f.newest.familyId,
         deviceLabel: f.newest.deviceLabel,

@@ -26,7 +26,10 @@ import { PrismaService } from '../prisma/prisma.service';
  * Metric definitions (also in README "Phase 6"):
  * - totalSales    = SUM(Sale.subtotal)     — gross merchandise value
  * - totalRevenue  = SUM(Sale.totalAmount)  — net of discount, incl. tax
- * - collected     = SUM(Payment IN)        — cash actually received
+ * - collected     = customer Payment IN (sale/baki) − sale-linked Payment
+ *                   OUT (return refunds + void reversals) — net cash kept
+ *                   from customers; supplier refunds / salary reversals
+ *                   are not customer collections and never inflate it
  * - totalExpenses = SUM(Expense.amount)
  * - netProfit     = totalRevenue − COGS − totalExpenses, where
  *                   COGS = SUM(SaleItem.quantity × SaleItem.costPrice)
@@ -243,19 +246,57 @@ export class DashboardService {
     };
   }
 
+  /**
+   * Payments carry no branchId column; attribution goes through the linked
+   * sale / purchase / expense. Payments with no branch attribution at all
+   * (baki collections, supplier payouts on branch-less purchases, salary)
+   * are shop-level money: like branch-less overhead expenses and the
+   * day-closing drawer rule, they count in a single-branch view too —
+   * otherwise All-branches and the only branch disagree (2026-12-29:
+   * Paid out ৳958 all vs ৳858 main, gap = ৳100 supplier payment).
+   */
+  private paymentBranchWhere(scope: BranchScope): Prisma.PaymentWhereInput {
+    if (scope.kind === 'all') return {};
+    const ids = scope.kind === 'one' ? [scope.id] : scope.ids;
+    return {
+      OR: [
+        { sale: { branchId: { in: ids } } },
+        { purchase: { branchId: { in: ids } } },
+        { expense: { branchId: { in: ids } } },
+        { saleId: null, purchaseId: null, expenseId: null },
+        { purchase: { branchId: null } },
+        { expense: { branchId: null } },
+      ],
+    };
+  }
+
   private paymentWhere(
     range: ResolvedRange,
     scope: BranchScope,
     direction: 'IN' | 'OUT',
   ): Prisma.PaymentWhereInput {
-    // Payments carry no branchId; branch attribution goes through the sale.
-    const branch =
-      scope.kind === 'one'
-        ? { sale: { branchId: scope.id } }
-        : scope.kind === 'list'
-          ? { sale: { branchId: { in: scope.ids } } }
-          : {};
-    return { direction, paidAt: { gte: range.start, lt: range.end }, ...branch };
+    return {
+      direction,
+      paidAt: { gte: range.start, lt: range.end },
+      ...this.paymentBranchWhere(scope),
+    };
+  }
+
+  /** Customer money in: sale tenders + baki/kisti collections. */
+  private collectedInWhere(range: ResolvedRange, scope: BranchScope): Prisma.PaymentWhereInput {
+    return {
+      direction: 'IN',
+      paidAt: { gte: range.start, lt: range.end },
+      AND: [
+        this.paymentBranchWhere(scope),
+        { OR: [{ saleId: { not: null } }, { customerId: { not: null } }] },
+      ],
+    };
+  }
+
+  /** Customer money back out: return refunds + void reversals (sale-linked). */
+  private refundOutWhere(range: ResolvedRange, scope: BranchScope): Prisma.PaymentWhereInput {
+    return { ...this.paymentWhere(range, scope, 'OUT'), saleId: { not: null } };
   }
 
   private rangeMeta(range: ResolvedRange, scope: BranchScope) {
@@ -278,14 +319,18 @@ export class DashboardService {
         : scope.kind === 'list'
           ? Prisma.sql`AND s."branchId" IN (${Prisma.join(scope.ids.length ? scope.ids : [''])})`
           : Prisma.empty;
-    const [sales, collected, expenses, cogsRows] = await Promise.all([
+    const [sales, collectedIn, refundsOut, expenses, cogsRows] = await Promise.all([
       db.sale.aggregate({
         where: this.saleWhere(range, scope),
         _sum: { subtotal: true, totalAmount: true },
         _count: { _all: true },
       }),
       db.payment.aggregate({
-        where: this.paymentWhere(range, scope, 'IN'),
+        where: this.collectedInWhere(range, scope),
+        _sum: { amount: true },
+      }),
+      db.payment.aggregate({
+        where: this.refundOutWhere(range, scope),
         _sum: { amount: true },
       }),
       db.expense.aggregate({
@@ -309,7 +354,7 @@ export class DashboardService {
     return {
       totalSales,
       totalRevenue,
-      collectedAmount: dec(collected._sum.amount),
+      collectedAmount: dec(collectedIn._sum.amount).minus(dec(refundsOut._sum.amount)),
       totalExpenses,
       cogs,
       netProfit: totalRevenue.minus(cogs).minus(totalExpenses),
@@ -481,12 +526,17 @@ export class DashboardService {
     const range = resolveRange(query);
     const scope = await this.scope(user, query.branchId);
     const db = this.tenant(user);
-    const [grouped, out] = await Promise.all([
+    const [grouped, refundGrouped, out] = await Promise.all([
       db.payment.groupBy({
         by: ['method'],
-        where: this.paymentWhere(range, scope, 'IN'),
+        where: this.collectedInWhere(range, scope),
         _sum: { amount: true },
         _count: { _all: true },
+      }),
+      db.payment.groupBy({
+        by: ['method'],
+        where: this.refundOutWhere(range, scope),
+        _sum: { amount: true },
       }),
       db.payment.aggregate({
         where: this.paymentWhere(range, scope, 'OUT'),
@@ -494,7 +544,17 @@ export class DashboardService {
         _count: { _all: true },
       }),
     ]);
-    const totalIn = grouped.reduce((acc, g) => acc.plus(dec(g._sum.amount)), new Prisma.Decimal(0));
+    // Net received per method (customer IN − sale refunds OUT), so the
+    // donut total reconciles with summary collectedAmount.
+    const netByMethod = new Map<string, Prisma.Decimal>();
+    for (const g of grouped) netByMethod.set(g.method, dec(g._sum.amount));
+    for (const g of refundGrouped) {
+      netByMethod.set(g.method, (netByMethod.get(g.method) ?? new Prisma.Decimal(0)).minus(dec(g._sum.amount)));
+    }
+    const totalIn = [...netByMethod.values()].reduce(
+      (acc, v) => acc.plus(v),
+      new Prisma.Decimal(0),
+    );
     const methods = ['CASH', 'BKASH', 'NAGAD', 'ROCKET', 'CARD', 'BANK', 'CREDIT'] as const;
     return {
       range: this.rangeMeta(range, scope),
@@ -503,12 +563,12 @@ export class DashboardService {
       outCount: out._count._all,
       items: methods.map((method) => {
         const row = grouped.find((g) => g.method === method);
-        const amount = dec(row?._sum.amount);
+        const amount = netByMethod.get(method) ?? new Prisma.Decimal(0);
         return {
           method,
           amount: money(amount),
           count: row?._count._all ?? 0,
-          sharePercent: totalIn.isZero()
+          sharePercent: totalIn.lessThanOrEqualTo(0)
             ? 0
             : Math.round(amount.div(totalIn).mul(1000).toNumber()) / 10,
         };
@@ -539,11 +599,7 @@ export class DashboardService {
       db.payment.findMany({
         where: {
           paidAt: { gte: range.start, lt: range.end },
-          ...(scope.kind === 'one'
-            ? { sale: { branchId: scope.id } }
-            : scope.kind === 'list'
-              ? { sale: { branchId: { in: scope.ids } } }
-              : {}),
+          ...this.paymentBranchWhere(scope),
         },
         orderBy: { paidAt: 'desc' },
         take: limit,
@@ -555,6 +611,8 @@ export class DashboardService {
           reference: true,
           paidAt: true,
           sale: { select: { invoiceNo: true, branch: { select: { id: true, name: true } } } },
+          purchase: { select: { branch: { select: { id: true, name: true } } } },
+          expense: { select: { branch: { select: { id: true, name: true } } } },
         },
       }),
       db.expense.findMany({
@@ -587,7 +645,7 @@ export class DashboardService {
         label: `${p.direction === 'IN' ? 'Payment received' : 'Payment made'} · ${p.method}${p.sale ? ` · ${p.sale.invoiceNo}` : ''}`,
         amount: money(p.amount),
         at: p.paidAt.toISOString(),
-        branch: p.sale?.branch ?? null,
+        branch: p.sale?.branch ?? p.purchase?.branch ?? p.expense?.branch ?? null,
         meta: p.reference,
       })),
       ...expenses.map((e) => ({

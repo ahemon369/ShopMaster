@@ -68,7 +68,7 @@ const BN_COLUMNS: Record<string, string> = {
 };
 const BN_SUMMARY: Record<string, string> = {
   totalSales: 'মোট বিক্রি', totalRevenue: 'মোট আয়', totalOrders: 'মোট অর্ডার',
-  totalCogs: 'মোট পণ্যের খরচ', totalGrossProfit: 'মোট লাভ', avgBasket: 'গড় ঝুড়ি',
+  totalCogs: 'মোট পণ্যের খরচ (COGS)', collectedAmount: 'আদায় (ফেরত বাদে)', totalGrossProfit: 'মোট লাভ', avgBasket: 'গড় ঝুড়ি',
   revenue: 'আয়', cogs: 'পণ্যের খরচ', grossProfit: 'মোট লাভ', expenses: 'খরচ',
   netProfit: 'নিট লাভ', totalReceivable: 'মোট পাওনা', totalPayable: 'মোট দেনা',
   purchasedValue: 'ক্রয়ের মূল্য', totalSalaryPaid: 'মোট বেতন দেওয়া',
@@ -99,7 +99,7 @@ const MONEY_KEYS = new Set([
   'totalReceivable', 'totalPayable', 'totalSalaryPaid', 'totalCostValue',
   'totalRetailValue', 'totalTaxable', 'totalVat', 'totalReturned',
   'previousRevenue', 'inValueAtCost', 'otherIncome', 'outValueAtCost',
-  'paidAmount', 'potentialMargin', 'totalAdvance', 'totalCost',
+  'paidAmount', 'potentialMargin', 'totalAdvance', 'totalCost', 'collectedAmount',
   'totalExpenses', 'totalPurchased', 'totalRetail', 'totalSalesValue',
 ]);
 const PERCENT_KEYS = new Set([
@@ -119,11 +119,18 @@ function formatReportValue(key: string, value: unknown): string {
   return num.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 }
 
+const EN_SUMMARY: Record<string, string> = {
+  totalCogs: 'Total COGS',
+  collectedAmount: 'Collected (net of refunds)',
+};
 const labelize = (key: string) =>
+  EN_SUMMARY[key] ??
   key
     .replace(/([A-Z])/g, ' $1')
     .replace(/^./, (c) => c.toUpperCase())
     .trim();
+// Web shows ৳; API column labels keep (Tk) for CSV/PDF (Helvetica has no ৳).
+const displayColumnLabel = (label: string) => label.replace(/\(Tk\)/g, '(৳)');
 
 export default function ReportsPage() {
   const { t, lang } = useLang();
@@ -374,7 +381,7 @@ export default function ReportsPage() {
                     <tr className="border-b text-left text-muted-foreground">
                       {table.columns.map((c) => (
                         <th key={c.key} className="px-2 py-2 font-medium">
-                          {lang === 'bn' ? BN_COLUMNS[c.key] ?? c.label : c.label}
+                          {lang === 'bn' ? BN_COLUMNS[c.key] ?? displayColumnLabel(c.label) : displayColumnLabel(c.label)}
                         </th>
                       ))}
                     </tr>

@@ -13,7 +13,8 @@ import { dhakaDateOf, type EmailSender } from './notifications';
  *   PARTIALLY_RETURNED, not soft-deleted; revenue = SUM(totalAmount);
  *   COGS = SUM(costTotalPoisha/100 or quantity x costPrice);
  *   gross = revenue - COGS; net = gross - POSTED expenses + POSTED other
- *   income; collected = SUM(Payment IN) that day.
+ *   income; collected = customer Payment IN (sale/baki) − sale-linked Payment OUT
+ *   (refunds/void reversals) that day — net, same as dashboard/reports.
  * - Dedupe: one EMAIL Notification row per (tenant, owner user,
  *   `daily-summary:<date>:email`) is claimed BEFORE sending (unique
  *   tenantId+recipientKey+dedupeKey), so a rerun/overlap can never
@@ -95,7 +96,7 @@ export async function computeDailySummary(
     deletedAt: null,
     soldAt: { gte: start, lt: end },
   };
-  const [sales, cogsRows, expenses, income, collected, due, lowRows, top] = await Promise.all([
+  const [sales, cogsRows, expenses, income, collectedIn, refundsOut, due, lowRows, top] = await Promise.all([
     db.sale.aggregate({
       where: saleWhere,
       _sum: { subtotal: true, totalAmount: true },
@@ -120,7 +121,21 @@ export async function computeDailySummary(
       _sum: { amount: true },
     }),
     db.payment.aggregate({
-      where: { tenantId, direction: 'IN', paidAt: { gte: start, lt: end } },
+      where: {
+        tenantId,
+        direction: 'IN',
+        paidAt: { gte: start, lt: end },
+        OR: [{ saleId: { not: null } }, { customerId: { not: null } }],
+      },
+      _sum: { amount: true },
+    }),
+    db.payment.aggregate({
+      where: {
+        tenantId,
+        direction: 'OUT',
+        paidAt: { gte: start, lt: end },
+        saleId: { not: null },
+      },
       _sum: { amount: true },
     }),
     db.customer.aggregate({
@@ -168,7 +183,7 @@ export async function computeDailySummary(
     expensesPoisha,
     otherIncomePoisha,
     netProfitPoisha: grossProfitPoisha - expensesPoisha + otherIncomePoisha,
-    collectedPoisha: poishaOf(collected._sum.amount),
+    collectedPoisha: poishaOf(collectedIn._sum.amount) - poishaOf(refundsOut._sum.amount),
     customerDuePoisha: poishaOf(due._sum.currentBalance),
     customersWithDue: due._count._all,
     lowStockCount: Number(lowRows[0]?.count ?? 0),

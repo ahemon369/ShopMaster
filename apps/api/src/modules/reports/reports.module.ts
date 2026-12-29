@@ -161,6 +161,56 @@ export class ReportsService {
     return {};
   }
 
+  /**
+   * Payment branch attribution (no branchId column on Payment): via linked
+   * sale/purchase/expense; unattributed shop-level payments (baki,
+   * branch-less supplier payouts) count in single-branch views too, same
+   * rule as dashboard + day closing.
+   */
+  private paymentBranchWhere(scope: Scope): Row {
+    if (scope.kind === 'all') return {};
+    const ids = scope.kind === 'one' ? [scope.id] : scope.ids;
+    return {
+      OR: [
+        { sale: { branchId: { in: ids } } },
+        { purchase: { branchId: { in: ids } } },
+        { expense: { branchId: { in: ids } } },
+        { saleId: null, purchaseId: null, expenseId: null },
+        { purchase: { branchId: null } },
+        { expense: { branchId: null } },
+      ],
+    };
+  }
+
+  /** Net collected from customers: sale/baki IN − sale refund/void OUT. */
+  private async collectedPoisha(user: AuthenticatedUser, range: DhakaRange, scope: Scope) {
+    const db = this.tenant(user);
+    const paidAt = { gte: range.start, lt: range.end };
+    const [inAgg, outAgg] = await Promise.all([
+      db.payment.aggregate({
+        where: {
+          direction: 'IN',
+          paidAt,
+          AND: [
+            this.paymentBranchWhere(scope),
+            { OR: [{ saleId: { not: null } }, { customerId: { not: null } }] },
+          ],
+        },
+        _sum: { amount: true },
+      }),
+      db.payment.aggregate({
+        where: {
+          direction: 'OUT',
+          paidAt,
+          saleId: { not: null },
+          ...this.paymentBranchWhere(scope),
+        },
+        _sum: { amount: true },
+      }),
+    ]);
+    return poishaOf(inAgg._sum.amount) - poishaOf(outAgg._sum.amount);
+  }
+
   /** Preset/custom range; sales monthly/yearly get long defaults. */
   private range(query: ReportQueryDto, kind: 'sales' | 'other'): DhakaRange {
     const today = dhakaToday();
@@ -253,9 +303,10 @@ export class ReportsService {
           ${branchSql}
         GROUP BY bucket ORDER BY bucket`;
 
-    const [rows, prevRows] = await Promise.all([
+    const [rows, prevRows, collected] = await Promise.all([
       bucketQuery(range),
       bucketQuery(previousDhakaRange(range)),
+      this.collectedPoisha(user, range, scope),
     ]);
     const byBucket = new Map(rows.map((r) => [r.bucket, r]));
 
@@ -322,6 +373,7 @@ export class ReportsService {
         totalOrders: tOrders,
         totalCogs: dec(tCogs),
         grossProfit: dec(tRevenue - tCogs),
+        collectedAmount: dec(collected),
         previousRevenue: dec(prev.revenue),
         revenueDeltaPercent: delta(tRevenue, prev.revenue),
         ordersDeltaPercent: delta(tOrders, prev.orders),
@@ -347,7 +399,7 @@ export class ReportsService {
       ],
       extra: { granularity, previous: { ...prev, revenue: dec(prev.revenue), sales: dec(prev.sales) } },
       notes:
-        'Counted sales: COMPLETED/PARTIALLY_RETURNED. Sales = subtotal, Revenue = totalAmount, Gross profit = revenue − COGS (expenses are in the P&L report). Buckets are Dhaka calendar periods; monthly defaults to last 12 months, yearly to last 5 years.',
+        'Counted sales: COMPLETED/PARTIALLY_RETURNED. Sales = subtotal, Revenue = totalAmount, Gross profit = revenue − COGS (expenses are in the P&L report). Collected (net) = customer payments in (sale/baki) minus sale refunds/void reversals out, by payment date — same definition as dashboard. Buckets are Dhaka calendar periods; monthly defaults to last 12 months, yearly to last 5 years.',
     };
   }
 

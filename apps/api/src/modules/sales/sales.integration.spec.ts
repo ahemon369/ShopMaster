@@ -316,7 +316,7 @@ describeLocal('Phase 7 POS + billing (integration)', () => {
       .expect(201);
     expect(res.body.customer.currentBalance).toBe('80.00');
     expect(res.body.allocations).toEqual([
-      { saleId: sale1Id, invoiceNo: 'INV-000001', amount: '120.00' },
+      { saleId: sale1Id, invoiceNo: 'INV-000001', amount: '120.00', loyaltyPointsAwarded: 1.14 },
     ]);
     const sale = await http().get(`/api/v1/sales/${sale1Id}`).set(auth(tokenA)).expect(200);
     expect(sale.body).toMatchObject({ paidAmount: '970.00', dueAmount: '80.00' });
@@ -529,11 +529,13 @@ describeLocal('Phase 7 POS + billing (integration)', () => {
       .set(auth(tokenA))
       .expect(200);
     // Counted: sale1 (1160/1050, COGS 990) + cashier sale (200/200, COGS 150).
-    // Voided sale3 excluded. Collected IN: 850 + 120 collect + 200 + 200.
+    // Voided sale3 excluded from sales. Collected net: IN 850 + 120 collect
+    // + 200 + 200 (incl. voided sale3 tender) − 200 void reversal
+    // − 130 partial-return refund = 1040.
     expect(res.body.metrics).toMatchObject({
       totalSales: '1360.00',
       totalRevenue: '1250.00',
-      collectedAmount: '1370.00',
+      collectedAmount: '1040.00',
       totalExpenses: '0.00',
       cogs: '1140.00',
       netProfit: '110.00',
