@@ -29,6 +29,12 @@ export function invoiceQrPayload(sale: SaleDetail): string {
   if (Number(sale.exchangeAmount ?? 0) > 0) {
     lines.push(`Exchange: ${taka(sale.exchangeAmount ?? 0)}`);
   }
+  if (Number(sale.giftCardAmount ?? 0) > 0) {
+    lines.push(`Gift card: ${taka(sale.giftCardAmount ?? 0)}`);
+  }
+  if (Number(sale.walletAmount ?? 0) > 0) {
+    lines.push(`Wallet: ${taka(sale.walletAmount ?? 0)}`);
+  }
   if (Number(sale.dueAmount) > 0) lines.push(`Due: ${taka(sale.dueAmount)}`);
   return lines.join('\n');
 }
@@ -113,6 +119,20 @@ function ThermalReceipt({ sale, widthMm }: { sale: SaleDetail; widthMm: 58 | 80 
           value={`-${taka(e.exchangeValue)}`}
         />
       ))}
+      {(sale.giftCardEntries ?? [])
+        .filter((e) => e.type === 'REDEEM')
+        .map((e) => (
+          <Row
+            key={e.id}
+            label={`Gift card ${e.codeMasked ?? ''}`.trim()}
+            value={taka(Math.abs(Number(e.amount)))}
+          />
+        ))}
+      {(sale.walletEntries ?? [])
+        .filter((e) => e.type === 'SPEND')
+        .map((e) => (
+          <Row key={e.id} label="Wallet" value={taka(Math.abs(Number(e.amount)))} />
+        ))}
       <Row label="Paid" value={taka(sale.paidAmount)} />
       {Number(sale.changeAmount) > 0 ? (
         <Row label="Change" value={taka(sale.changeAmount)} />
@@ -247,6 +267,20 @@ function A4Invoice({ sale }: { sale: SaleDetail }) {
             value={`-${taka(e.exchangeValue)}`}
           />
         ))}
+        {(sale.giftCardEntries ?? [])
+          .filter((e) => e.type === 'REDEEM')
+          .map((e) => (
+            <Row
+              key={e.id}
+              label={`Paid · Gift card ${e.codeMasked ?? ''}`.trim()}
+              value={taka(Math.abs(Number(e.amount)))}
+            />
+          ))}
+        {(sale.walletEntries ?? [])
+          .filter((e) => e.type === 'SPEND')
+          .map((e) => (
+            <Row key={e.id} label="Paid · Wallet" value={taka(Math.abs(Number(e.amount)))} />
+          ))}
         <Row label="Paid" value={taka(sale.paidAmount)} />
         {Number(sale.changeAmount) > 0 ? (
           <Row label="Change returned" value={taka(sale.changeAmount)} />

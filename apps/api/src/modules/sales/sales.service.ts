@@ -26,6 +26,14 @@ import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
 import { bdtTaka, dec, pctOf, poishaOf } from '../../common/money';
 import { applyStockDelta } from '../../common/stock-ledger';
 import {
+  assertGiftCardsRedeemable,
+  creditWallet,
+  maskGiftCardCode,
+  redeemGiftCards,
+  reverseStoredValueForSale,
+  spendWallet,
+} from '../../common/stored-value';
+import {
   deductBatchesFefo,
   markSerialsSold,
   restockBatches,
@@ -90,6 +98,8 @@ export function serializeSale(sale: any) {
     'loyaltyDiscountAmount',
     'couponDiscountAmount',
     'exchangeAmount',
+    'giftCardAmount',
+    'walletAmount',
     'commissionBaseAmount',
     'commissionAmount',
     'commissionClawedAmount',
@@ -116,6 +126,23 @@ export function serializeSale(sale: any) {
   if (Array.isArray(sale.exchanges)) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     out.exchanges = sale.exchanges.map((e: any) => serializeExchange(e));
+  }
+  if (Array.isArray(sale.giftCardEntries)) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    out.giftCardEntries = sale.giftCardEntries.map((e: any) => ({
+      ...e,
+      amount: Number(e.amount).toFixed(2),
+      balanceAfter: Number(e.balanceAfter).toFixed(2),
+      codeMasked: e.giftCard?.codeLast4 ? maskGiftCardCode(e.giftCard.codeLast4) : null,
+    }));
+  }
+  if (Array.isArray(sale.walletEntries)) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    out.walletEntries = sale.walletEntries.map((e: any) => ({
+      ...e,
+      amount: Number(e.amount).toFixed(2),
+      balanceAfter: Number(e.balanceAfter).toFixed(2),
+    }));
   }
   if (Array.isArray(sale.payments)) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -224,6 +251,11 @@ const SALE_INCLUDE = {
   invoice: true,
   returns: { orderBy: { createdAt: 'asc' } },
   exchanges: { orderBy: { createdAt: 'asc' } },
+  giftCardEntries: {
+    orderBy: { createdAt: 'asc' },
+    include: { giftCard: { select: { codeLast4: true } } },
+  },
+  walletEntries: { orderBy: { createdAt: 'asc' } },
   cashier: { select: { id: true, user: { select: { fullName: true } } } },
   salesperson: { select: { id: true, name: true, designation: true } },
 } as const;
@@ -445,6 +477,34 @@ export class SalesService {
       }
     }
     const exchangeTotal = exchangeInputs.reduce((sum, e) => sum + e.valuePoisha, 0);
+    // Stored-value tenders (Step 6): gift card codes + customer wallet.
+    // Like exchange they count into paidAmount with no Payment row;
+    // balances are debited in the sale transaction under row locks.
+    const giftTenders = dto.payments
+      .filter((entry) => entry.method === 'GIFT_CARD')
+      .map((entry) => ({
+        code: entry.giftCardCode?.trim() ?? '',
+        amountPoisha: poishaOf(entry.amount),
+      }));
+    for (const tender of giftTenders) {
+      if (!tender.code) {
+        throw new BadRequestException('giftCardCode is required for GIFT_CARD payment');
+      }
+      if (tender.amountPoisha <= 0) {
+        throw new UnprocessableEntityException('Gift card payment amount must be positive');
+      }
+    }
+    const giftCardTotal = giftTenders.reduce((sum, t) => sum + t.amountPoisha, 0);
+    const walletTotal = dto.payments
+      .filter((entry) => entry.method === 'WALLET')
+      .reduce((sum, entry) => sum + poishaOf(entry.amount), 0);
+    if (walletTotal < 0) {
+      throw new UnprocessableEntityException('Wallet payment amount must be positive');
+    }
+    if (walletTotal > 0 && !dto.customerId) {
+      throw new UnprocessableEntityException('Select a customer to pay from their wallet');
+    }
+    const storedValueTotal = giftCardTotal + walletTotal;
     const payloadHash = hashSalePayload(dto);
 
     const existing = await this.tenant(user).sale.findFirst({
@@ -569,6 +629,7 @@ export class SalesService {
       id: string;
       name: string;
       loyaltyPoints: unknown;
+      walletBalance: unknown;
       priceTier: 'RETAIL' | 'WHOLESALE';
       discountPercent: unknown;
       group: { name: string; discountPercent: unknown; isActive: boolean } | null;
@@ -580,12 +641,23 @@ export class SalesService {
           id: true,
           name: true,
           loyaltyPoints: true,
+          walletBalance: true,
           priceTier: true,
           discountPercent: true,
           group: { select: { name: true, discountPercent: true, isActive: true } },
         },
       });
       if (!customer) throw new NotFoundException('Customer not found');
+    }
+    // Stored-value pre-flight (locked re-check happens in the sale tx):
+    // card exists/active/unexpired/with balance; wallet balance covers.
+    if (giftTenders.length > 0) {
+      await assertGiftCardsRedeemable(db, user.tenantId, giftTenders);
+    }
+    if (walletTotal > 0 && customer && walletTotal > poishaOf(customer.walletBalance)) {
+      throw new UnprocessableEntityException(
+        `Wallet balance is ${dec(poishaOf(customer.walletBalance))}, cannot spend ${dec(walletTotal)}`,
+      );
     }
     // Wholesale pricing: a WHOLESALE-tier customer auto-gets wholesale
     // prices (owner-configured, no permission needed). Manually forcing
@@ -774,7 +846,7 @@ export class SalesService {
 
     // ---- Payments / due / change ----
     const tenderedEntries = dto.payments
-      .filter((p) => p.method !== 'CREDIT')
+      .filter((p) => p.method !== 'CREDIT' && p.method !== 'GIFT_CARD' && p.method !== 'WALLET')
       .map((p) => ({ ...p, poisha: poishaOf(p.amount) }))
       .filter((p) => p.poisha > 0);
     const creditDeclared = dto.payments
@@ -793,9 +865,17 @@ export class SalesService {
         `Exchange value ${dec(exchangeTotal)} cannot exceed the sale total ${dec(total)}`,
       );
     }
+    // Stored value is capped the same way: gift card / wallet tender
+    // above the remaining total is rejected (never converted to change
+    // or credit — the balance simply stays on the card/wallet).
+    if (exchangeTotal + storedValueTotal > total) {
+      throw new UnprocessableEntityException(
+        `Gift card / wallet amount ${dec(storedValueTotal)} exceeds the payable amount ${dec(Math.max(0, total - exchangeTotal))}`,
+      );
+    }
     const tendered = tenderedEntries.reduce((s, p) => s + p.poisha, 0);
-    const paidMoney = Math.min(tendered, total - exchangeTotal);
-    const paid = paidMoney + exchangeTotal;
+    const paidMoney = Math.min(tendered, total - exchangeTotal - storedValueTotal);
+    const paid = paidMoney + exchangeTotal + storedValueTotal;
     const change = tendered - paidMoney;
     const due = total - paid;
     if (change > 0) {
@@ -1081,6 +1161,8 @@ export class SalesService {
             couponCode: coupon?.code ?? null,
             couponDiscountAmount: dec(coupon?.discountPoisha ?? 0),
             exchangeAmount: dec(exchangeTotal),
+            giftCardAmount: dec(giftCardTotal),
+            walletAmount: dec(walletTotal),
             salespersonEmployeeId: salesperson?.id ?? null,
             commissionRatePercent: salesperson
               ? Number(salesperson.commissionRatePercent ?? 0).toFixed(2)
@@ -1204,6 +1286,28 @@ export class SalesService {
               createdByMembershipId: user.membershipId,
               reference: entry.reference?.trim() || null,
             },
+          });
+        }
+
+        // Stored-value debit (row-locked, balance re-validated): gift
+        // cards first, then wallet — same lock order as sale void.
+        if (giftTenders.length > 0) {
+          await redeemGiftCards(tx, {
+            tenantId: user.tenantId,
+            saleId: sale.id,
+            invoiceNo,
+            tenders: giftTenders,
+            createdByMembershipId: user.membershipId,
+          });
+        }
+        if (walletTotal > 0 && customer) {
+          await spendWallet(tx, {
+            tenantId: user.tenantId,
+            customerId: customer.id,
+            saleId: sale.id,
+            invoiceNo,
+            amountPoisha: walletTotal,
+            createdByMembershipId: user.membershipId,
           });
         }
 
@@ -1367,6 +1471,8 @@ export class SalesService {
               ...(exchangeTotal > 0
                 ? { exchangeAmount: dec(exchangeTotal), exchangeItems: exchangeInputs.length }
                 : {}),
+              ...(giftCardTotal > 0 ? { giftCardAmount: dec(giftCardTotal) } : {}),
+              ...(walletTotal > 0 ? { walletAmount: dec(walletTotal) } : {}),
               ...(salesperson
                 ? {
                     salespersonEmployeeId: salesperson.id,
@@ -1442,7 +1548,7 @@ export class SalesService {
           type: 'PAYMENT_RECEIVED',
           severity: 'INFO',
           title: `Payment received: ${bdtTaka(dec(paidMoney))} (${sale.invoiceNo})`,
-          body: `POS sale ${sale.invoiceNo} collected ${bdtTaka(dec(paidMoney))} of ${bdtTaka(sale.totalAmount)}${exchangeTotal > 0 ? ` plus ${bdtTaka(dec(exchangeTotal))} exchange` : ''}${Number(sale.dueAmount) > 0 ? `, due ${bdtTaka(sale.dueAmount)}` : ''}.`,
+          body: `POS sale ${sale.invoiceNo} collected ${bdtTaka(dec(paidMoney))} of ${bdtTaka(sale.totalAmount)}${exchangeTotal > 0 ? ` plus ${bdtTaka(dec(exchangeTotal))} exchange` : ''}${storedValueTotal > 0 ? ` plus ${bdtTaka(dec(storedValueTotal))} gift card/wallet` : ''}${Number(sale.dueAmount) > 0 ? `, due ${bdtTaka(sale.dueAmount)}` : ''}.`,
           entityType: 'Sale',
           entityId: sale.id,
           dedupeKey: `sale-payment:${sale.id}`,
@@ -1904,7 +2010,25 @@ export class SalesService {
           });
         }
       }
-      if (refundCash > 0) {
+      if (refundCash > 0 && refundMethod === 'WALLET') {
+        // Refund into the customer wallet: no Payment OUT (cash stays in
+        // the shop as stored-value liability, collected unchanged); the
+        // wallet ledger carries the credit.
+        if (!sale.customerId) {
+          throw new UnprocessableEntityException(
+            'Wallet refund needs a customer on the sale',
+          );
+        }
+        await creditWallet(tx, {
+          tenantId: user.tenantId,
+          customerId: sale.customerId,
+          type: 'RETURN_CREDIT',
+          amountPoisha: refundCash,
+          saleId: sale.id,
+          note: `Return refund against ${sale.invoiceNo}`,
+          createdByMembershipId: user.membershipId,
+        });
+      } else if (refundCash > 0) {
         if (dto.bankAccountId) {
           await applyBankDelta(tx, user.tenantId, dto.bankAccountId, -refundCash);
         }
@@ -2152,6 +2276,14 @@ export class SalesService {
           data: { status: 'REVERSED', reversedAt: new Date() },
         });
       }
+      // Stored-value reversal: gift-card / wallet redemptions on this
+      // sale are restored with REVERSAL ledger entries (no money moves).
+      await reverseStoredValueForSale(tx, {
+        tenantId: user.tenantId,
+        saleId: sale.id,
+        invoiceNo: sale.invoiceNo,
+        createdByMembershipId: user.membershipId,
+      });
       for (const payment of sale.payments) {
         if (payment.bankAccountId) {
           await applyBankDelta(tx, user.tenantId, payment.bankAccountId, -poishaOf(payment.amount));

@@ -38,6 +38,7 @@ function serializeCustomer(c: any) {
     openingBalance: dec(poishaOf(c.openingBalance)),
     currentBalance: dec(poishaOf(c.currentBalance)),
     loyaltyPoints: Number(c.loyaltyPoints ?? 0),
+    walletBalance: dec(poishaOf(c.walletBalance)),
     priceTier: c.priceTier ?? 'RETAIL',
     discountPercent: Number(c.discountPercent ?? 0),
     birthday: c.birthday ? c.birthday.toISOString().slice(0, 10) : null,

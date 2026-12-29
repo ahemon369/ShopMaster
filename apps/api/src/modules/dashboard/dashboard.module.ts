@@ -263,7 +263,10 @@ export class DashboardService {
         { sale: { branchId: { in: ids } } },
         { purchase: { branchId: { in: ids } } },
         { expense: { branchId: { in: ids } } },
-        { saleId: null, purchaseId: null, expenseId: null },
+        // Gift-card issue/void money attributes to the selling branch.
+        { giftCard: { branchId: { in: ids } } },
+        { giftCard: { branchId: null } },
+        { saleId: null, purchaseId: null, expenseId: null, giftCardId: null },
         { purchase: { branchId: null } },
         { expense: { branchId: null } },
       ],

@@ -29,6 +29,15 @@ export const PAYMENT_METHODS = [
 export type PaymentMethodInput = (typeof PAYMENT_METHODS)[number];
 
 /**
+ * POS tender methods: money + CREDIT (baki declaration) + stored value.
+ * GIFT_CARD entries must carry giftCardCode; WALLET spends the selected
+ * customer's wallet. Stored-value tenders create no Payment row (money
+ * was collected at issue/top-up) — see common/stored-value.
+ */
+export const SALE_TENDER_METHODS = [...PAYMENT_METHODS, 'GIFT_CARD', 'WALLET'] as const;
+export type SaleTenderMethodInput = (typeof SALE_TENDER_METHODS)[number];
+
+/**
  * POS contracts (Phase 7). Money inputs are taka numbers with at most 2dp;
  * the server converts to integer poisha and recomputes EVERYTHING from
  * database prices — client-sent prices/totals are never trusted (there is
@@ -105,9 +114,9 @@ export class SaleItemInputDto {
 }
 
 export class SalePaymentInputDto {
-  @ApiProperty({ enum: PAYMENT_METHODS })
-  @IsEnum(PAYMENT_METHODS)
-  method!: PaymentMethodInput;
+  @ApiProperty({ enum: SALE_TENDER_METHODS })
+  @IsEnum(SALE_TENDER_METHODS)
+  method!: SaleTenderMethodInput;
 
   @ApiProperty({
     example: 500,
@@ -130,6 +139,15 @@ export class SalePaymentInputDto {
   @IsOptional()
   @IsString()
   bankAccountId?: string;
+
+  @ApiPropertyOptional({
+    example: 'GC-ABCD-EFGH',
+    description: 'Full gift-card code; required when method is GIFT_CARD',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  giftCardCode?: string;
 }
 
 /**
@@ -437,13 +455,14 @@ export class CreateReturnDto {
   items!: ReturnItemInputDto[];
 
   @ApiPropertyOptional({
-    enum: PAYMENT_METHODS,
+    enum: [...PAYMENT_METHODS, 'WALLET'],
     default: 'CASH',
-    description: 'How the cash part of the refund is paid out (CREDIT not allowed)',
+    description:
+      'How the refundable part is paid out (CREDIT not allowed). WALLET credits the customer wallet instead of money out (customer required).',
   })
   @IsOptional()
-  @IsEnum(PAYMENT_METHODS)
-  refundMethod?: PaymentMethodInput;
+  @IsEnum([...PAYMENT_METHODS, 'WALLET'])
+  refundMethod?: PaymentMethodInput | 'WALLET';
 
   @ApiPropertyOptional()
   @IsOptional()

@@ -233,6 +233,13 @@ export default function PosPage() {
       addToStock: boolean;
     }[]
   >([]);
+  // Gift card tender rows (code + amount; balance checked server-side,
+  // lookup only previews). Wallet tender spends the selected customer's
+  // stored balance. Both are online-only like exchange.
+  const [giftCards, setGiftCards] = useState<
+    { code: string; amount: string; balance: number | null; checking: boolean }[]
+  >([]);
+  const [walletAmount, setWalletAmount] = useState('');
   const [references, setReferences] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<SaleDetail | null>(null);
@@ -546,14 +553,28 @@ export default function PosPage() {
     // paid includes the exchange value, due is after exchange. Mirrors
     // the server cap (exchange > total is rejected there and flagged here).
     const exchangeTotal = exchanges.reduce((s, e) => s + toPoisha(e.value), 0);
+    // Stored value (gift card + wallet) is a tender like exchange: money
+    // only covers what is left, paid includes it, due is after it.
+    const giftTotal = giftCards.reduce((s, g) => s + toPoisha(g.amount), 0);
+    const walletTotal = customer ? toPoisha(walletAmount) : 0;
+    const storedTotal = giftTotal + walletTotal;
     const tendered = METHODS.reduce((s, m) => s + toPoisha(payments[m.key] ?? ''), 0);
-    const paidMoney = Math.min(tendered, Math.max(0, total - exchangeTotal));
-    const paid = paidMoney + exchangeTotal;
+    const paidMoney = Math.min(tendered, Math.max(0, total - exchangeTotal - storedTotal));
+    const paid = paidMoney + exchangeTotal + storedTotal;
     return {
       exchangeTotal,
-      exchangeOverTotal: exchangeTotal > total,
+      giftTotal,
+      walletTotal,
+      storedTotal,
+      exchangeOverTotal: exchangeTotal + storedTotal > total,
       exchangeIncomplete: exchanges.some((e) => !e.name.trim() || toPoisha(e.value) <= 0),
-      payableAfterExchange: Math.max(0, total - exchangeTotal),
+      giftIncomplete: giftCards.some((g) => !g.code.trim() || toPoisha(g.amount) <= 0),
+      giftExceedsBalance: giftCards.some(
+        (g) => g.balance != null && toPoisha(g.amount) > Math.round(g.balance * 100),
+      ),
+      walletExceedsBalance:
+        customer != null && walletTotal > Math.round(Number(customer.walletBalance ?? 0) * 100),
+      payableAfterExchange: Math.max(0, total - exchangeTotal - storedTotal),
       subtotal,
       lineDiscount,
       couponDiscount,
@@ -581,6 +602,8 @@ export default function PosPage() {
     payments,
     priceType,
     exchanges,
+    giftCards,
+    walletAmount,
   ]);
 
   function addToCart(product: PosProduct, variantId?: string, quantityOverride?: number) {
@@ -737,6 +760,8 @@ export default function PosPage() {
     setCouponError(null);
     setPayments({ CASH: '' });
     setExchanges([]);
+    setGiftCards([]);
+    setWalletAmount('');
     setReferences({});
     setCustomer(null);
     setCustomerSearch('');
@@ -792,6 +817,23 @@ export default function PosPage() {
       amount: toPoisha(payments[m.key] ?? '') / 100,
       reference: references[m.key]?.trim() || undefined,
     }));
+    for (const g of giftCards) {
+      if (toPoisha(g.amount) > 0 && g.code.trim()) {
+        paymentEntries.push({
+          method: 'GIFT_CARD',
+          amount: toPoisha(g.amount) / 100,
+          reference: undefined,
+          giftCardCode: g.code.trim().toUpperCase(),
+        } as (typeof paymentEntries)[number] & { giftCardCode: string });
+      }
+    }
+    if (customer && toPoisha(walletAmount) > 0) {
+      paymentEntries.push({
+        method: 'WALLET',
+        amount: toPoisha(walletAmount) / 100,
+        reference: undefined,
+      });
+    }
     if (totals.due > 0) {
       paymentEntries.push({ method: 'CREDIT', amount: totals.due / 100, reference: undefined });
     }
@@ -799,7 +841,11 @@ export default function PosPage() {
       branchId,
       customerId: customer?.id,
       salespersonEmployeeId:
-        salespersonChoice === '' ? undefined : salespersonChoice === 'none' ? null : salespersonChoice,
+        salespersonChoice === ''
+          ? undefined
+          : salespersonChoice === 'none'
+            ? null
+            : salespersonChoice,
       items: cart.map((l) => ({
         productId: l.productId,
         variantId: l.variantId,
@@ -942,6 +988,8 @@ export default function PosPage() {
         ['sales'],
         ['customers'],
         ['exchanges'],
+        ['gift-cards'],
+        ['customer-wallet'],
         ['notifications'],
       ]) {
         queryClient.invalidateQueries({ queryKey: key });
@@ -971,6 +1019,22 @@ export default function PosPage() {
     }
     if (totals.exchangeIncomplete) {
       setError(t('pos.exchangeIncomplete'));
+      return;
+    }
+    if (totals.giftIncomplete || totals.giftExceedsBalance) {
+      setError(t('pos.giftCardIncomplete'));
+      return;
+    }
+    if (totals.walletExceedsBalance) {
+      setError(t('pos.walletExceeds'));
+      return;
+    }
+    if (
+      (giftCards.length > 0 || (customer && toPoisha(walletAmount) > 0)) &&
+      (offlineMode || !navigator.onLine)
+    ) {
+      // Stored-value balances are verified + locked server-side.
+      setError(t('pos.storedValueOffline'));
       return;
     }
     if (exchanges.length > 0 && (offlineMode || !navigator.onLine)) {
@@ -1766,6 +1830,171 @@ export default function PosPage() {
               ) : null}
             </div>
 
+            <div className="space-y-2 rounded-lg border border-dashed p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Label>{t('pos.giftCard')}</Label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="ml-auto"
+                  disabled={offlineMode || giftCards.length >= 10}
+                  title={offlineMode ? t('pos.storedValueOffline') : undefined}
+                  onClick={() =>
+                    setGiftCards((prev) => [
+                      ...prev,
+                      { code: '', amount: '', balance: null, checking: false },
+                    ])
+                  }
+                >
+                  <Plus className="mr-1 h-4 w-4" aria-hidden /> {t('pos.giftCardAdd')}
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">{t('pos.giftCardHint')}</p>
+              {offlineMode && giftCards.length === 0 ? (
+                <p className="text-xs text-muted-foreground">{t('pos.storedValueOffline')}</p>
+              ) : null}
+              {giftCards.map((g, idx) => {
+                const set = (patch: Partial<typeof g>) =>
+                  setGiftCards((prev) =>
+                    prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)),
+                  );
+                return (
+                  <div key={idx} className="space-y-2 rounded-md border bg-background p-2">
+                    <div className="flex gap-2">
+                      <Input
+                        value={g.code}
+                        placeholder={t('pos.giftCardCode')}
+                        aria-label={t('pos.giftCardCode')}
+                        className="min-w-0 flex-1 uppercase"
+                        onChange={(ev) =>
+                          set({ code: ev.target.value.toUpperCase(), balance: null })
+                        }
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="min-h-10 shrink-0"
+                        disabled={!g.code.trim() || g.checking || offlineMode}
+                        onClick={async () => {
+                          set({ checking: true });
+                          try {
+                            const result = await api.lookupGiftCard(g.code.trim());
+                            set({
+                              checking: false,
+                              balance: Number(result.balance),
+                              amount:
+                                g.amount ||
+                                String(
+                                  Math.min(
+                                    Number(result.balance),
+                                    Math.max(
+                                      0,
+                                      (totals.total - totals.exchangeTotal - totals.storedTotal) /
+                                        100,
+                                    ),
+                                  ),
+                                ),
+                            });
+                            if (result.status !== 'ACTIVE') {
+                              setError(`${result.codeMasked}: ${result.status.toLowerCase()}`);
+                            }
+                          } catch (err) {
+                            set({ checking: false });
+                            setError(
+                              err instanceof Error ? err.message : t('pos.giftCardIncomplete'),
+                            );
+                          }
+                        }}
+                      >
+                        {t('pos.giftCardCheck')}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-10 w-10 shrink-0"
+                        aria-label={t('pos.giftCardRemove')}
+                        onClick={() => setGiftCards((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden />
+                      </Button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Input
+                        value={g.amount}
+                        inputMode="decimal"
+                        placeholder={t('pos.giftCardAmount')}
+                        aria-label={t('pos.giftCardAmount')}
+                        className="w-36"
+                        onChange={(ev) => set({ amount: ev.target.value })}
+                      />
+                      {g.balance != null ? (
+                        <span className="text-xs text-muted-foreground">
+                          {t('pos.giftCardBalance')}: {formatBDT(Math.round(g.balance * 100))}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+              {totals.giftIncomplete ? (
+                <p className="text-xs text-destructive">{t('pos.giftCardIncomplete')}</p>
+              ) : null}
+              {totals.giftExceedsBalance ? (
+                <p className="text-xs font-semibold text-destructive">{t('pos.giftCardExceeds')}</p>
+              ) : null}
+              {customer ? (
+                <div className="flex flex-wrap items-center gap-2 border-t pt-2">
+                  <span className="text-sm">
+                    {t('pos.wallet')}
+                    <span className="block text-xs text-muted-foreground">
+                      {t('pos.walletBalance')}:{' '}
+                      {formatBDT(Math.round(Number(customer.walletBalance ?? 0) * 100))}
+                    </span>
+                  </span>
+                  <Input
+                    value={walletAmount}
+                    inputMode="decimal"
+                    placeholder="0"
+                    aria-label={t('pos.walletAmount')}
+                    className="w-32"
+                    disabled={offlineMode || Number(customer.walletBalance ?? 0) <= 0}
+                    onChange={(ev) => setWalletAmount(ev.target.value)}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="min-h-10"
+                    disabled={offlineMode || Number(customer.walletBalance ?? 0) <= 0}
+                    onClick={() =>
+                      setWalletAmount(
+                        String(
+                          Math.min(
+                            Number(customer.walletBalance ?? 0),
+                            Math.max(
+                              0,
+                              (totals.total - totals.exchangeTotal - totals.storedTotal) / 100 +
+                                toPoisha(walletAmount) / 100,
+                            ),
+                          ),
+                        ),
+                      )
+                    }
+                  >
+                    {t('pos.walletUseAll')}
+                  </Button>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">{t('pos.walletSelectCustomer')}</p>
+              )}
+              {totals.walletExceedsBalance ? (
+                <p className="text-xs font-semibold text-destructive">{t('pos.walletExceeds')}</p>
+              ) : null}
+            </div>
+
             <dl className="space-y-1 text-sm">
               <div className="flex justify-between">
                 <dt>{t('pos.subtotal')}</dt>
@@ -1795,12 +2024,26 @@ export default function PosPage() {
                 <dt>{t('pos.total')}</dt>
                 <dd>{formatBDT(totals.total)}</dd>
               </div>
-              {totals.exchangeTotal > 0 ? (
+              {totals.exchangeTotal > 0 || totals.storedTotal > 0 ? (
                 <>
-                  <div className="flex justify-between">
-                    <dt>{t('pos.exchangeTotal')}</dt>
-                    <dd>-{formatBDT(totals.exchangeTotal)}</dd>
-                  </div>
+                  {totals.exchangeTotal > 0 ? (
+                    <div className="flex justify-between">
+                      <dt>{t('pos.exchangeTotal')}</dt>
+                      <dd>-{formatBDT(totals.exchangeTotal)}</dd>
+                    </div>
+                  ) : null}
+                  {totals.giftTotal > 0 ? (
+                    <div className="flex justify-between">
+                      <dt>{t('pos.giftCardTotal')}</dt>
+                      <dd>-{formatBDT(totals.giftTotal)}</dd>
+                    </div>
+                  ) : null}
+                  {totals.walletTotal > 0 ? (
+                    <div className="flex justify-between">
+                      <dt>{t('pos.walletTotal')}</dt>
+                      <dd>-{formatBDT(totals.walletTotal)}</dd>
+                    </div>
+                  ) : null}
                   <div className="flex justify-between font-semibold">
                     <dt>{t('pos.exchangePayable')}</dt>
                     <dd>{formatBDT(totals.payableAfterExchange)}</dd>
@@ -1895,6 +2138,9 @@ export default function PosPage() {
                   completingOffline ||
                   totals.exchangeOverTotal ||
                   totals.exchangeIncomplete ||
+                  totals.giftIncomplete ||
+                  totals.giftExceedsBalance ||
+                  totals.walletExceedsBalance ||
                   (totals.due > 0 && !customer)
                 }
                 onClick={completeSale}

@@ -478,6 +478,9 @@ export default function SalesPage() {
                         <option value="NAGAD">Nagad refund</option>
                         <option value="CARD">Card refund</option>
                         <option value="BANK">Bank refund</option>
+                        {sale.customer ? (
+                          <option value="WALLET">Refund to customer wallet</option>
+                        ) : null}
                       </select>
                       <Input
                         value={returnReason}

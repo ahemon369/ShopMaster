@@ -732,6 +732,54 @@ export const api = {
   deleteServiceJob: (id: string) =>
     request<{ ok: true }>(`/service-jobs/${id}`, { method: 'DELETE' }, true),
 
+  giftCards: (params: { status?: string; branchId?: string; search?: string } = {}) => {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<GiftCardList>(`/gift-cards?${qs.toString()}`, { method: 'GET' }, true);
+  },
+  giftCard: (id: string) => request<GiftCard>(`/gift-cards/${id}`, { method: 'GET' }, true),
+  issueGiftCard: (input: IssueGiftCardInput) =>
+    request<GiftCard & { code: string }>(
+      '/gift-cards',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  lookupGiftCard: (code: string) =>
+    request<GiftCardLookup>(
+      '/gift-cards/lookup',
+      { method: 'POST', body: JSON.stringify({ code }) },
+      true,
+    ),
+  voidGiftCard: (
+    id: string,
+    input: { method?: string; reference?: string; bankAccountId?: string; reason?: string },
+  ) =>
+    request<GiftCard>(
+      `/gift-cards/${id}/void`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  customerWallet: (customerId: string) =>
+    request<CustomerWallet>(`/customers/${customerId}/wallet`, { method: 'GET' }, true),
+  walletTopUp: (
+    customerId: string,
+    input: { amount: number; method?: string; reference?: string; note?: string },
+  ) =>
+    request<CustomerWallet>(
+      `/customers/${customerId}/wallet/top-up`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  walletRefund: (
+    customerId: string,
+    input: { amount: number; method?: string; reference?: string; note?: string },
+  ) =>
+    request<CustomerWallet>(
+      `/customers/${customerId}/wallet/refund`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+
   publicCatalog: (slug: string) =>
     request<PublicCatalog>(`/public/catalog/${encodeURIComponent(slug)}`, { method: 'GET' }),
   createOrderRequest: (
@@ -1526,7 +1574,7 @@ export const api = {
   billRestaurantOrder: (
     id: string,
     input: {
-      payments: { method: string; amount: number; reference?: string }[];
+      payments: { method: string; amount: number; reference?: string; giftCardCode?: string }[];
       customerId?: string;
     },
   ) =>
@@ -2388,6 +2436,77 @@ export interface SaleItemDetail {
   discountAmount: string;
   lineTotal: string;
 }
+export interface StoredValueEntry {
+  id: string;
+  type: string;
+  amount: string;
+  balanceAfter: string;
+  saleId: string | null;
+  note: string | null;
+  codeMasked?: string | null;
+  createdAt: string;
+}
+export interface GiftCard {
+  id: string;
+  branchId: string | null;
+  customerId: string | null;
+  codeMasked: string;
+  codeLast4: string;
+  initialAmount: string;
+  balance: string;
+  status: 'ACTIVE' | 'REDEEMED' | 'EXPIRED' | 'VOID';
+  issuedToName: string | null;
+  issuedToPhone: string | null;
+  note: string | null;
+  expiresAt: string | null;
+  voidedAt: string | null;
+  voidReason: string | null;
+  createdAt: string;
+  branch?: { id: string; name: string; code: string } | null;
+  customer?: { id: string; name: string; phone: string | null } | null;
+  entries?: StoredValueEntry[];
+  payments?: SalePaymentDetail[];
+}
+export interface GiftCardList {
+  items: GiftCard[];
+  total: number;
+  page: number;
+  pageSize: number;
+  summary: {
+    outstandingBalance: string;
+    activeCards: number;
+    redeemedCards: number;
+    voidCards: number;
+  };
+}
+export interface IssueGiftCardInput {
+  branchId?: string;
+  customerId?: string;
+  amount: number;
+  method?: string;
+  reference?: string;
+  bankAccountId?: string;
+  issuedToName?: string;
+  issuedToPhone?: string;
+  expiresAt?: string;
+  note?: string;
+}
+export interface GiftCardLookup {
+  id: string;
+  codeMasked: string;
+  balance: string;
+  initialAmount: string;
+  status: 'ACTIVE' | 'REDEEMED' | 'EXPIRED' | 'VOID';
+  expiresAt: string | null;
+  issuedToName: string | null;
+}
+export interface CustomerWallet {
+  customerId: string;
+  customerName: string;
+  customerPhone: string | null;
+  balance: string;
+  entries: StoredValueEntry[];
+}
 export interface SalePaymentDetail {
   id: string;
   direction: 'IN' | 'OUT';
@@ -2421,6 +2540,10 @@ export interface SaleDetail {
   couponDiscountAmount?: string;
   exchangeAmount?: string;
   exchanges?: SaleExchange[];
+  giftCardAmount?: string;
+  walletAmount?: string;
+  giftCardEntries?: StoredValueEntry[];
+  walletEntries?: StoredValueEntry[];
   salespersonEmployeeId?: string | null;
   salesperson?: { id: string; name: string; designation: string | null } | null;
   commissionRatePercent?: number | null;
@@ -2819,6 +2942,7 @@ export interface Customer {
   openingBalance?: string;
   currentBalance: string;
   loyaltyPoints?: number;
+  walletBalance?: string;
   priceTier?: 'RETAIL' | 'WHOLESALE';
   discountPercent?: number;
   isActive: boolean;

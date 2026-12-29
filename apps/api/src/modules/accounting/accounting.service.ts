@@ -1420,7 +1420,7 @@ export class AccountingService {
       select: { settings: true },
     });
     const settings = mergedBusinessSettings(tenant?.settings);
-    const [cashEntries, bankAgg, receivableAgg, payableAgg, advanceAgg, branchStocks, warehouseStocks] =
+    const [cashEntries, bankAgg, receivableAgg, payableAgg, advanceAgg, branchStocks, warehouseStocks, giftCardAgg, walletAgg] =
       await Promise.all([
         this.cashEntries(user, { kind: 'all' }, null, null),
         db.bankAccount.aggregate({
@@ -1459,6 +1459,21 @@ export class AccountingService {
             variant: { select: { costPricePoisha: true, costPrice: true } },
           },
         }),
+        // Stored-value liability (Step 6): unexpired gift-card balances
+        // + customer wallet balances are owed back in goods/money.
+        db.giftCard.aggregate({
+          where: {
+            status: 'ACTIVE',
+            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+          },
+          _sum: { balance: true },
+          _count: { _all: true },
+        }),
+        db.customer.aggregate({
+          where: { deletedAt: null, walletBalance: { gt: 0 } },
+          _sum: { walletBalance: true },
+          _count: { _all: true },
+        }),
       ]);
     const cashNet = cashEntries.reduce(
       (s, e) => s + (e.direction === 'IN' ? e.amountPoisha : -e.amountPoisha),
@@ -1477,8 +1492,17 @@ export class AccountingService {
         return sum + r.quantity * (variantCost ?? r.product.costPricePoisha);
       }, 0);
     const inventoryValue = stockCost(branchStocks) + stockCost(warehouseStocks);
+    const giftCardLiability = poishaOf(giftCardAgg._sum.balance);
+    const walletLiability = poishaOf(walletAgg._sum.walletBalance);
+    const storedValueLiability = giftCardLiability + walletLiability;
     const netPosition =
-      cashBalance + bankBalance + receivables + supplierAdvance + inventoryValue - payables;
+      cashBalance +
+      bankBalance +
+      receivables +
+      supplierAdvance +
+      inventoryValue -
+      payables -
+      storedValueLiability;
     return {
       asOf: new Date().toISOString(),
       cashOpeningBalance: dec(poishaOf(settings.cashOpeningBalance ?? 0)),
@@ -1491,9 +1515,14 @@ export class AccountingService {
       payableSupplierCount: payableAgg._count._all,
       supplierAdvance: dec(supplierAdvance),
       inventoryValueAtCost: dec(inventoryValue),
+      giftCardLiability: dec(giftCardLiability),
+      giftCardCount: giftCardAgg._count._all,
+      walletLiability: dec(walletLiability),
+      walletCustomerCount: walletAgg._count._all,
+      storedValueLiability: dec(storedValueLiability),
       netPosition: dec(netPosition),
       formula:
-        'netPosition = cash + bank + receivables + supplier advance + inventory at cost − payables',
+        'netPosition = cash + bank + receivables + supplier advance + inventory at cost − payables − stored-value liability (gift cards + wallets)',
     };
   }
 
@@ -1559,6 +1588,7 @@ export class AccountingService {
           sale: { select: { branchId: true } },
           purchase: { select: { branchId: true } },
           expense: { select: { branchId: true } },
+          giftCard: { select: { branchId: true } },
         },
       }),
       db.expense.findMany({
@@ -1611,7 +1641,8 @@ export class AccountingService {
     let mobileTotal = 0;
     let bankTotal = 0;
     for (const p of payments) {
-      const attributed = p.sale?.branchId ?? p.purchase?.branchId ?? p.expense?.branchId ?? null;
+      const attributed =
+        p.sale?.branchId ?? p.purchase?.branchId ?? p.expense?.branchId ?? p.giftCard?.branchId ?? null;
       if (attributed !== null && attributed !== branchId) continue;
       const amount = poishaOf(p.amount);
       const signed = p.direction === 'IN' ? amount : -amount;

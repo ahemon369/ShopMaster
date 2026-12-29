@@ -88,6 +88,11 @@ export const PERMISSIONS = [
   // Public online catalog order-request inbox.
   'catalog.view',
   'catalog.manage',
+  // Gift cards + customer wallet (stored value).
+  'giftcard.view',
+  'giftcard.manage',
+  'wallet.view',
+  'wallet.manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -145,6 +150,10 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'service.pay',
     'catalog.view',
     'catalog.manage',
+    'giftcard.view',
+    'giftcard.manage',
+    'wallet.view',
+    'wallet.manage',
   ],
   CASHIER: [
     'dashboard.view',
@@ -164,6 +173,10 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'service.pay',
     'catalog.view',
     'catalog.manage',
+    'giftcard.view',
+    'giftcard.manage',
+    'wallet.view',
+    'wallet.manage',
   ],
   INVENTORY_OFFICER: [
     'dashboard.view',
@@ -206,6 +219,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'audit.view',
     'service.view',
     'service.pay',
+    'giftcard.view',
+    'wallet.view',
   ],
   // Minimal role (Phase 4): can sign in and see the dashboard shell only.
   EMPLOYEE: [

@@ -31,7 +31,7 @@ export interface OfflineSalePayload {
   /** Coupon verified online before queueing; server re-validates at sync. */
   couponCode?: string;
   taxRatePercent?: number;
-  payments: { method: string; amount: number; reference?: string }[];
+  payments: { method: string; amount: number; reference?: string; giftCardCode?: string }[];
   /** Exchange/trade-in captured online; server applies it at sync like any sale. */
   exchanges?: {
     name: string;

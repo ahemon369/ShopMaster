@@ -9,6 +9,7 @@ import { BusinessesModule } from './modules/businesses/businesses.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { EmployeesModule } from './modules/employees/employees.module';
+import { GiftCardsModule } from './modules/gift-cards/gift-cards.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { HealthModule } from './modules/health/health.module';
 import { MembersModule } from './modules/members/members.module';
@@ -39,6 +40,7 @@ import { UploadsModule } from './modules/uploads/uploads.module';
     DashboardModule,
     SalesModule,
     ServiceJobsModule,
+    GiftCardsModule,
     PublicCatalogModule,
     PurchasesModule,
     AccountingModule,

@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
-import { useLang } from '@/lib/i18n';
+import { useLang, type I18nKey } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { whatsAppLink } from '@/lib/whatsapp';
 import { formatDhakaDateTime, formatDhakaDate } from '../../../lib/datetime';
@@ -41,6 +41,9 @@ export default function CustomersPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [groupName, setGroupName] = useState('');
   const [groupDiscount, setGroupDiscount] = useState('');
+  const [walletAmount, setWalletAmount] = useState('');
+  const [walletMethod, setWalletMethod] = useState('CASH');
+  const [walletReference, setWalletReference] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -68,6 +71,11 @@ export default function CustomersPage() {
     queryFn: () => api.customer(selectedId as string),
     enabled: ready && Boolean(selectedId),
   });
+  const wallet = useQuery({
+    queryKey: ['customer-wallet', selectedId],
+    queryFn: () => api.customerWallet(selectedId as string),
+    enabled: ready && Boolean(selectedId),
+  });
   const ledger = useQuery({
     queryKey: ['customer-ledger', selectedId],
     queryFn: () => api.customerLedger(selectedId as string),
@@ -75,7 +83,16 @@ export default function CustomersPage() {
   });
 
   const invalidate = () => {
-    for (const key of [['customers'], ['customer'], ['customer-ledger'], ['customer-groups'], ['sales'], ['dashboard'], ['accounting']]) {
+    for (const key of [
+      ['customers'],
+      ['customer'],
+      ['customer-ledger'],
+      ['customer-wallet'],
+      ['customer-groups'],
+      ['sales'],
+      ['dashboard'],
+      ['accounting'],
+    ]) {
       queryClient.invalidateQueries({ queryKey: key });
     }
   };
@@ -130,9 +147,7 @@ export default function CustomersPage() {
           (res.allocations.length
             ? ` (applied to ${res.allocations.map((a) => a.invoiceNo).join(', ')})`
             : '') +
-          (res.loyaltyPointsAwarded
-            ? ` · +${res.loyaltyPointsAwarded} loyalty points`
-            : ''),
+          (res.loyaltyPointsAwarded ? ` · +${res.loyaltyPointsAwarded} loyalty points` : ''),
       );
       invalidate();
     },
@@ -180,6 +195,37 @@ export default function CustomersPage() {
     onError: fail,
   });
 
+  const walletTopUp = useMutation({
+    mutationFn: () =>
+      api.walletTopUp(selectedId as string, {
+        amount: Number(walletAmount),
+        method: walletMethod,
+        reference: walletReference.trim() || undefined,
+      }),
+    onSuccess: () => {
+      setWalletAmount('');
+      setWalletReference('');
+      setError(null);
+      invalidate();
+    },
+    onError: fail,
+  });
+  const walletRefund = useMutation({
+    mutationFn: () =>
+      api.walletRefund(selectedId as string, {
+        amount: Number(walletAmount),
+        method: walletMethod,
+        reference: walletReference.trim() || undefined,
+      }),
+    onSuccess: () => {
+      setWalletAmount('');
+      setWalletReference('');
+      setError(null);
+      invalidate();
+    },
+    onError: fail,
+  });
+
   function onCreate(e: FormEvent) {
     e.preventDefault();
     if (name.trim()) create.mutate();
@@ -195,45 +241,83 @@ export default function CustomersPage() {
           <Users className="h-5 w-5" aria-hidden /> {t('customers.title')}
         </h1>
         {error ? (
-          <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <p
+            role="alert"
+            className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
             {error}
           </p>
         ) : null}
         {notice ? (
-          <p className="rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-sm">{notice}</p>
+          <p className="rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-sm">
+            {notice}
+          </p>
         ) : null}
 
-        <form onSubmit={onCreate} className="flex flex-wrap items-end gap-2 rounded-xl border bg-card p-4">
+        <form
+          onSubmit={onCreate}
+          className="flex flex-wrap items-end gap-2 rounded-xl border bg-card p-4"
+        >
           <div className="min-w-48 flex-1 space-y-1">
             <Label htmlFor="customer-name">{t('common.name')}</Label>
-            <Input id="customer-name" value={name} onChange={(e) => setName(e.target.value)} required />
+            <Input
+              id="customer-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+            />
           </div>
           <div className="space-y-1">
             <Label htmlFor="customer-phone">{t('common.phone')}</Label>
-            <Input id="customer-phone" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="017…" />
+            <Input
+              id="customer-phone"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="017…"
+            />
           </div>
           <div className="space-y-1">
             <Label htmlFor="customer-group">{t('common.group')}</Label>
-            <select id="customer-group" className={selectClass} value={groupId} onChange={(e) => setGroupId(e.target.value)}>
+            <select
+              id="customer-group"
+              className={selectClass}
+              value={groupId}
+              onChange={(e) => setGroupId(e.target.value)}
+            >
               <option value="">{t('common.noGroup')}</option>
               {activeGroups.map((g) => (
                 <option key={g.id} value={g.id}>
-                  {g.name}{g.discountPercent ? ` (${g.discountPercent}% off)` : ''}
+                  {g.name}
+                  {g.discountPercent ? ` (${g.discountPercent}% off)` : ''}
                 </option>
               ))}
             </select>
           </div>
           <div className="min-w-40 flex-1 space-y-1">
             <Label htmlFor="customer-address">{t('common.address')}</Label>
-            <Input id="customer-address" value={address} onChange={(e) => setAddress(e.target.value)} />
+            <Input
+              id="customer-address"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+            />
           </div>
           <div className="space-y-1">
             <Label htmlFor="customer-area">{t('common.area')}</Label>
-            <Input id="customer-area" value={area} onChange={(e) => setArea(e.target.value)} className="w-32" />
+            <Input
+              id="customer-area"
+              value={area}
+              onChange={(e) => setArea(e.target.value)}
+              className="w-32"
+            />
           </div>
           <div className="space-y-1">
             <Label htmlFor="customer-city">{t('common.city')}</Label>
-            <Input id="customer-city" value={city} onChange={(e) => setCity(e.target.value)} className="w-32" />
+            <Input
+              id="customer-city"
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              className="w-32"
+            />
           </div>
           <div className="space-y-1">
             <Label htmlFor="customer-tier">{t('customers.priceTier')}</Label>
@@ -249,15 +333,36 @@ export default function CustomersPage() {
           </div>
           <div className="space-y-1">
             <Label htmlFor="customer-discount">{t('customers.discountPercent')}</Label>
-            <Input id="customer-discount" value={discountPercent} inputMode="decimal" placeholder="0" onChange={(e) => setDiscountPercent(e.target.value)} className="w-28" />
+            <Input
+              id="customer-discount"
+              value={discountPercent}
+              inputMode="decimal"
+              placeholder="0"
+              onChange={(e) => setDiscountPercent(e.target.value)}
+              className="w-28"
+            />
           </div>
           <div className="space-y-1">
             <Label htmlFor="customer-limit">Credit limit (৳)</Label>
-            <Input id="customer-limit" value={creditLimit} inputMode="decimal" placeholder="0 = no limit" onChange={(e) => setCreditLimit(e.target.value)} className="w-32" />
+            <Input
+              id="customer-limit"
+              value={creditLimit}
+              inputMode="decimal"
+              placeholder="0 = no limit"
+              onChange={(e) => setCreditLimit(e.target.value)}
+              className="w-32"
+            />
           </div>
           <div className="space-y-1">
             <Label htmlFor="customer-opening">Opening due (৳)</Label>
-            <Input id="customer-opening" value={openingBalance} inputMode="decimal" placeholder="0" onChange={(e) => setOpeningBalance(e.target.value)} className="w-32" />
+            <Input
+              id="customer-opening"
+              value={openingBalance}
+              inputMode="decimal"
+              placeholder="0"
+              onChange={(e) => setOpeningBalance(e.target.value)}
+              className="w-32"
+            />
           </div>
           <Button type="submit" disabled={create.isPending || !name.trim()}>
             Add customer
@@ -268,11 +373,23 @@ export default function CustomersPage() {
           <div className="flex flex-wrap items-end gap-2">
             <div className="space-y-1">
               <Label htmlFor="group-name">Customer group</Label>
-              <Input id="group-name" value={groupName} onChange={(e) => setGroupName(e.target.value)} placeholder="e.g. VIP, Wholesale" />
+              <Input
+                id="group-name"
+                value={groupName}
+                onChange={(e) => setGroupName(e.target.value)}
+                placeholder="e.g. VIP, Wholesale"
+              />
             </div>
             <div className="space-y-1">
               <Label htmlFor="group-discount">POS discount %</Label>
-              <Input id="group-discount" value={groupDiscount} inputMode="decimal" placeholder="0" onChange={(e) => setGroupDiscount(e.target.value)} className="w-28" />
+              <Input
+                id="group-discount"
+                value={groupDiscount}
+                inputMode="decimal"
+                placeholder="0"
+                onChange={(e) => setGroupDiscount(e.target.value)}
+                className="w-28"
+              />
             </div>
             <Button
               type="button"
@@ -294,8 +411,12 @@ export default function CustomersPage() {
               {activeGroups.map((g) => (
                 <li key={g.id} className="flex items-center gap-2 rounded-full border px-3 py-1">
                   <span className="font-medium">{g.name}</span>
-                  {g.discountPercent ? <span className="text-muted-foreground">{g.discountPercent}% off</span> : null}
-                  <span className="text-xs text-muted-foreground">{g.customerCount ?? 0} customers</span>
+                  {g.discountPercent ? (
+                    <span className="text-muted-foreground">{g.discountPercent}% off</span>
+                  ) : null}
+                  <span className="text-xs text-muted-foreground">
+                    {g.customerCount ?? 0} customers
+                  </span>
                   <button
                     type="button"
                     aria-label={`Archive group ${g.name}`}
@@ -327,7 +448,9 @@ export default function CustomersPage() {
           >
             <option value="">{t('common.allGroups')}</option>
             {activeGroups.map((g) => (
-              <option key={g.id} value={g.id}>{g.name}</option>
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
             ))}
           </select>
           <label className="flex items-center gap-2 text-sm">
@@ -371,7 +494,9 @@ export default function CustomersPage() {
                       {c.phone ?? 'no phone'}
                       {c.priceTier === 'WHOLESALE' ? ` · ${t('customers.wholesaleBadge')}` : ''}
                       {c.discountPercent ? ` · -${c.discountPercent}%` : ''}
-                      {c.group ? ` · ${c.group.name}${c.group.discountPercent ? ` (${c.group.discountPercent}% off)` : ''}` : ''}
+                      {c.group
+                        ? ` · ${c.group.name}${c.group.discountPercent ? ` (${c.group.discountPercent}% off)` : ''}`
+                        : ''}
                       {[c.area, c.city].filter(Boolean).length
                         ? ` · ${[c.area, c.city].filter(Boolean).join(', ')}`
                         : c.address
@@ -406,13 +531,28 @@ export default function CustomersPage() {
                   >
                     <option value="">{t('common.noGroup')}</option>
                     {activeGroups.map((g) => (
-                      <option key={g.id} value={g.id}>{g.name}</option>
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
                     ))}
                   </select>
-                  <span className={Number(c.currentBalance) > 0 ? 'font-bold text-destructive' : 'text-muted-foreground'}>
+                  <span
+                    className={
+                      Number(c.currentBalance) > 0
+                        ? 'font-bold text-destructive'
+                        : 'text-muted-foreground'
+                    }
+                  >
                     Due {taka(c.currentBalance)}
                   </span>
-                  <span className="text-muted-foreground">★ {formatPoints(c.loyaltyPoints ?? 0)} pts</span>
+                  <span className="text-muted-foreground">
+                    ★ {formatPoints(c.loyaltyPoints ?? 0)} pts
+                  </span>
+                  {Number(c.walletBalance ?? 0) > 0 ? (
+                    <span className="font-medium text-emerald-700 dark:text-emerald-300">
+                      {t('wallet.balance')} {taka(c.walletBalance ?? 0)}
+                    </span>
+                  ) : null}
                   {Number(c.currentBalance) > 0 &&
                   whatsAppLink(
                     c.phone,
@@ -420,12 +560,10 @@ export default function CustomersPage() {
                   ) ? (
                     <Button type="button" size="sm" variant="outline" asChild>
                       <a
-                        href={
-                          whatsAppLink(
-                            c.phone,
-                            `Assalamu alaikum ${c.name}, apnar baki ${taka(c.currentBalance)}. Somoy kore porishodh korle upokrito hobo. Dhonnobad!`,
-                          )!
-                        }
+                        href={whatsAppLink(
+                          c.phone,
+                          `Assalamu alaikum ${c.name}, apnar baki ${taka(c.currentBalance)}. Somoy kore porishodh korle upokrito hobo. Dhonnobad!`,
+                        )!}
                         target="_blank"
                         rel="noreferrer"
                       >
@@ -441,11 +579,15 @@ export default function CustomersPage() {
                         placeholder="Amount"
                         aria-label={`Collect amount from ${c.name}`}
                         className="h-9 w-28"
-                        onChange={(e) => setCollectAmount((prev) => ({ ...prev, [c.id]: e.target.value }))}
+                        onChange={(e) =>
+                          setCollectAmount((prev) => ({ ...prev, [c.id]: e.target.value }))
+                        }
                       />
                       <select
                         value={collectMethod[c.id] ?? 'CASH'}
-                        onChange={(e) => setCollectMethod((prev) => ({ ...prev, [c.id]: e.target.value }))}
+                        onChange={(e) =>
+                          setCollectMethod((prev) => ({ ...prev, [c.id]: e.target.value }))
+                        }
                         className={`${selectClass} h-9`}
                         aria-label="Collection method"
                       >
@@ -458,13 +600,17 @@ export default function CustomersPage() {
                       {(collectMethod[c.id] ?? 'CASH') === 'BANK' && bankOptions.length > 0 ? (
                         <select
                           value={collectBankId[c.id] ?? ''}
-                          onChange={(e) => setCollectBankId((prev) => ({ ...prev, [c.id]: e.target.value }))}
+                          onChange={(e) =>
+                            setCollectBankId((prev) => ({ ...prev, [c.id]: e.target.value }))
+                          }
                           className={`${selectClass} h-9`}
                           aria-label="Bank account for collection"
                         >
                           <option value="">Bank (not tracked)</option>
                           {bankOptions.map((b) => (
-                            <option key={b.id} value={b.id}>{b.name}</option>
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
                           ))}
                         </select>
                       ) : null}
@@ -492,7 +638,9 @@ export default function CustomersPage() {
                 {detail.data?.group ? (
                   <span className="ml-2 text-sm font-normal text-muted-foreground">
                     {detail.data.group.name}
-                    {detail.data.group.discountPercent ? ` · ${detail.data.group.discountPercent}% POS discount` : ''}
+                    {detail.data.group.discountPercent
+                      ? ` · ${detail.data.group.discountPercent}% POS discount`
+                      : ''}
                   </span>
                 ) : null}
               </h2>
@@ -529,7 +677,13 @@ export default function CustomersPage() {
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  {[detail.data.phone, detail.data.email, detail.data.address, detail.data.area, detail.data.city]
+                  {[
+                    detail.data.phone,
+                    detail.data.email,
+                    detail.data.address,
+                    detail.data.area,
+                    detail.data.city,
+                  ]
                     .filter(Boolean)
                     .join(' · ') || 'No contact details'}
                   {detail.data.birthday ? ` · Birthday ${detail.data.birthday}` : ''}
@@ -551,12 +705,108 @@ export default function CustomersPage() {
                         </span>
                         <span>Total {taka(s.totalAmount)}</span>
                         <span className="text-muted-foreground">Paid {taka(s.paidAmount)}</span>
-                        <span className={Number(s.dueAmount) > 0 ? 'font-semibold text-destructive' : 'text-muted-foreground'}>
+                        <span
+                          className={
+                            Number(s.dueAmount) > 0
+                              ? 'font-semibold text-destructive'
+                              : 'text-muted-foreground'
+                          }
+                        >
                           Due {taka(s.dueAmount)}
                         </span>
                       </li>
                     ))}
                   </ul>
+                )}
+
+                <h3 className="mb-1 mt-4 font-medium">{t('wallet.title')}</h3>
+                <p className="text-sm">
+                  {t('wallet.balance')}:{' '}
+                  <strong>{taka(wallet.data?.balance ?? detail.data.walletBalance ?? 0)}</strong>
+                </p>
+                <p className="text-xs text-muted-foreground">{t('wallet.hint')}</p>
+                <div className="mt-2 flex flex-wrap items-end gap-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="wallet-amount">{t('wallet.amount')}</Label>
+                    <Input
+                      id="wallet-amount"
+                      value={walletAmount}
+                      inputMode="decimal"
+                      placeholder="500"
+                      className="w-32"
+                      onChange={(e) => setWalletAmount(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="wallet-method">{t('wallet.method')}</Label>
+                    <select
+                      id="wallet-method"
+                      className={selectClass}
+                      value={walletMethod}
+                      onChange={(e) => setWalletMethod(e.target.value)}
+                    >
+                      <option value="CASH">{t('common.cash')}</option>
+                      <option value="BKASH">bKash</option>
+                      <option value="NAGAD">Nagad</option>
+                      <option value="CARD">{t('common.card')}</option>
+                      <option value="BANK">{t('common.bank')}</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="wallet-ref">{t('wallet.reference')}</Label>
+                    <Input
+                      id="wallet-ref"
+                      value={walletReference}
+                      className="w-40"
+                      onChange={(e) => setWalletReference(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    className="min-h-11"
+                    disabled={!(Number(walletAmount) > 0) || walletTopUp.isPending}
+                    onClick={() => walletTopUp.mutate()}
+                  >
+                    {t('wallet.topUp')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11"
+                    disabled={
+                      !(Number(walletAmount) > 0) ||
+                      Number(walletAmount) > Number(wallet.data?.balance ?? 0) ||
+                      walletRefund.isPending
+                    }
+                    onClick={() => walletRefund.mutate()}
+                  >
+                    {t('wallet.refundOut')}
+                  </Button>
+                </div>
+                {wallet.isLoading ? (
+                  <p className="mt-2 text-sm text-muted-foreground">Loading…</p>
+                ) : wallet.data && wallet.data.entries.length > 0 ? (
+                  <ul className="mt-2 divide-y text-sm">
+                    {wallet.data.entries.map((entry) => (
+                      <li key={entry.id} className="flex flex-wrap justify-between gap-2 py-2">
+                        <span>
+                          {t(`wallet.entry.${entry.type}` as I18nKey)}
+                          <span className="block text-xs text-muted-foreground">
+                            {formatDhakaDateTime(entry.createdAt)}
+                            {entry.note ? ` · ${entry.note}` : ''}
+                          </span>
+                        </span>
+                        <span className="text-right">
+                          <span className="font-semibold">{taka(entry.amount)}</span>
+                          <span className="block text-xs text-muted-foreground">
+                            {t('wallet.balance')}: {taka(entry.balanceAfter)}
+                          </span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-sm text-muted-foreground">{t('wallet.empty')}</p>
                 )}
 
                 <h3 className="mb-1 mt-4 font-medium">{t('customers.ledger')}</h3>
@@ -577,7 +827,9 @@ export default function CustomersPage() {
                               <th className="py-2 pr-2 font-medium">Particulars</th>
                               <th className="py-2 pr-2 text-right font-medium">Debit (due +)</th>
                               <th className="py-2 pr-2 text-right font-medium">Credit (due −)</th>
-                              <th className="py-2 text-right font-medium">{t('customers.balanceDue')}</th>
+                              <th className="py-2 text-right font-medium">
+                                {t('customers.balanceDue')}
+                              </th>
                             </tr>
                           </thead>
                           <tbody className="divide-y">
@@ -585,9 +837,15 @@ export default function CustomersPage() {
                               <tr key={e.id}>
                                 <td className="whitespace-nowrap py-2 pr-2">{e.date}</td>
                                 <td className="py-2 pr-2">{e.label}</td>
-                                <td className="py-2 pr-2 text-right">{Number(e.debit) > 0 ? taka(e.debit) : '—'}</td>
-                                <td className="py-2 pr-2 text-right">{Number(e.credit) > 0 ? taka(e.credit) : '—'}</td>
-                                <td className="py-2 text-right font-medium">{taka(e.runningBalance)}</td>
+                                <td className="py-2 pr-2 text-right">
+                                  {Number(e.debit) > 0 ? taka(e.debit) : '—'}
+                                </td>
+                                <td className="py-2 pr-2 text-right">
+                                  {Number(e.credit) > 0 ? taka(e.credit) : '—'}
+                                </td>
+                                <td className="py-2 text-right font-medium">
+                                  {taka(e.runningBalance)}
+                                </td>
                               </tr>
                             ))}
                           </tbody>

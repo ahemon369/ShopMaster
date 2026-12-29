@@ -145,6 +145,9 @@ model Tenant {
   orderRequests             OrderRequest[]
   orderRequestItems         OrderRequestItem[]
   commissionPayouts         CommissionPayout[]
+  giftCards                 GiftCard[]
+  giftCardEntries           GiftCardEntry[]
+  walletEntries             WalletEntry[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -244,6 +247,9 @@ model Membership {
   challansCreated          DeliveryChallan[]  @relation("ChallanCreatedBy")
   serviceJobsCreated       ServiceJob[]       @relation("ServiceJobCreatedBy")
   saleExchangesCreated     SaleExchange[]     @relation("SaleExchangeCreatedBy")
+  giftCardsIssued          GiftCard[]         @relation("GiftCardIssuedBy")
+  giftCardEntriesCreated   GiftCardEntry[]    @relation("GiftCardEntryCreatedBy")
+  walletEntriesCreated     WalletEntry[]      @relation("WalletEntryCreatedBy")
   employeeRecord           Employee?
 
   @@unique([tenantId, userId])
@@ -290,6 +296,7 @@ model Branch {
   deliveryChallans       DeliveryChallan[]
   serviceJobs            ServiceJob[]
   saleExchanges          SaleExchange[]
+  giftCards              GiftCard[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -626,6 +633,12 @@ enum PaymentMethod {
   CARD
   BANK
   CREDIT
+  /// Stored-value tenders (Step 6): redeeming a gift card / customer
+  /// wallet at POS. Never a Payment row (money was collected at
+  /// issue/top-up); the value moves in GiftCardEntry/WalletEntry.
+  /// WALLET also marks a return refunded into the customer wallet.
+  GIFT_CARD
+  WALLET
 }
 
 /// Legacy fixed expense category (Phase 3). Phase 10 adds tenant-defined
@@ -870,6 +883,10 @@ model Customer {
   currentBalance  Decimal       @default(0) @db.Decimal(14, 2)
   /// Loyalty points balance (earn on paid sales, redeem as discount).
   loyaltyPoints   Decimal       @default(0) @db.Decimal(12, 2)
+  /// Customer wallet (stored value, Step 6): prepaid balance the
+  /// customer can spend at POS. Liability of the shop, never revenue;
+  /// append-only WalletEntry ledger is the audit trail. Never negative.
+  walletBalance   Decimal       @default(0) @db.Decimal(14, 2)
   /// Customer-wise pricing: WHOLESALE customers auto-get wholesale
   /// product prices at POS (retail fallback when unset).
   priceTier       SalePriceType @default(RETAIL)
@@ -893,6 +910,8 @@ model Customer {
   offerSendLogs    OfferSendLog[]
   serviceJobs      ServiceJob[]
   saleExchanges    SaleExchange[]
+  giftCards        GiftCard[]
+  walletEntries    WalletEntry[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -979,6 +998,12 @@ model Sale {
   /// Included in paidAmount (due = total - paid); NOT a Payment row, so
   /// cash collected / day-closing never count it as money received.
   exchangeAmount             Decimal       @default(0) @db.Decimal(14, 2)
+  /// Stored-value tenders (Step 6): gift card / customer wallet value
+  /// redeemed on this sale. Included in paidAmount like exchange; NOT
+  /// Payment rows, so collected/day-closing count the money once, at
+  /// gift-card issue / wallet top-up time.
+  giftCardAmount             Decimal       @default(0) @db.Decimal(14, 2)
+  walletAmount               Decimal       @default(0) @db.Decimal(14, 2)
   /// Staff commission snapshot: salesperson chosen at POS (default: the
   /// employee linked to the cashier login), rate/base/amount frozen at
   /// sale time. Base = taxable (after all discounts, excl. VAT).
@@ -1016,6 +1041,8 @@ model Sale {
   installmentPlans       InstallmentPlan[]
   deliveryChallans       DeliveryChallan[]
   exchanges              SaleExchange[]
+  giftCardEntries        GiftCardEntry[]
+  walletEntries          WalletEntry[]
 
   @@unique([tenantId, invoiceNo])
   @@unique([tenantId, idempotencyKey])
@@ -1440,6 +1467,13 @@ model Payment {
   /// Deliberately NOT customerId-linked: dashboard "collected" is sale/baki
   /// money; service cash still lands in day-closing otherCashIn.
   serviceJobId          String?
+  /// Gift-card issue / void-refund money movement (Step 6). Deliberately
+  /// NOT customerId/saleId-linked: dashboard "collected" is sale/baki
+  /// money; the cash still lands in day-closing otherCashIn (branch via
+  /// the gift card). Wallet top-up/refund-out rows carry walletEntryId
+  /// for the same reason.
+  giftCardId            String?
+  walletEntryId         String?          @unique
   /// Phase 10: set when a BANK-method payment moves a tracked bank
   /// account; BankAccount.currentBalance is updated in the same tx.
   bankAccountId         String?
@@ -1457,6 +1491,8 @@ model Payment {
   supplier    Supplier?    @relation(fields: [supplierId], references: [id], onDelete: SetNull)
   expense     Expense?     @relation(fields: [expenseId], references: [id], onDelete: SetNull)
   serviceJob  ServiceJob?  @relation(fields: [serviceJobId], references: [id], onDelete: SetNull)
+  giftCard    GiftCard?    @relation(fields: [giftCardId], references: [id], onDelete: SetNull)
+  walletEntry WalletEntry? @relation(fields: [walletEntryId], references: [id], onDelete: SetNull)
   bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
   createdBy   Membership?  @relation("PaymentCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
 
@@ -1468,6 +1504,7 @@ model Payment {
   @@index([tenantId, supplierId, paidAt])
   @@index([tenantId, expenseId])
   @@index([tenantId, serviceJobId])
+  @@index([tenantId, giftCardId])
   @@index([tenantId, bankAccountId, paidAt])
 }
 
@@ -2694,4 +2731,129 @@ model SaleExchange {
   @@index([tenantId, customerId])
   @@index([tenantId, productId])
   @@index([tenantId, imeiSerial])
+}
+
+// ---------------------------------------------------------------------------
+// Gift cards + customer wallet (Step 6): stored value = shop liability.
+// Money is collected ONCE, at issue/top-up, as a Payment row linked via
+// giftCardId/walletEntryId (never saleId/customerId, so dashboard
+// "collected" stays sale/baki money and day-closing sees the cash in
+// otherCashIn). Redemption at POS is a tender like exchange: included in
+// Sale.paidAmount, no Payment row, value moves in the append-only entry
+// ledgers below under row locks. Balances never go negative.
+// ---------------------------------------------------------------------------
+
+enum GiftCardStatus {
+  ACTIVE
+  REDEEMED
+  EXPIRED
+  VOID
+}
+
+enum GiftCardEntryType {
+  ISSUE
+  REDEEM
+  VOID_REFUND
+  /// Sale voided: redeemed value restored to the card.
+  REVERSAL
+}
+
+enum WalletEntryType {
+  TOP_UP
+  SPEND
+  /// Return refund credited to the wallet instead of cash out.
+  RETURN_CREDIT
+  /// Wallet balance paid back out to the customer in money.
+  REFUND_OUT
+  /// Sale voided: spent value restored to the wallet.
+  REVERSAL
+}
+
+model GiftCard {
+  id                   String         @id @default(cuid())
+  tenantId             String
+  /// Branch where the card was sold (day-closing cash attribution).
+  branchId             String?
+  /// Optional buyer/recipient link; cards are bearer instruments.
+  customerId           String?
+  /// SHA-256 of the normalized code (GC-XXXX-XXXX). The plaintext code
+  /// is shown exactly once, at issue; lists only ever show codeLast4.
+  codeHash             String
+  codeLast4            String
+  initialAmount        Decimal        @db.Decimal(14, 2)
+  balance              Decimal        @db.Decimal(14, 2)
+  status               GiftCardStatus @default(ACTIVE)
+  issuedToName         String?
+  issuedToPhone        String?
+  note                 String?
+  expiresAt            DateTime?
+  issuedByMembershipId String?
+  voidedAt             DateTime?
+  voidReason           String?
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch   Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  customer Customer?       @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  issuedBy Membership?     @relation("GiftCardIssuedBy", fields: [issuedByMembershipId], references: [id], onDelete: SetNull)
+  entries  GiftCardEntry[]
+  payments Payment[]
+
+  @@unique([tenantId, codeHash])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, branchId, status])
+  @@index([tenantId, customerId])
+  @@index([tenantId, expiresAt])
+}
+
+/// Append-only gift-card ledger. amount is signed (+ issue/reversal,
+/// − redeem/void-refund); balanceAfter is the card balance after it.
+model GiftCardEntry {
+  id                    String            @id @default(cuid())
+  tenantId              String
+  giftCardId            String
+  type                  GiftCardEntryType
+  amount                Decimal           @db.Decimal(14, 2)
+  balanceAfter          Decimal           @db.Decimal(14, 2)
+  saleId                String?
+  paymentId             String?           @unique
+  note                  String?
+  createdByMembershipId String?
+  createdAt             DateTime          @default(now())
+
+  tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  giftCard  GiftCard    @relation(fields: [giftCardId], references: [id], onDelete: Cascade)
+  sale      Sale?       @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  createdBy Membership? @relation("GiftCardEntryCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, giftCardId, createdAt])
+  @@index([tenantId, saleId])
+  @@index([tenantId, type, createdAt])
+}
+
+/// Append-only customer-wallet ledger. amount is signed (+ top-up /
+/// return credit / reversal, − spend / refund-out); balanceAfter is
+/// Customer.walletBalance after it.
+model WalletEntry {
+  id                    String          @id @default(cuid())
+  tenantId              String
+  customerId            String
+  type                  WalletEntryType
+  amount                Decimal         @db.Decimal(14, 2)
+  balanceAfter          Decimal         @db.Decimal(14, 2)
+  saleId                String?
+  note                  String?
+  createdByMembershipId String?
+  createdAt             DateTime        @default(now())
+
+  tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer  Customer    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  sale      Sale?       @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  payment   Payment?
+  createdBy Membership? @relation("WalletEntryCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, customerId, createdAt])
+  @@index([tenantId, saleId])
+  @@index([tenantId, type, createdAt])
 }
