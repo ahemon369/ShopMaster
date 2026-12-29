@@ -700,7 +700,7 @@ export default function CustomersPage() {
                         <span className="min-w-44 flex-1">
                           <span className="block font-medium">{s.invoiceNo}</span>
                           <span className="block text-xs text-muted-foreground">
-                            {formatDhakaDateTime(s.soldAt)} · {s._count.items} items · {s.status}
+                            {formatDhakaDateTime(s.soldAt)} · {s._count?.items ?? 0} items · {s.status}
                           </span>
                         </span>
                         <span>Total {taka(s.totalAmount)}</span>

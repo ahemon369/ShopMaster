@@ -168,7 +168,10 @@ export class CustomersService {
         where: { customerId, deletedAt: null },
         orderBy: { soldAt: 'desc' },
         take: 20,
-        include: { branch: { select: { id: true, name: true, code: true } } },
+        include: {
+          branch: { select: { id: true, name: true, code: true } },
+          _count: { select: { items: true } },
+        },
       }),
       db.payment.findMany({
         where: { customerId },

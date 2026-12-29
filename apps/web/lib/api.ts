@@ -60,7 +60,29 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}, auth = false): Promise<T> {
+let refreshInFlight: Promise<AuthResponse> | null = null;
+function refreshOnce(): Promise<AuthResponse> {
+  refreshInFlight ??= request<AuthResponse>('/auth/refresh', {
+    method: 'POST',
+    body: '{}',
+  })
+    .then(storeSession)
+    .catch((err: unknown) => {
+      if (err instanceof ApiError && err.status === 401) clearCachedSession();
+      throw err;
+    })
+    .finally(() => {
+      refreshInFlight = null;
+    });
+  return refreshInFlight;
+}
+
+async function request<T>(
+  path: string,
+  init: RequestInit = {},
+  auth = false,
+  retried = false,
+): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set('Content-Type', 'application/json');
   if (auth) {
@@ -75,6 +97,13 @@ async function request<T>(path: string, init: RequestInit = {}, auth = false): P
   const body = (await res.json().catch(() => null)) as
     T | { error?: { message?: string; details?: string[] } } | null;
   if (!res.ok) {
+    // Access token expired mid-session (e.g. POS offline-catalog refresh):
+    // rotate via refresh cookie once and retry once instead of surfacing
+    // a transient "Unauthorized".
+    if (auth && !retried && res.status === 401 && !path.startsWith('/auth/')) {
+      await refreshOnce();
+      return request<T>(path, init, auth, true);
+    }
     const err = (body as { error?: { message?: string; details?: string[] } } | null)?.error;
     throw new ApiError(
       err?.details?.join(', ') || err?.message || `Request failed (${res.status})`,
@@ -178,13 +207,7 @@ export const api = {
    * profile is cleared too (outbox untouched); a network failure keeps it
    * for the cached-session fallback.
    */
-  refresh: () =>
-    request<AuthResponse>('/auth/refresh', { method: 'POST', body: '{}' })
-      .then(storeSession)
-      .catch((err: unknown) => {
-        if (err instanceof ApiError && err.status === 401) clearCachedSession();
-        throw err;
-      }),
+  refresh: () => refreshOnce(),
 
   logout: async () => {
     try {
@@ -2908,7 +2931,7 @@ export interface SaleListItem {
   salesperson?: { id: string; name: string; designation: string | null } | null;
   commissionAmount?: string;
   commissionClawedAmount?: string;
-  _count: { items: number };
+  _count?: { items: number };
 }
 
 export interface QuotationItem {
