@@ -85,6 +85,9 @@ export const PERMISSIONS = [
   'service.view',
   'service.manage',
   'service.pay',
+  // Public online catalog order-request inbox.
+  'catalog.view',
+  'catalog.manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -140,6 +143,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'service.view',
     'service.manage',
     'service.pay',
+    'catalog.view',
+    'catalog.manage',
   ],
   CASHIER: [
     'dashboard.view',
@@ -157,6 +162,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'service.view',
     'service.manage',
     'service.pay',
+    'catalog.view',
+    'catalog.manage',
   ],
   INVENTORY_OFFICER: [
     'dashboard.view',
@@ -207,6 +214,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'restaurant.kitchen',
     'restaurant.order',
     'service.view',
+    'catalog.view',
   ],
   VIEWER: [
     'dashboard.view',
@@ -219,6 +227,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'report.view',
     'report.sales.view',
     'service.view',
+    'catalog.view',
   ],
 };
 

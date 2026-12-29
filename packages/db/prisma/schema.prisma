@@ -51,6 +51,11 @@ model Tenant {
   id             String       @id @default(cuid())
   name           String
   slug           String       @unique
+  /// Public online catalog (/shop/[catalogSlug]); auto-generated from the
+  /// business slug at provisioning, editable in Settings. Enabled by
+  /// default; owner can disable (public endpoints then 404).
+  catalogSlug    String?      @unique
+  catalogEnabled Boolean      @default(true)
   shopType       ShopType     @default(GENERAL)
   // Optional FK to the platform BusinessType lookup; shopType enum is kept
   // for backward compatibility with Phase 1 registration/API payloads.
@@ -136,6 +141,8 @@ model Tenant {
   deliveryChallans          DeliveryChallan[]
   deliveryChallanItems      DeliveryChallanItem[]
   serviceJobs               ServiceJob[]
+  orderRequests             OrderRequest[]
+  orderRequestItems         OrderRequestItem[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -488,6 +495,7 @@ model Product {
   restaurantOrderItems RestaurantOrderItem[]
   quotationItems       QuotationItem[]
   challanItems         DeliveryChallanItem[]
+  orderRequestItems    OrderRequestItem[]
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
@@ -2509,4 +2517,54 @@ model ServiceJob {
   @@index([tenantId, technicianId])
   @@index([tenantId, promisedAt])
   @@index([tenantId, deletedAt])
+}
+
+enum OrderRequestStatus {
+  NEW
+  CONTACTED
+  CONVERTED
+  CANCELLED
+}
+
+/// Public catalog order request (lead, NOT a sale): a visitor submits
+/// name/phone + items from /shop/[slug]; prices are re-computed
+/// server-side from retail salePricePoisha at submit time and snapshotted
+/// on the items. Owner follows up (WhatsApp/call) and marks CONVERTED
+/// once a real sale/quotation exists. No stock/money movement.
+model OrderRequest {
+  id           String             @id @default(cuid())
+  tenantId     String
+  number       String
+  status       OrderRequestStatus @default(NEW)
+  customerName String
+  customerPhone String
+  note         String?
+  totalAmount  Decimal            @default(0) @db.Decimal(14, 2)
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  tenant Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  items  OrderRequestItem[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, customerPhone])
+}
+
+model OrderRequestItem {
+  id             String  @id @default(cuid())
+  tenantId       String
+  orderRequestId String
+  productId      String?
+  productName    String
+  unitPrice      Decimal @db.Decimal(14, 2)
+  quantity       Int
+  lineTotal      Decimal @db.Decimal(14, 2)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  orderRequest OrderRequest @relation(fields: [orderRequestId], references: [id], onDelete: Cascade)
+  product      Product?     @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, orderRequestId])
+  @@index([tenantId, productId])
 }

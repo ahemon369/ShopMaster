@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   BUSINESS_CATEGORIES,
   DEFAULT_BUSINESS_SETTINGS,
@@ -8,6 +13,7 @@ import {
   type BusinessSettings,
 } from '@shopmaster/shared';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
+import { isValidCatalogSlug, normalizeCatalogSlug } from '../../common/catalog-slug';
 import { ensureBusinessTypes, provisionBusiness } from '../../common/provisioning';
 import { tenantFeatures } from '../../common/features';
 import { ttlCached } from '../../common/ttl-cache';
@@ -45,6 +51,8 @@ function profileOf(tenant: any) {
     id: tenant.id,
     name: tenant.name,
     slug: tenant.slug,
+    catalogSlug: tenant.catalogSlug ?? tenant.slug,
+    catalogEnabled: tenant.catalogEnabled ?? true,
     status: tenant.status,
     shopType: tenant.shopType,
     businessType: tenant.businessType
@@ -216,10 +224,27 @@ export class BusinessesService {
         }
       : undefined;
 
+    let catalogSlug: string | undefined;
+    if (dto.catalogSlug !== undefined) {
+      catalogSlug = normalizeCatalogSlug(dto.catalogSlug);
+      if (!isValidCatalogSlug(catalogSlug)) {
+        throw new BadRequestException(
+          'catalogSlug must be 3-60 lowercase letters/digits/hyphens and not a reserved word',
+        );
+      }
+      const clash = await this.prisma.db.tenant.findFirst({
+        where: { catalogSlug, id: { not: user.tenantId } },
+        select: { id: true },
+      });
+      if (clash) throw new ConflictException('This catalog link is already taken');
+    }
+
     const tenant = await this.prisma.db.tenant.update({
       where: { id: user.tenantId },
       data: {
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(catalogSlug !== undefined ? { catalogSlug } : {}),
+        ...(dto.catalogEnabled !== undefined ? { catalogEnabled: dto.catalogEnabled } : {}),
         ...(dto.businessTypeCode
           ? {
               businessTypeId,

@@ -90,10 +90,15 @@ export async function provisionBusiness(tx: Tx, input: ProvisionBusinessInput) {
     permissionRows.map((p: { key: string; id: string }) => [p.key, p.id]),
   );
 
+  const slug = slugifyBusiness(input.name);
   const tenant = await tx.tenant.create({
     data: {
       name: input.name.trim(),
-      slug: slugifyBusiness(input.name),
+      slug,
+      // Public catalog link starts as the business slug; owner can
+      // rename/disable it in Settings.
+      catalogSlug: slug,
+      catalogEnabled: true,
       // Legacy enum kept in sync for Phase 1 API compatibility.
       shopType: LEGACY_SHOP_TYPE_BY_CATEGORY[input.businessTypeCode],
       businessTypeId: businessTypeIds.get(input.businessTypeCode),

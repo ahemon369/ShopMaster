@@ -35,6 +35,7 @@ import {
   ScanBarcode,
   ShoppingCart,
   Store,
+  Globe,
   UtensilsCrossed,
   Truck,
   Sun,
@@ -82,6 +83,7 @@ const NAV: NavItem[] = [
   { href: '/app/offers', label: 'Offers', labelKey: 'nav.offers', icon: Megaphone },
   { href: '/app/challans', label: 'Challans', labelKey: 'nav.challans', icon: Truck },
   { href: '/app/service-jobs', label: 'Service jobs', labelKey: 'nav.serviceJobs', icon: Wrench },
+  { href: '/app/order-requests', label: 'Online orders', labelKey: 'nav.orderRequests', icon: Globe },
   { href: '/app/customers', label: 'Customers & baki', labelKey: 'nav.customers', icon: HandCoins },
   {
     href: '/app/due-reminders',

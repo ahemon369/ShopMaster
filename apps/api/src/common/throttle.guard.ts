@@ -11,7 +11,7 @@ import { RateLimitService } from '../modules/auth/rate-limit.service';
  * gateway callbacks) get a much lower ceiling.
  */
 const EXPENSIVE =
-  /\/(export|import|reports\/|pos\/snapshot|notifications\/run-checks|billing\/callbacks)/;
+  /\/(export|import|reports\/|pos\/snapshot|notifications\/run-checks|billing\/callbacks|public\/catalog)/;
 
 @Injectable()
 export class GlobalThrottleGuard implements CanActivate {

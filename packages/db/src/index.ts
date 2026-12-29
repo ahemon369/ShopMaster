@@ -112,6 +112,9 @@ export const TENANT_OWNED_MODELS = [
   'OfferSendLog',
   // Repair / service job cards
   'ServiceJob',
+  // Public online catalog order requests
+  'OrderRequest',
+  'OrderRequestItem',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

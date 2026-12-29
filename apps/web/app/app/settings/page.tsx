@@ -3,6 +3,7 @@
 import { BUSINESS_CATEGORIES, DEFAULT_LOYALTY_CATEGORY_RATES, LOYALTY_CATEGORY_KEYS } from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
+import QRCode from 'react-qr-code';
 import { z } from 'zod';
 import { AppShell } from '@/components/app-shell';
 import { CouponsSettings } from '@/components/coupons-settings';
@@ -42,6 +43,8 @@ const schema = z.object({
   loyaltyCategoryRates: z.record(z.string(), z.coerce.number().min(0).max(1000)),
   loyaltyPointValuePoisha: z.coerce.number().int().min(1).max(100000),
   dailySummaryEmail: z.boolean(),
+  catalogEnabled: z.boolean(),
+  catalogSlug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Slug: lowercase letters/digits/hyphens').min(3).max(60),
   features: z.record(z.string(), z.boolean()),
 });
 
@@ -79,6 +82,8 @@ function toForm(profile: BusinessProfile): FormState {
     loyaltyCategoryRates: { ...DEFAULT_LOYALTY_CATEGORY_RATES, ...(profile.settings.loyaltyCategoryRates ?? {}) },
     loyaltyPointValuePoisha: profile.settings.loyaltyPointValuePoisha ?? 100,
     dailySummaryEmail: profile.settings.dailySummaryEmail ?? true,
+    catalogEnabled: profile.catalogEnabled ?? true,
+    catalogSlug: profile.catalogSlug ?? profile.slug,
     features: { ...(profile.features ?? {}) },
   };
 }
@@ -93,6 +98,7 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [summaryMsg, setSummaryMsg] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const sendTestSummary = useMutation({
     mutationFn: api.sendDailySummaryTest,
@@ -133,6 +139,8 @@ export default function SettingsPage() {
         logoUrl: input.logoUrl ?? '',
         phone: input.phone || undefined,
         email: input.email || undefined,
+        catalogSlug: input.catalogSlug,
+        catalogEnabled: input.catalogEnabled,
         addressLine: input.addressLine,
         city: input.city,
         district: input.district,
@@ -441,6 +449,67 @@ export default function SettingsPage() {
                 <p className="text-sm text-muted-foreground">{t('settings.cashOpeningDesc')}</p>
               </div>
               <p className="text-sm text-muted-foreground">{t('settings.currency')}</p>
+            </div>
+
+            <div className="space-y-3 border-t pt-6">
+              <h2 className="font-medium">{t('catalog.title')}</h2>
+              <p className="text-sm text-muted-foreground">{t('catalog.subtitle')}</p>
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={form.catalogEnabled}
+                  onChange={(e) => update('catalogEnabled', e.target.checked)}
+                />
+                {t('catalog.enabled')}
+              </label>
+              <div className="grid items-start gap-4 sm:grid-cols-[1fr_auto]">
+                <div className="space-y-2">
+                  <Label htmlFor="catalogSlug">{t('catalog.slug')}</Label>
+                  <Input
+                    id="catalogSlug"
+                    value={form.catalogSlug}
+                    onChange={(e) =>
+                      update('catalogSlug', e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))
+                    }
+                  />
+                  <p className="text-sm text-muted-foreground">{t('catalog.slugHint')}</p>
+                  <p className="break-all text-sm">
+                    {typeof window !== 'undefined'
+                      ? `${window.location.origin}/shop/${form.catalogSlug}`
+                      : `/shop/${form.catalogSlug}`}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(
+                          `${window.location.origin}/shop/${form.catalogSlug}`,
+                        );
+                        setCopied(true);
+                      }}
+                    >
+                      {copied ? t('catalog.copied') : t('catalog.copyLink')}
+                    </Button>
+                    <Button type="button" variant="outline" size="sm" asChild>
+                      <a href={`/shop/${form.catalogSlug}`} target="_blank" rel="noreferrer">
+                        {t('catalog.open')}
+                      </a>
+                    </Button>
+                  </div>
+                </div>
+                <div className="rounded-lg border bg-white p-2">
+                  <QRCode
+                    value={
+                      typeof window !== 'undefined'
+                        ? `${window.location.origin}/shop/${form.catalogSlug}`
+                        : `/shop/${form.catalogSlug}`
+                    }
+                    size={112}
+                  />
+                </div>
+              </div>
             </div>
 
             <div className="space-y-3 border-t pt-6">

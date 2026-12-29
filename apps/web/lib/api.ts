@@ -685,6 +685,37 @@ export const api = {
   deleteServiceJob: (id: string) =>
     request<{ ok: true }>(`/service-jobs/${id}`, { method: 'DELETE' }, true),
 
+  publicCatalog: (slug: string) =>
+    request<PublicCatalog>(`/public/catalog/${encodeURIComponent(slug)}`, { method: 'GET' }),
+  createOrderRequest: (
+    slug: string,
+    input: {
+      customerName: string;
+      customerPhone: string;
+      note?: string;
+      items: { productId: string; quantity: number }[];
+    },
+  ) =>
+    request<OrderRequest>(`/public/catalog/${encodeURIComponent(slug)}/order-requests`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  orderRequests: (params: { status?: string; search?: string } = {}) => {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<{ items: OrderRequest[]; total: number; newCount: number }>(
+      `/order-requests?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  setOrderRequestStatus: (id: string, status: string) =>
+    request<OrderRequest>(
+      `/order-requests/${id}/status`,
+      { method: 'PATCH', body: JSON.stringify({ status }) },
+      true,
+    ),
+
   customers: (search?: string, opts?: { groupId?: string; dueOnly?: boolean }) => {
     const qs = new URLSearchParams({ pageSize: '50' });
     if (search) qs.set('search', search);
@@ -1908,6 +1939,8 @@ export interface BusinessProfile {
   id: string;
   name: string;
   slug: string;
+  catalogSlug: string;
+  catalogEnabled: boolean;
   status: string;
   shopType: string;
   businessType: { code: string; name: string } | null;
@@ -1953,7 +1986,55 @@ export interface CreateBusinessInput {
 
 export type UpdateBusinessInput = Partial<
   Omit<CreateBusinessInput, 'branchName' | 'branchAddress' | 'branchPhone'>
->;
+> & { catalogSlug?: string; catalogEnabled?: boolean };
+
+export interface PublicCatalogProduct {
+  id: string;
+  name: string;
+  description: string | null;
+  price: string;
+  imageUrl: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  brandName: string | null;
+  unit: string | null;
+  sellByWeight: boolean;
+  inStock: boolean;
+}
+
+export interface PublicCatalog {
+  shop: {
+    name: string;
+    slug: string;
+    logoUrl: string | null;
+    phone: string | null;
+    addressLine: string | null;
+    city: string | null;
+    district: string | null;
+  };
+  categories: { id: string; name: string }[];
+  products: PublicCatalogProduct[];
+}
+
+export interface OrderRequest {
+  id: string;
+  number: string;
+  status: 'NEW' | 'CONTACTED' | 'CONVERTED' | 'CANCELLED';
+  customerName: string;
+  customerPhone: string;
+  note: string | null;
+  totalAmount: string;
+  createdAt: string;
+  updatedAt: string;
+  items: {
+    id: string;
+    productId: string | null;
+    productName: string;
+    unitPrice: string;
+    quantity: number;
+    lineTotal: string;
+  }[];
+}
 
 export interface Member {
   membershipId: string;

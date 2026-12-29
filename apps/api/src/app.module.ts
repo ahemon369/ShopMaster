@@ -15,6 +15,7 @@ import { MembersModule } from './modules/members/members.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
+import { PublicCatalogModule } from './modules/public-catalog/public-catalog.module';
 import { PurchasesModule } from './modules/purchases/purchases.module';
 import { SalesModule } from './modules/sales/sales.module';
 import { ServiceJobsModule } from './modules/service-jobs/service-jobs.module';
@@ -38,6 +39,7 @@ import { UploadsModule } from './modules/uploads/uploads.module';
     DashboardModule,
     SalesModule,
     ServiceJobsModule,
+    PublicCatalogModule,
     PurchasesModule,
     AccountingModule,
     EmployeesModule,

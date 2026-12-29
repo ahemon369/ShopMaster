@@ -224,6 +224,21 @@ export class CreateBusinessDto extends BusinessProfileFields {
 }
 
 export class UpdateBusinessDto extends BusinessProfileFields {
+  @ApiPropertyOptional({ example: 'rahim-store', description: 'Public catalog slug (/shop/<slug>)' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, {
+    message: 'catalogSlug must be lowercase letters/digits separated by single hyphens',
+  })
+  @MinLength(3)
+  @MaxLength(60)
+  catalogSlug?: string;
+
+  @ApiPropertyOptional({ example: true, description: 'Public online catalog on/off' })
+  @IsOptional()
+  @IsBoolean()
+  catalogEnabled?: boolean;
+
   @ApiPropertyOptional({ example: 'Rahim General Store' })
   @IsOptional()
   @IsString()
