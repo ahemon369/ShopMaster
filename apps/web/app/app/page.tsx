@@ -1,5 +1,6 @@
 'use client';
 
+import { formatBDT } from '@shopmaster/shared';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -246,6 +247,12 @@ export default function DashboardPage() {
     enabled: ready,
   });
   const expiryUrgent = (expiry.data?.items ?? []).filter((i) => i.daysLeft <= 30);
+
+  const insights = useQuery({
+    queryKey: ['dashboard', 'inventory-insights', tenantId, branchId ?? 'all'],
+    queryFn: () => api.inventoryInsights({ branchId: branchId ?? undefined }),
+    enabled: ready,
+  });
 
   const supplierDue = useQuery({
     queryKey: ['dashboard', 'supplier-due', tenantId],
@@ -636,6 +643,67 @@ export default function DashboardPage() {
                   {item.daysLeft < 0
                     ? t('expiry.expiredBadge')
                     : `${item.daysLeft} ${t('expiry.daysSuffix')}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Widget>
+
+        <Widget
+          title={t('dash.insights')}
+          subtitle={
+            insights.data
+              ? `${formatBDT(insights.data.summary.deadStockValuePoisha)} · ${insights.data.summary.reorderCount} ${t('dash.toReorder')}`
+              : undefined
+          }
+          query={insights}
+          empty={
+            (insights.data?.summary.deadSkus ?? 0) === 0 &&
+            (insights.data?.summary.reorderCount ?? 0) === 0
+          }
+          emptyMessage={t('dash.insightsEmpty')}
+          action={
+            <Link
+              href="/app/inventory-insights"
+              className="text-xs font-medium text-primary hover:underline"
+            >
+              {t('dash.viewInsights')}
+            </Link>
+          }
+        >
+          <ul className="divide-y">
+            {(insights.data?.reorder ?? []).slice(0, 3).map((item) => (
+              <li
+                key={`reorder-${item.productId}|${item.variantId ?? ''}`}
+                className="flex items-center gap-3 py-2.5 text-sm"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" aria-hidden />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{item.productName}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {item.stock} · {item.daysOfStockLeft ?? '—'} {t('expiry.daysSuffix')}
+                  </span>
+                </span>
+                <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+                  +{item.suggestedQty}
+                </span>
+              </li>
+            ))}
+            {(insights.data?.deadStock ?? []).slice(0, 2).map((item) => (
+              <li
+                key={`dead-${item.productId}|${item.variantId ?? ''}`}
+                className="flex items-center gap-3 py-2.5 text-sm"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{item.productName}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {t('dash.deadStock')} · {item.daysSinceLastSale ?? item.ageDays}{' '}
+                    {t('expiry.daysSuffix')}
+                  </span>
+                </span>
+                <span className="rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-700 dark:bg-red-950 dark:text-red-300">
+                  {formatBDT(item.deadValuePoisha)}
                 </span>
               </li>
             ))}

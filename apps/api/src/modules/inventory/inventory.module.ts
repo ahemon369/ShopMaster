@@ -30,6 +30,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -51,7 +52,8 @@ import { applyStockDelta, type StockLocation } from '../../common/stock-ledger';
 import { deductBatchesFefo, receiveBatch, receiveSerials } from '../../common/specialized-stock';
 import { mergedBusinessSettings } from '../../common/business-settings';
 import { assertPlanLimit } from '../../common/plan-limits';
-import { createNotification, dhakaDateOf } from '@shopmaster/db';
+import { createNotification, dhakaDateOf, Prisma } from '@shopmaster/db';
+import { computeInventoryInsight } from '@shopmaster/shared';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -140,11 +142,23 @@ export class StockInOutDto {
   referenceId?: string;
 
   @ApiPropertyOptional({ description: 'Phase 11 pharmacy batch number (stock-in)' })
-  @IsOptional() @IsString() @MaxLength(80) batchNo?: string;
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  batchNo?: string;
   @ApiPropertyOptional({ description: 'Phase 11 batch expiry ISO date' })
-  @IsOptional() @IsString() expiryDate?: string;
-  @ApiPropertyOptional({ type: [String], description: 'Phase 11 serial/IMEI list (stock-in, serial-tracked)' })
-  @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) serialNos?: string[];
+  @IsOptional()
+  @IsString()
+  expiryDate?: string;
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Phase 11 serial/IMEI list (stock-in, serial-tracked)',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  serialNos?: string[];
 }
 
 export class WarehouseStockInOutDto {
@@ -186,11 +200,23 @@ export class WarehouseStockInOutDto {
   referenceId?: string;
 
   @ApiPropertyOptional({ description: 'Phase 11 pharmacy batch number (stock-in)' })
-  @IsOptional() @IsString() @MaxLength(80) batchNo?: string;
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  batchNo?: string;
   @ApiPropertyOptional({ description: 'Phase 11 batch expiry ISO date' })
-  @IsOptional() @IsString() expiryDate?: string;
-  @ApiPropertyOptional({ type: [String], description: 'Phase 11 serial/IMEI list (stock-in, serial-tracked)' })
-  @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) serialNos?: string[];
+  @IsOptional()
+  @IsString()
+  expiryDate?: string;
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Phase 11 serial/IMEI list (stock-in, serial-tracked)',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  serialNos?: string[];
 }
 
 export class CreateWarehouseDto {
@@ -312,9 +338,58 @@ export class InventoryQueryDto {
 
 export class ExpiryQueryDto {
   @ApiPropertyOptional({ description: 'Omit for all allowed branches + warehouses' })
-  @IsOptional() @IsString() branchId?: string;
+  @IsOptional()
+  @IsString()
+  branchId?: string;
   @ApiPropertyOptional({ enum: ['expired', '7', '30', '90', 'all'], default: '90' })
-  @IsOptional() @IsEnum(['expired', '7', '30', '90', 'all']) bucket?: string;
+  @IsOptional()
+  @IsEnum(['expired', '7', '30', '90', 'all'])
+  bucket?: string;
+}
+
+export class InsightsQueryDto {
+  @ApiPropertyOptional({ description: 'Omit for all allowed branches combined' })
+  @IsOptional()
+  @IsString()
+  branchId?: string;
+  @ApiPropertyOptional({
+    enum: [30, 60, 90],
+    default: 60,
+    description: 'Dead-stock window (days without a sale)',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @IsIn([30, 60, 90])
+  deadDays = 60;
+  @ApiPropertyOptional({ default: 7, description: 'Supplier lead time in days' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(60)
+  leadDays = 7;
+  @ApiPropertyOptional({ default: 3, description: 'Safety-stock days added to lead time' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(30)
+  safetyDays = 3;
+  @ApiPropertyOptional({ default: 14, description: 'Order up to this many days of velocity' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(90)
+  coverDays = 14;
+}
+
+export class InsightsExportQueryDto extends InsightsQueryDto {
+  @ApiPropertyOptional({ enum: ['dead', 'reorder'], default: 'dead' })
+  @IsOptional()
+  @IsEnum(['dead', 'reorder'])
+  type?: 'dead' | 'reorder';
 }
 
 export class WarehouseInventoryQueryDto {
@@ -766,7 +841,7 @@ export class InventoryService {
     return { branch, items };
   }
 
-/** Expiry alerts: batches with stock + expiryDate, Dhaka days-left buckets. */
+  /** Expiry alerts: batches with stock + expiryDate, Dhaka days-left buckets. */
   async expiryAlerts(user: AuthenticatedUser, query: ExpiryQueryDto) {
     const allowed = await this.branchAccess.allowedBranchIds(user);
     let branchFilter: Record<string, unknown> = {};
@@ -786,7 +861,9 @@ export class InventoryService {
       orderBy: [{ expiryDate: 'asc' }, { receivedAt: 'asc' }],
       take: 1000,
       include: {
-        product: { select: { id: true, name: true, sku: true, barcode: true, costPricePoisha: true } },
+        product: {
+          select: { id: true, name: true, sku: true, barcode: true, costPricePoisha: true },
+        },
         variant: { select: { id: true, name: true } },
         branch: { select: { id: true, name: true } },
         warehouse: { select: { id: true, name: true } },
@@ -796,21 +873,43 @@ export class InventoryService {
     const rows = batches.map((b: any) => {
       const expiry = dhakaDateOf(b.expiryDate);
       const daysLeft = Math.round((Date.parse(`${expiry}T00:00:00Z`) - todayMs) / 86400000);
-      const unitCostPoisha = b.costPrice != null ? Math.round(Number(b.costPrice) * 100) : b.product.costPricePoisha;
+      const unitCostPoisha =
+        b.costPrice != null ? Math.round(Number(b.costPrice) * 100) : b.product.costPricePoisha;
       return {
-        id: b.id, productId: b.productId, productName: b.product.name,
-        sku: b.product.sku, barcode: b.product.barcode,
-        variantName: b.variant?.name ?? null, batchNo: b.batchNo,
-        branchId: b.branchId, branchName: b.branch?.name ?? null,
+        id: b.id,
+        productId: b.productId,
+        productName: b.product.name,
+        sku: b.product.sku,
+        barcode: b.product.barcode,
+        variantName: b.variant?.name ?? null,
+        batchNo: b.batchNo,
+        branchId: b.branchId,
+        branchName: b.branch?.name ?? null,
         warehouseName: b.warehouse?.name ?? null,
-        quantity: b.quantity, expiryDate: expiry, daysLeft,
-        unitCostPoisha, valueAtCostPoisha: unitCostPoisha * b.quantity,
-        bucket: daysLeft < 0 ? 'expired' : daysLeft <= 7 ? '7' : daysLeft <= 30 ? '30' : daysLeft <= 90 ? '90' : 'later',
+        quantity: b.quantity,
+        expiryDate: expiry,
+        daysLeft,
+        unitCostPoisha,
+        valueAtCostPoisha: unitCostPoisha * b.quantity,
+        bucket:
+          daysLeft < 0
+            ? 'expired'
+            : daysLeft <= 7
+              ? '7'
+              : daysLeft <= 30
+                ? '30'
+                : daysLeft <= 90
+                  ? '90'
+                  : 'later',
       };
     });
     const agg = (pred: (r: any) => boolean) => {
       const rs = rows.filter(pred);
-      return { batches: rs.length, units: rs.reduce((a, r) => a + r.quantity, 0), valueAtCostPoisha: rs.reduce((a, r) => a + r.valueAtCostPoisha, 0) };
+      return {
+        batches: rs.length,
+        units: rs.reduce((a, r) => a + r.quantity, 0),
+        valueAtCostPoisha: rs.reduce((a, r) => a + r.valueAtCostPoisha, 0),
+      };
     };
     const summary = {
       expired: agg((r) => r.daysLeft < 0),
@@ -822,12 +921,341 @@ export class InventoryService {
     const bucket = query.bucket ?? '90';
     // 90-day view includes expired first (most urgent); 7/30 upcoming only.
     const items = rows.filter((r) =>
-      bucket === 'all' ? true
-      : bucket === 'expired' ? r.daysLeft < 0
-      : bucket === '90' ? r.daysLeft <= 90
-      : r.daysLeft >= 0 && r.daysLeft <= Number(bucket),
+      bucket === 'all'
+        ? true
+        : bucket === 'expired'
+          ? r.daysLeft < 0
+          : bucket === '90'
+            ? r.daysLeft <= 90
+            : r.daysLeft >= 0 && r.daysLeft <= Number(bucket),
     );
     return { bucket, today: dhakaDateOf(new Date()), summary, count: items.length, items };
+  }
+
+  /**
+   * Dead stock + reorder suggestions (Step 4). Real aggregates only:
+   * branch stock summed over the scoped branches, net units sold in the
+   * last 30 days and last-sale date per product+variant from completed
+   * sales (CANCELLED/DRAFT excluded, returns subtracted), latest known
+   * supplier per product+variant from non-cancelled purchases.
+   * Warehouse stock is intentionally excluded — sales happen at branches,
+   * so velocity/days-left would be inflated by warehouse units.
+   */
+  async insights(user: AuthenticatedUser, query: InsightsQueryDto) {
+    const db = this.tenant(user);
+    const allowed = await this.branchAccess.allowedBranchIds(user);
+    let branchId: string | null = null;
+    let branchIds: string[];
+    if (query.branchId) {
+      branchId = (await this.resolveBranch(user, query.branchId)).id;
+      branchIds = [branchId];
+    } else {
+      const branches = await db.branch.findMany({
+        where: {
+          deletedAt: null,
+          isActive: true,
+          ...(allowed !== null ? { id: { in: allowed } } : {}),
+        },
+        orderBy: [{ isMain: 'desc' }, { name: 'asc' }],
+        select: { id: true, isMain: true },
+      });
+      branchIds = branches.map((b) => b.id);
+    }
+    const mainBranch = await db.branch.findFirst({
+      where: {
+        deletedAt: null,
+        ...(allowed !== null ? { id: { in: allowed } } : {}),
+      },
+      orderBy: [{ isMain: 'desc' }, { name: 'asc' }],
+      select: { id: true, name: true },
+    });
+    const params = {
+      deadDays: query.deadDays,
+      leadDays: query.leadDays,
+      safetyDays: query.safetyDays,
+      coverDays: query.coverDays,
+    };
+    const today = dhakaDateOf(new Date());
+    const empty = {
+      branchId,
+      mainBranchId: mainBranch?.id ?? null,
+      mainBranchName: mainBranch?.name ?? null,
+      today,
+      params,
+      summary: {
+        deadStockValuePoisha: 0,
+        deadSkus: 0,
+        deadUnits: 0,
+        reorderCount: 0,
+        estimatedReorderCostPoisha: 0,
+      },
+      deadStock: [] as Record<string, unknown>[],
+      reorder: [] as Record<string, unknown>[],
+      fastMovers: [] as Record<string, unknown>[],
+    };
+    if (branchIds.length === 0) return empty;
+
+    const cutoff30 = new Date(Date.now() - 30 * 86400000);
+    const branchList = Prisma.join(branchIds);
+    const [products, stockGroups, saleGroups, supplierRows] = await Promise.all([
+      db.product.findMany({
+        where: { isActive: true, deletedAt: null, trackStock: true },
+        orderBy: { name: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          sku: true,
+          barcode: true,
+          reorderLevel: true,
+          costPricePoisha: true,
+          salePricePoisha: true,
+          createdAt: true,
+          category: { select: { id: true, name: true } },
+          unit: { select: { shortCode: true } },
+          variants: {
+            where: { isActive: true, deletedAt: null },
+            orderBy: { name: 'asc' },
+            select: {
+              id: true,
+              name: true,
+              sku: true,
+              reorderLevel: true,
+              costPricePoisha: true,
+              salePricePoisha: true,
+              costPrice: true,
+              salePrice: true,
+            },
+          },
+        },
+      }),
+      db.branchStock.groupBy({
+        by: ['productId', 'variantId'],
+        where: { branchId: { in: branchIds } },
+        _sum: { quantity: true },
+      }),
+      this.prisma.db.$queryRaw<
+        {
+          productId: string;
+          variantId: string | null;
+          sold30: number;
+          lastSoldAt: Date | null;
+        }[]
+      >`
+        SELECT si."productId" AS "productId", si."variantId" AS "variantId",
+               COALESCE(SUM(CASE WHEN s."soldAt" >= ${cutoff30}
+                    THEN si."quantity" - si."returnedQuantity" ELSE 0 END), 0)::int AS "sold30",
+               MAX(s."soldAt") AS "lastSoldAt"
+        FROM "SaleItem" si
+        JOIN "Sale" s ON s."id" = si."saleId"
+        WHERE si."tenantId" = ${user.tenantId} AND s."tenantId" = ${user.tenantId}
+          AND s."branchId" IN (${branchList})
+          AND s."status" IN ('COMPLETED', 'PARTIALLY_RETURNED', 'RETURNED')
+          AND s."deletedAt" IS NULL
+        GROUP BY si."productId", si."variantId"`,
+      this.prisma.db.$queryRaw<
+        {
+          productId: string;
+          variantId: string | null;
+          supplierId: string;
+          supplierName: string;
+          unitCost: string;
+        }[]
+      >`
+        SELECT DISTINCT ON (pi."productId", pi."variantId")
+               pi."productId" AS "productId", pi."variantId" AS "variantId",
+               pu."supplierId" AS "supplierId", sup."name" AS "supplierName",
+               pi."unitCost"::text AS "unitCost"
+        FROM "PurchaseItem" pi
+        JOIN "Purchase" pu ON pu."id" = pi."purchaseId"
+        JOIN "Supplier" sup ON sup."id" = pu."supplierId"
+        WHERE pi."tenantId" = ${user.tenantId} AND pu."tenantId" = ${user.tenantId}
+          AND pu."supplierId" IS NOT NULL AND pu."status" <> 'CANCELLED'
+          AND pu."deletedAt" IS NULL
+        ORDER BY pi."productId", pi."variantId", pu."purchasedAt" DESC, pu."createdAt" DESC`,
+    ]);
+
+    const key = (productId: string, variantId: string | null) => `${productId}|${variantId ?? ''}`;
+    const stockByKey = new Map(
+      stockGroups.map((g) => [key(g.productId, g.variantId), g._sum.quantity ?? 0]),
+    );
+    const saleByKey = new Map(saleGroups.map((g) => [key(g.productId, g.variantId), g]));
+    const supplierByKey = new Map(supplierRows.map((r) => [key(r.productId, r.variantId), r]));
+    const todayMs = Date.parse(`${today}T00:00:00Z`);
+    const daysSince = (d: Date) =>
+      Math.max(0, Math.round((todayMs - Date.parse(`${dhakaDateOf(d)}T00:00:00Z`)) / 86400000));
+
+    type Row = Record<string, unknown> & {
+      stock: number;
+      velocityPerDay: number;
+      daysOfStockLeft: number | null;
+      needsReorder: boolean;
+      dead: boolean;
+      deadValuePoisha: number;
+      estimatedReorderCostPoisha: number;
+    };
+    const rows: Row[] = [];
+    for (const p of products) {
+      const identities = [
+        {
+          variantId: null as string | null,
+          variantName: null as string | null,
+          sku: p.sku,
+          reorderLevel: p.reorderLevel,
+          costPricePoisha: p.costPricePoisha,
+          salePricePoisha: p.salePricePoisha,
+        },
+        ...p.variants.map((v) => ({
+          variantId: v.id as string | null,
+          variantName: v.name as string | null,
+          sku: v.sku ?? p.sku,
+          reorderLevel: v.reorderLevel,
+          costPricePoisha: poishaOr(v.costPricePoisha, v.costPrice) ?? p.costPricePoisha,
+          salePricePoisha: poishaOr(v.salePricePoisha, v.salePrice) ?? p.salePricePoisha,
+        })),
+      ];
+      for (const idn of identities) {
+        const k = key(p.id, idn.variantId);
+        const stock = stockByKey.get(k) ?? 0;
+        const sale = saleByKey.get(k);
+        const soldLast30Days = Math.max(0, sale?.sold30 ?? 0);
+        // Skip identities with nothing to say (no stock, no recent sales,
+        // never sold recently) — keeps variant base rows out of the lists.
+        if (stock <= 0 && soldLast30Days === 0) continue;
+        const supplier = supplierByKey.get(k) ?? supplierByKey.get(key(p.id, null));
+        const lastUnitCostPoisha = supplier ? Math.round(Number(supplier.unitCost) * 100) : null;
+        const unitCostPoisha = lastUnitCostPoisha ?? idn.costPricePoisha;
+        const daysSinceLastSale = sale?.lastSoldAt ? daysSince(sale.lastSoldAt) : null;
+        const ageDays = daysSince(p.createdAt);
+        const insight = computeInventoryInsight(
+          {
+            stock,
+            soldLast30Days,
+            daysSinceLastSale,
+            ageDays,
+            reorderLevel: idn.reorderLevel,
+            unitCostPoisha,
+          },
+          params,
+        );
+        rows.push({
+          productId: p.id,
+          variantId: idn.variantId,
+          productName: p.name,
+          variantName: idn.variantName,
+          sku: idn.sku,
+          barcode: p.barcode,
+          categoryName: p.category?.name ?? null,
+          unitShortCode: p.unit.shortCode,
+          stock,
+          reorderLevel: idn.reorderLevel,
+          costPricePoisha: idn.costPricePoisha,
+          salePricePoisha: idn.salePricePoisha,
+          soldLast30Days,
+          lastSaleDate: sale?.lastSoldAt ? dhakaDateOf(sale.lastSoldAt) : null,
+          daysSinceLastSale,
+          ageDays,
+          supplierId: supplier?.supplierId ?? null,
+          supplierName: supplier?.supplierName ?? null,
+          lastUnitCostPoisha,
+          ...insight,
+        });
+      }
+    }
+
+    const allDead = rows.filter((r) => r.dead);
+    const allReorder = rows.filter((r) => r.needsReorder);
+    const deadStock = [...allDead]
+      .sort((a, b) => b.deadValuePoisha - a.deadValuePoisha)
+      .slice(0, 200);
+    const reorder = [...allReorder]
+      .sort(
+        (a, b) =>
+          (a.daysOfStockLeft ?? 9999) - (b.daysOfStockLeft ?? 9999) ||
+          b.velocityPerDay - a.velocityPerDay,
+      )
+      .slice(0, 200);
+    const fastMovers = rows
+      .filter((r) => r.velocityPerDay > 0)
+      .sort((a, b) => b.velocityPerDay - a.velocityPerDay)
+      .slice(0, 20);
+    return {
+      ...empty,
+      summary: {
+        deadStockValuePoisha: allDead.reduce((a, r) => a + r.deadValuePoisha, 0),
+        deadSkus: allDead.length,
+        deadUnits: allDead.reduce((a, r) => a + r.stock, 0),
+        reorderCount: allReorder.length,
+        estimatedReorderCostPoisha: allReorder.reduce(
+          (a, r) => a + r.estimatedReorderCostPoisha,
+          0,
+        ),
+      },
+      deadStock,
+      reorder,
+      fastMovers,
+    };
+  }
+
+  async insightsCsv(user: AuthenticatedUser, query: InsightsExportQueryDto): Promise<string> {
+    const data = await this.insights(user, query);
+    if ((query.type ?? 'dead') === 'reorder') {
+      return toCsv(
+        [
+          'productName',
+          'variantName',
+          'sku',
+          'category',
+          'stock',
+          'soldLast30Days',
+          'velocityPerDay',
+          'daysOfStockLeft',
+          'reorderPoint',
+          'suggestedQty',
+          'supplier',
+          'estimatedCost',
+        ],
+        data.reorder.map((r) => [
+          r.productName,
+          r.variantName ?? '',
+          r.sku ?? '',
+          r.categoryName ?? '',
+          r.stock,
+          r.soldLast30Days,
+          r.velocityPerDay,
+          r.daysOfStockLeft ?? '',
+          r.reorderPoint,
+          r.suggestedQty,
+          r.supplierName ?? '',
+          takaOf(r.estimatedReorderCostPoisha as number),
+        ]),
+      );
+    }
+    return toCsv(
+      [
+        'productName',
+        'variantName',
+        'sku',
+        'category',
+        'stock',
+        'lastSaleDate',
+        'daysSinceLastSale',
+        'ageDays',
+        'valueAtCost',
+        'suggestion',
+      ],
+      data.deadStock.map((r) => [
+        r.productName,
+        r.variantName ?? '',
+        r.sku ?? '',
+        r.categoryName ?? '',
+        r.stock,
+        r.lastSaleDate ?? '',
+        r.daysSinceLastSale ?? '',
+        r.ageDays,
+        takaOf(r.deadValuePoisha as number),
+        r.suggestion ?? '',
+      ]),
+    );
   }
 
   async warehouseStock(user: AuthenticatedUser, query: WarehouseInventoryQueryDto) {
@@ -1748,11 +2176,42 @@ export class InventoryController {
     return this.inventory.lowStock(user, query);
   }
 
-@Get('expiry')
+  @Get('expiry')
   @RequirePermissions('inventory.view')
-  @ApiOperation({ summary: 'Expiry alerts: batches by expired/7/30/90-day bucket with value at cost' })
+  @ApiOperation({
+    summary: 'Expiry alerts: batches by expired/7/30/90-day bucket with value at cost',
+  })
   expiryAlerts(@CurrentUser() user: AuthenticatedUser, @Query() query: ExpiryQueryDto) {
     return this.inventory.expiryAlerts(user, query);
+  }
+
+  @Get('insights')
+  @RequirePermissions('inventory.view')
+  @ApiOperation({
+    summary:
+      'Dead stock + reorder suggestions from real stock/sales aggregates (?branchId=&deadDays=30|60|90&leadDays=&safetyDays=&coverDays=)',
+  })
+  insights(@CurrentUser() user: AuthenticatedUser, @Query() query: InsightsQueryDto) {
+    return this.inventory.insights(user, query);
+  }
+
+  @Get('insights/export.csv')
+  @RequirePermissions('inventory.view')
+  @ApiOperation({ summary: 'Export dead-stock or reorder list as CSV (?type=dead|reorder)' })
+  async insightsCsv(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: InsightsExportQueryDto,
+    @Res() res: Response,
+  ) {
+    const csv = await this.inventory.insightsCsv(user, query);
+    res
+      .status(200)
+      .setHeader('Content-Type', 'text/csv; charset=utf-8')
+      .setHeader(
+        'Content-Disposition',
+        `attachment; filename="inventory-insights-${query.type ?? 'dead'}.csv"`,
+      )
+      .send(csv);
   }
 
   @Get('warehouse')

@@ -124,6 +124,12 @@ const NAV: NavItem[] = [
   { href: '/app/products', label: 'Products', labelKey: 'nav.products', icon: Package },
   { href: '/app/inventory', label: 'Inventory', labelKey: 'nav.inventory', icon: Warehouse },
   { href: '/app/expiry', label: 'Expiry alerts', labelKey: 'nav.expiry', icon: CalendarClock },
+  {
+    href: '/app/inventory-insights',
+    label: 'Dead stock & reorder',
+    labelKey: 'nav.insights',
+    icon: ChartColumn,
+  },
   { href: '/app/categories', label: 'Categories', labelKey: 'nav.categories', icon: FolderTree },
   {
     href: '/app/restaurant',

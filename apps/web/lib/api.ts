@@ -355,6 +355,46 @@ export const api = {
     const suffix = qs.toString() ? `?${qs}` : '';
     return request<ExpiryAlertsResponse>(`/inventory/expiry${suffix}`, { method: 'GET' }, true);
   },
+  inventoryInsights: (
+    params: {
+      branchId?: string;
+      deadDays?: number;
+      leadDays?: number;
+      safetyDays?: number;
+      coverDays?: number;
+    } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.branchId) qs.set('branchId', params.branchId);
+    if (params.deadDays) qs.set('deadDays', String(params.deadDays));
+    if (params.leadDays) qs.set('leadDays', String(params.leadDays));
+    if (params.safetyDays !== undefined) qs.set('safetyDays', String(params.safetyDays));
+    if (params.coverDays) qs.set('coverDays', String(params.coverDays));
+    const suffix = qs.toString() ? `?${qs}` : '';
+    return request<InventoryInsightsResponse>(
+      `/inventory/insights${suffix}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  exportInsightsCsv: (
+    type: 'dead' | 'reorder',
+    params: {
+      branchId?: string;
+      deadDays?: number;
+      leadDays?: number;
+      safetyDays?: number;
+      coverDays?: number;
+    } = {},
+  ) => {
+    const qs = new URLSearchParams({ type });
+    if (params.branchId) qs.set('branchId', params.branchId);
+    if (params.deadDays) qs.set('deadDays', String(params.deadDays));
+    if (params.leadDays) qs.set('leadDays', String(params.leadDays));
+    if (params.safetyDays !== undefined) qs.set('safetyDays', String(params.safetyDays));
+    if (params.coverDays) qs.set('coverDays', String(params.coverDays));
+    return downloadCsv(`/inventory/insights/export.csv?${qs}`, `inventory-insights-${type}.csv`);
+  },
   adjustStock: (input: {
     branchId: string;
     productId: string;
@@ -3898,4 +3938,52 @@ export interface ExpiryAlertsResponse {
     within90: ExpiryBucketSummary;
     tracked: ExpiryBucketSummary;
   };
+}
+
+export interface InventoryInsightRow {
+  productId: string;
+  variantId: string | null;
+  productName: string;
+  variantName: string | null;
+  sku: string | null;
+  barcode: string | null;
+  categoryName: string | null;
+  unitShortCode: string;
+  stock: number;
+  reorderLevel: number;
+  costPricePoisha: number;
+  salePricePoisha: number;
+  soldLast30Days: number;
+  lastSaleDate: string | null;
+  daysSinceLastSale: number | null;
+  ageDays: number;
+  supplierId: string | null;
+  supplierName: string | null;
+  lastUnitCostPoisha: number | null;
+  velocityPerDay: number;
+  daysOfStockLeft: number | null;
+  reorderPoint: number;
+  needsReorder: boolean;
+  suggestedQty: number;
+  estimatedReorderCostPoisha: number;
+  dead: boolean;
+  deadValuePoisha: number;
+  suggestion: 'PROMOTE' | 'DISCOUNT' | 'CLEARANCE' | null;
+}
+export interface InventoryInsightsResponse {
+  branchId: string | null;
+  mainBranchId: string | null;
+  mainBranchName: string | null;
+  today: string;
+  params: { deadDays: number; leadDays: number; safetyDays: number; coverDays: number };
+  summary: {
+    deadStockValuePoisha: number;
+    deadSkus: number;
+    deadUnits: number;
+    reorderCount: number;
+    estimatedReorderCostPoisha: number;
+  };
+  deadStock: InventoryInsightRow[];
+  reorder: InventoryInsightRow[];
+  fastMovers: InventoryInsightRow[];
 }
