@@ -9,3 +9,4 @@ export * from './scale-barcode';
 export * from './installment';
 export * from './inventory-insights';
 export * from './commission';
+export * from './voice-search';

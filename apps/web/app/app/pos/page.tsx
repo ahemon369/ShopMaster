@@ -6,6 +6,8 @@ import {
   formatPoints,
   loyaltyRedeem,
   parseScaleBarcode,
+  parseVoiceCommand,
+  rankVoiceMatches,
 } from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -33,6 +35,7 @@ import {
   type ProvisionalReceiptData,
 } from '@/components/offline/provisional-receipt';
 import { SyncPanel } from '@/components/offline/sync-panel';
+import { VoiceSearchButton } from '@/components/voice-search-button';
 import {
   ApiError,
   api,
@@ -189,6 +192,11 @@ export default function PosPage() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [showScanner, setShowScanner] = useState(false);
   const [pendingScan, setPendingScan] = useState<string | null>(null);
+  const [pendingVoice, setPendingVoice] = useState<{
+    query: string;
+    quantity: number;
+    unit: 'pcs' | 'kg' | 'g' | null;
+  } | null>(null);
   const [pendingScaleGrams, setPendingScaleGrams] = useState<number | null>(null);
   const [weightPrompt, setWeightPrompt] = useState<{
     product: PosProduct;
@@ -717,6 +725,86 @@ export default function PosPage() {
     setDebouncedSearch(code);
     setPendingScan(code);
   }
+
+  /** Voice: "দুইটা আইফোন যোগ করো" / "add two iphone" / plain product name. */
+  function handleVoiceTranscript(transcript: string) {
+    const command = parseVoiceCommand(transcript);
+    setError(null);
+    if (command.action === 'clear') {
+      if (cart.length > 0 && window.confirm(t('voice.clearConfirm'))) clearCart();
+      return;
+    }
+    if (!command.query) {
+      setNotice(t('voice.noMatch').replace('{query}', transcript));
+      return;
+    }
+    setNotice(t('voice.heard').replace('{text}', transcript));
+    setSearch(command.query);
+    setDebouncedSearch(command.query);
+    // Plain spoken name only fills/highlights search; explicit add auto-adds
+    // the best match once results for the spoken query land.
+    setPendingVoice(
+      command.action === 'add'
+        ? { query: command.query, quantity: command.quantity, unit: command.unit }
+        : null,
+    );
+  }
+
+  useEffect(() => {
+    if (!pendingVoice) return;
+    const settled =
+      debouncedSearch === pendingVoice.query &&
+      !results.isFetching &&
+      (offlineMode ? Boolean(snapshot) : Boolean(results.data));
+    if (!settled) return;
+    const ranked = rankVoiceMatches(
+      pendingVoice.query,
+      items.map((item) => ({
+        ...item,
+        brand: item.category?.name ?? null,
+      })),
+    );
+    const best = ranked[0];
+    setPendingVoice(null);
+    if (!best) {
+      setNotice(t('voice.noMatch').replace('{query}', pendingVoice.query));
+      return;
+    }
+    if (!best.confident && items.length > 1) {
+      const idx = items.findIndex((i) => i.productId === best.item.productId);
+      if (idx >= 0) setHighlight(idx);
+      setNotice(t('voice.pickMatch').replace('{query}', pendingVoice.query));
+      return;
+    }
+    const product = items.find((i) => i.productId === best.item.productId) ?? best.item;
+    let quantity: number | undefined;
+    if (product.sellByWeight) {
+      quantity =
+        pendingVoice.unit === 'g'
+          ? pendingVoice.quantity / 1000
+          : pendingVoice.unit === 'kg'
+            ? pendingVoice.quantity
+            : undefined; // spoken pieces for a weight product: ask weight
+    } else {
+      quantity =
+        pendingVoice.unit === 'g' || pendingVoice.unit === 'kg' ? 1 : pendingVoice.quantity;
+    }
+    addToCart(product, undefined, quantity);
+    setNotice(
+      t('voice.added')
+        .replace('{name}', product.name)
+        .replace('{qty}', String(quantity ?? pendingVoice.quantity)),
+    );
+    // addToCart is recreated each render; deps below cover the state it reads.
+  }, [
+    pendingVoice,
+    items,
+    debouncedSearch,
+    results.isFetching,
+    results.data,
+    offlineMode,
+    snapshot,
+  ]);
 
   useEffect(() => {
     if (!pendingScan) return;
@@ -1250,6 +1338,7 @@ export default function PosPage() {
                   aria-label="Product search or barcode"
                 />
               </div>
+              <VoiceSearchButton onTranscript={handleVoiceTranscript} className="shrink-0" />
               <Button
                 type="button"
                 variant="outline"
