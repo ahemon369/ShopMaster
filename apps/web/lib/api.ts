@@ -791,6 +791,32 @@ export const api = {
   deleteDelivery: (id: string) =>
     request<{ ok: true }>(`/deliveries/${id}`, { method: 'DELETE' }, true),
 
+  emiPlans: (params: { settlementStatus?: string; branchId?: string; search?: string } = {}) => {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<{ items: EmiPlan[]; total: number }>(
+      `/emi-plans?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  emiSummary: (branchId?: string) =>
+    request<EmiSummary>(
+      `/emi-plans/summary${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  emiPlan: (id: string) => request<EmiPlan>(`/emi-plans/${id}`, { method: 'GET' }, true),
+  emiSettlement: (
+    id: string,
+    input: { action: 'RECEIVED' | 'PENDING'; amount?: number; reference?: string },
+  ) =>
+    request<EmiPlan>(
+      `/emi-plans/${id}/settlement`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
+
   giftCards: (params: { status?: string; branchId?: string; search?: string } = {}) => {
     const qs = new URLSearchParams({ pageSize: '50' });
     for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
@@ -2161,6 +2187,18 @@ export interface BusinessSettings {
   loyaltyCategoryRates?: Record<string, number>;
   /** Owner daily summary email 08:00 Asia/Dhaka (default true). */
   dailySummaryEmail?: boolean;
+  /** Bank/card EMI at POS (Step 10, record-keeping only). */
+  emiEnabled?: boolean;
+  emiMinAmount?: number;
+  emiBanks?: EmiBankConfig[];
+}
+
+export interface EmiBankConfig {
+  name: string;
+  tenures: number[];
+  annualRatePercent: number;
+  processingFeePercent: number;
+  merchantDiscountPercent: number;
 }
 
 export interface BusinessProfile {
@@ -2426,6 +2464,8 @@ export interface CreateSaleInput {
   exchanges?: SaleExchangeInput[];
   /** Home delivery: charge added to total, Delivery created with COD = due. */
   delivery?: SaleDeliveryInput;
+  /** Bank/card EMI portion (record-keeping only; customer required). */
+  emi?: SaleEmiInput;
   idempotencyKey: string;
   note?: string;
 }
@@ -2443,6 +2483,91 @@ export interface SaleDeliveryInput {
   scheduledAt?: string;
   timeSlot?: string;
   note?: string;
+}
+
+export interface SaleEmiInput {
+  bankName: string;
+  tenureMonths: number;
+  amount: number;
+  cardReference?: string;
+  note?: string;
+}
+
+export interface EmiScheduleRow {
+  sequence: number;
+  dueDate: string;
+  amount: string;
+  principal: string;
+  interest: string;
+  fee: string;
+  balanceAfter: string;
+}
+
+export interface EmiPlan {
+  id: string;
+  branchId: string;
+  saleId: string;
+  customerId: string | null;
+  number: string;
+  bankName: string;
+  tenureMonths: number;
+  annualRatePercent: number;
+  processingFeePercent: number;
+  merchantDiscountPercent: number;
+  principalAmount: string;
+  monthlyEmiAmount: string;
+  totalInterestAmount: string;
+  processingFeeAmount: string;
+  totalPayableAmount: string;
+  merchantDiscountAmount: string;
+  settlementExpectedAmount: string;
+  settlementStatus: 'PENDING' | 'RECEIVED' | 'CANCELLED';
+  settlementReceivedAmount: string | null;
+  settlementReference: string | null;
+  settlementReceivedAt: string | null;
+  cardReference: string | null;
+  schedule: EmiScheduleRow[];
+  note: string | null;
+  createdAt: string;
+  branch?: { id: string; name: string; code: string };
+  customer?: { id: string; name: string; phone: string | null } | null;
+  sale?: {
+    id: string;
+    invoiceNo: string;
+    status: string;
+    totalAmount: string;
+    paidAmount: string;
+    dueAmount: string;
+    soldAt: string;
+  };
+  payments?: {
+    id: string;
+    direction: string;
+    method: string;
+    amount: string;
+    reference: string | null;
+    note: string | null;
+    paidAt: string;
+  }[];
+  business?: {
+    id: string;
+    name: string;
+    logoUrl: string | null;
+    phone: string | null;
+    email: string | null;
+    addressLine: string | null;
+    city: string | null;
+    district: string | null;
+  } | null;
+}
+
+export interface EmiSummary {
+  pendingCount: number;
+  pendingSettlement: string;
+  receivedCount: number;
+  receivedSettlement: string;
+  cancelledCount: number;
+  financedTotal: string;
 }
 
 export interface SaleExchangeInput {
@@ -2712,6 +2837,8 @@ export interface SaleDetail {
   giftCardAmount?: string;
   walletAmount?: string;
   deliveryChargeAmount?: string;
+  emiAmount?: string;
+  emiPlan?: EmiPlan | null;
   deliveries?: Delivery[];
   giftCardEntries?: StoredValueEntry[];
   walletEntries?: StoredValueEntry[];

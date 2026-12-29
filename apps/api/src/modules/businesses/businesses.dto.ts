@@ -2,6 +2,8 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BUSINESS_CATEGORY_CODES, type BusinessCategoryCode } from '@shopmaster/shared';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsEmail,
   IsIn,
@@ -31,14 +33,100 @@ export class BusinessFeaturesDto {
 
 /** Category-wise loyalty earn rates: points per ৳1,000 purchase. */
 export class LoyaltyCategoryRatesDto {
-  @ApiPropertyOptional({ example: 10 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) grocery?: number;
-  @ApiPropertyOptional({ example: 2.5 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) mobilePhones?: number;
-  @ApiPropertyOptional({ example: 5 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) electronics?: number;
-  @ApiPropertyOptional({ example: 5 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) pharmacy?: number;
-  @ApiPropertyOptional({ example: 20 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) fashionClothing?: number;
-  @ApiPropertyOptional({ example: 20 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) cosmetics?: number;
-  @ApiPropertyOptional({ example: 10 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) furniture?: number;
-  @ApiPropertyOptional({ example: 10 }) @IsOptional() @IsNumber() @Min(0) @Max(1000) general?: number;
+  @ApiPropertyOptional({ example: 10 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  grocery?: number;
+  @ApiPropertyOptional({ example: 2.5 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  mobilePhones?: number;
+  @ApiPropertyOptional({ example: 5 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  electronics?: number;
+  @ApiPropertyOptional({ example: 5 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  pharmacy?: number;
+  @ApiPropertyOptional({ example: 20 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  fashionClothing?: number;
+  @ApiPropertyOptional({ example: 20 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  cosmetics?: number;
+  @ApiPropertyOptional({ example: 10 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  furniture?: number;
+  @ApiPropertyOptional({ example: 10 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  general?: number;
+}
+
+/**
+ * Bank/card EMI terms for one bank (Step 10, record-keeping only — no
+ * bank API). Tenures are months from the fixed EMI list; rates/fees are
+ * percents. The whole emiBanks list replaces the stored one on save.
+ */
+export class EmiBankDto {
+  @ApiProperty({ example: 'Example Bank' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  name!: string;
+
+  @ApiProperty({ example: [3, 6, 12], description: 'Tenure months, each one of 3/6/9/12/18/24/36' })
+  @IsArray()
+  @ArrayMaxSize(7)
+  @IsIn([3, 6, 9, 12, 18, 24, 36], { each: true })
+  tenures!: number[];
+
+  @ApiPropertyOptional({ example: 15, description: 'Annual reducing-balance rate % (0 = 0% EMI)' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  annualRatePercent?: number;
+
+  @ApiPropertyOptional({
+    example: 1,
+    description: 'Processing fee % of principal (customer pays bank)',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  processingFeePercent?: number;
+
+  @ApiPropertyOptional({
+    example: 2,
+    description: 'Merchant discount % deducted from shop settlement',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  merchantDiscountPercent?: number;
 }
 
 export class BusinessSettingsDto {
@@ -106,7 +194,10 @@ export class BusinessSettingsDto {
   @Type(() => BusinessFeaturesDto)
   features?: BusinessFeaturesDto;
 
-  @ApiPropertyOptional({ example: false, description: 'Phase 11: allow selling expired pharmacy batches' })
+  @ApiPropertyOptional({
+    example: false,
+    description: 'Phase 11: allow selling expired pharmacy batches',
+  })
   @IsOptional()
   @IsBoolean()
   allowExpiredSale?: boolean;
@@ -123,7 +214,10 @@ export class BusinessSettingsDto {
   @Max(1000)
   loyaltyEarnPer100Taka?: number;
 
-  @ApiPropertyOptional({ example: 100, description: 'Poisha value of 1 redeemed point (100 = 1 taka)' })
+  @ApiPropertyOptional({
+    example: 100,
+    description: 'Poisha value of 1 redeemed point (100 = 1 taka)',
+  })
   @IsOptional()
   @IsInt()
   @Min(1)
@@ -143,6 +237,32 @@ export class BusinessSettingsDto {
   @IsOptional()
   @IsBoolean()
   dailySummaryEmail?: boolean;
+
+  @ApiPropertyOptional({ example: true, description: 'Bank/card EMI at POS (record-keeping only)' })
+  @IsOptional()
+  @IsBoolean()
+  emiEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    example: 5000,
+    description: 'Minimum EMI amount in taka (eligibility floor)',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100000000)
+  emiMinAmount?: number;
+
+  @ApiPropertyOptional({
+    type: [EmiBankDto],
+    description: 'Configured EMI banks (replaces stored list)',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @ValidateNested({ each: true })
+  @Type(() => EmiBankDto)
+  emiBanks?: EmiBankDto[];
 }
 
 class BusinessProfileFields {
@@ -224,7 +344,10 @@ export class CreateBusinessDto extends BusinessProfileFields {
 }
 
 export class UpdateBusinessDto extends BusinessProfileFields {
-  @ApiPropertyOptional({ example: 'rahim-store', description: 'Public catalog slug (/shop/<slug>)' })
+  @ApiPropertyOptional({
+    example: 'rahim-store',
+    description: 'Public catalog slug (/shop/<slug>)',
+  })
   @IsOptional()
   @IsString()
   @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, {

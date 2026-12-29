@@ -11,3 +11,4 @@ export * from './inventory-insights';
 export * from './commission';
 export * from './voice-search';
 export * from './facebook-order';
+export * from './emi';

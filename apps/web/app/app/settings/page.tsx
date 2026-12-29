@@ -1,6 +1,11 @@
 'use client';
 
-import { BUSINESS_CATEGORIES, DEFAULT_LOYALTY_CATEGORY_RATES, LOYALTY_CATEGORY_KEYS } from '@shopmaster/shared';
+import {
+  BUSINESS_CATEGORIES,
+  DEFAULT_LOYALTY_CATEGORY_RATES,
+  EMI_TENURES,
+  LOYALTY_CATEGORY_KEYS,
+} from '@shopmaster/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import QRCode from 'react-qr-code';
@@ -10,7 +15,7 @@ import { CouponsSettings } from '@/components/coupons-settings';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { api, type BusinessProfile } from '@/lib/api';
+import { api, type BusinessProfile, type EmiBankConfig } from '@/lib/api';
 import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 
@@ -43,8 +48,23 @@ const schema = z.object({
   loyaltyCategoryRates: z.record(z.string(), z.coerce.number().min(0).max(1000)),
   loyaltyPointValuePoisha: z.coerce.number().int().min(1).max(100000),
   dailySummaryEmail: z.boolean(),
+  emiEnabled: z.boolean(),
+  emiMinAmount: z.coerce.number().min(0).max(100000000),
+  emiBanks: z.array(
+    z.object({
+      name: z.string().min(1).max(80),
+      tenures: z.array(z.number()).min(1),
+      annualRatePercent: z.coerce.number().min(0).max(100),
+      processingFeePercent: z.coerce.number().min(0).max(100),
+      merchantDiscountPercent: z.coerce.number().min(0).max(100),
+    }),
+  ),
   catalogEnabled: z.boolean(),
-  catalogSlug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Slug: lowercase letters/digits/hyphens').min(3).max(60),
+  catalogSlug: z
+    .string()
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Slug: lowercase letters/digits/hyphens')
+    .min(3)
+    .max(60),
   features: z.record(z.string(), z.boolean()),
 });
 
@@ -79,9 +99,15 @@ function toForm(profile: BusinessProfile): FormState {
     cashOpeningBalance: profile.settings.cashOpeningBalance ?? 0,
     allowExpiredSale: profile.settings.allowExpiredSale ?? false,
     loyaltyEnabled: profile.settings.loyaltyEnabled ?? true,
-    loyaltyCategoryRates: { ...DEFAULT_LOYALTY_CATEGORY_RATES, ...(profile.settings.loyaltyCategoryRates ?? {}) },
+    loyaltyCategoryRates: {
+      ...DEFAULT_LOYALTY_CATEGORY_RATES,
+      ...(profile.settings.loyaltyCategoryRates ?? {}),
+    },
     loyaltyPointValuePoisha: profile.settings.loyaltyPointValuePoisha ?? 100,
     dailySummaryEmail: profile.settings.dailySummaryEmail ?? true,
+    emiEnabled: profile.settings.emiEnabled ?? true,
+    emiMinAmount: profile.settings.emiMinAmount ?? 5000,
+    emiBanks: (profile.settings.emiBanks ?? []).map((b) => ({ ...b, tenures: [...b.tenures] })),
     catalogEnabled: profile.catalogEnabled ?? true,
     catalogSlug: profile.catalogSlug ?? profile.slug,
     features: { ...(profile.features ?? {}) },
@@ -159,6 +185,9 @@ export default function SettingsPage() {
           loyaltyCategoryRates: input.loyaltyCategoryRates,
           loyaltyPointValuePoisha: input.loyaltyPointValuePoisha,
           dailySummaryEmail: input.dailySummaryEmail,
+          emiEnabled: input.emiEnabled,
+          emiMinAmount: input.emiMinAmount,
+          emiBanks: input.emiBanks,
           features: overrides,
         },
       });
@@ -510,6 +539,145 @@ export default function SettingsPage() {
                   />
                 </div>
               </div>
+            </div>
+
+            <div className="space-y-3 border-t pt-6">
+              <h2 className="font-medium">{t('settings.emi')}</h2>
+              <p className="text-sm text-muted-foreground">{t('settings.emiHint')}</p>
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  checked={form.emiEnabled}
+                  onChange={(e) => update('emiEnabled', e.target.checked)}
+                />
+                {t('settings.emiEnabled')}
+              </label>
+              <div className="max-w-xs space-y-2">
+                <Label htmlFor="emiMinAmount">{t('settings.emiMinAmount')}</Label>
+                <Input
+                  id="emiMinAmount"
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={form.emiMinAmount}
+                  onChange={(e) => update('emiMinAmount', Number(e.target.value))}
+                />
+              </div>
+              {form.emiBanks.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{t('settings.emiNoBanks')}</p>
+              ) : null}
+              {form.emiBanks.map((bank, index) => {
+                const patchBank = (patch: Partial<EmiBankConfig>) =>
+                  update(
+                    'emiBanks',
+                    form.emiBanks.map((b, i) => (i === index ? { ...b, ...patch } : b)),
+                  );
+                return (
+                  <div key={index} className="space-y-3 rounded-lg border p-3">
+                    <div className="flex flex-wrap items-end gap-2">
+                      <div className="min-w-0 flex-1 basis-48 space-y-1">
+                        <Label>{t('settings.emiBankName')}</Label>
+                        <Input
+                          value={bank.name}
+                          onChange={(e) => patchBank({ name: e.target.value })}
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          update(
+                            'emiBanks',
+                            form.emiBanks.filter((_, i) => i !== index),
+                          )
+                        }
+                      >
+                        {t('settings.emiRemoveBank')}
+                      </Button>
+                    </div>
+                    <div className="space-y-1">
+                      <Label>{t('settings.emiTenures')}</Label>
+                      <div className="flex flex-wrap gap-3">
+                        {EMI_TENURES.map((tenure) => (
+                          <label key={tenure} className="flex items-center gap-1 text-sm">
+                            <input
+                              type="checkbox"
+                              checked={bank.tenures.includes(tenure)}
+                              onChange={(e) =>
+                                patchBank({
+                                  tenures: e.target.checked
+                                    ? [...bank.tenures, tenure].sort((a, b) => a - b)
+                                    : bank.tenures.filter((x) => x !== tenure),
+                                })
+                              }
+                            />
+                            {tenure}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <div className="space-y-1">
+                        <Label>{t('settings.emiRate')}</Label>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="0.01"
+                          value={bank.annualRatePercent}
+                          onChange={(e) => patchBank({ annualRatePercent: Number(e.target.value) })}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label>{t('settings.emiFee')}</Label>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="0.01"
+                          value={bank.processingFeePercent}
+                          onChange={(e) =>
+                            patchBank({ processingFeePercent: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label>{t('settings.emiMdr')}</Label>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="0.01"
+                          value={bank.merchantDiscountPercent}
+                          onChange={(e) =>
+                            patchBank({ merchantDiscountPercent: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  update('emiBanks', [
+                    ...form.emiBanks,
+                    {
+                      name: '',
+                      tenures: [3, 6, 12],
+                      annualRatePercent: 0,
+                      processingFeePercent: 0,
+                      merchantDiscountPercent: 0,
+                    },
+                  ])
+                }
+              >
+                {t('settings.emiAddBank')}
+              </Button>
             </div>
 
             <div className="space-y-3 border-t pt-6">

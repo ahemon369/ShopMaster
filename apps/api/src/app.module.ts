@@ -9,6 +9,7 @@ import { BusinessesModule } from './modules/businesses/businesses.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { DeliveriesModule } from './modules/deliveries/deliveries.module';
+import { EmiModule } from './modules/emi/emi.module';
 import { EmployeesModule } from './modules/employees/employees.module';
 import { FacebookOrdersModule } from './modules/facebook-orders/facebook-orders.module';
 import { GiftCardsModule } from './modules/gift-cards/gift-cards.module';
@@ -46,6 +47,7 @@ import { UploadsModule } from './modules/uploads/uploads.module';
     GiftCardsModule,
     PublicCatalogModule,
     FacebookOrdersModule,
+    EmiModule,
     PurchasesModule,
     AccountingModule,
     EmployeesModule,

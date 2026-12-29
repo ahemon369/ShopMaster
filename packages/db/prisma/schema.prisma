@@ -149,6 +149,7 @@ model Tenant {
   giftCardEntries           GiftCardEntry[]
   walletEntries             WalletEntry[]
   deliveries                Delivery[]
+  emiPlans                  EmiPlan[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -253,6 +254,8 @@ model Membership {
   walletEntriesCreated     WalletEntry[]      @relation("WalletEntryCreatedBy")
   deliveriesCreated        Delivery[]         @relation("DeliveryCreatedBy")
   deliveriesSettled        Delivery[]         @relation("DeliveryCodSettledBy")
+  emiPlansCreated          EmiPlan[]          @relation("EmiPlanCreatedBy")
+  emiPlansSettled          EmiPlan[]          @relation("EmiPlanSettledBy")
   employeeRecord           Employee?
 
   @@unique([tenantId, userId])
@@ -301,6 +304,7 @@ model Branch {
   saleExchanges          SaleExchange[]
   giftCards              GiftCard[]
   deliveries             Delivery[]
+  emiPlans               EmiPlan[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -918,6 +922,7 @@ model Customer {
   walletEntries    WalletEntry[]
   deliveries       Delivery[]
   orderRequests    OrderRequest[]
+  emiPlans         EmiPlan[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -1015,6 +1020,12 @@ model Sale {
   /// commission/loyalty base (taxable). The linked Delivery row carries
   /// the same charge + COD amount (= sale due at creation).
   deliveryChargeAmount       Decimal       @default(0) @db.Decimal(14, 2)
+  /// Bank/card EMI portion of this sale (Step 10): included in
+  /// paidAmount like exchange/stored value; NOT a Payment row (the bank
+  /// owes the shop — settlement is tracked on EmiPlan and recorded as a
+  /// Payment only when the bank actually settles). Interest/processing
+  /// fee are the customer's cost to the bank, never shop revenue.
+  emiAmount                  Decimal       @default(0) @db.Decimal(14, 2)
   /// Staff commission snapshot: salesperson chosen at POS (default: the
   /// employee linked to the cashier login), rate/base/amount frozen at
   /// sale time. Base = taxable (after all discounts, excl. VAT).
@@ -1055,6 +1066,7 @@ model Sale {
   giftCardEntries        GiftCardEntry[]
   walletEntries          WalletEntry[]
   deliveries             Delivery[]
+  emiPlan                EmiPlan?
   orderRequestsConverted OrderRequest[]    @relation("OrderRequestConvertedSale")
 
   @@unique([tenantId, invoiceNo])
@@ -1493,6 +1505,11 @@ model Payment {
   /// counted once in collected); any remainder (manual delivery charge
   /// etc.) carries only deliveryId -> day-closing otherCashIn.
   deliveryId            String?
+  /// Bank EMI settlement received (Step 10): Payment IN linked only
+  /// here (no saleId/customerId) so dashboard collected — which counts
+  /// sale tenders — never double-counts the EMI portion. Bank-method
+  /// totals / day-closing still see the money when it lands.
+  emiPlanId             String?
   /// Phase 10: set when a BANK-method payment moves a tracked bank
   /// account; BankAccount.currentBalance is updated in the same tx.
   bankAccountId         String?
@@ -1513,6 +1530,7 @@ model Payment {
   giftCard    GiftCard?    @relation(fields: [giftCardId], references: [id], onDelete: SetNull)
   walletEntry WalletEntry? @relation(fields: [walletEntryId], references: [id], onDelete: SetNull)
   delivery    Delivery?    @relation(fields: [deliveryId], references: [id], onDelete: SetNull)
+  emiPlan     EmiPlan?     @relation(fields: [emiPlanId], references: [id], onDelete: SetNull)
   bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
   createdBy   Membership?  @relation("PaymentCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
 
@@ -1526,6 +1544,7 @@ model Payment {
   @@index([tenantId, serviceJobId])
   @@index([tenantId, giftCardId])
   @@index([tenantId, deliveryId])
+  @@index([tenantId, emiPlanId])
   @@index([tenantId, bankAccountId, paidAt])
 }
 
@@ -2994,5 +3013,79 @@ model Delivery {
   @@index([tenantId, customerPhone])
   @@index([tenantId, riderEmployeeId, status])
   @@index([tenantId, codSettledAt])
+  @@index([tenantId, deletedAt])
+}
+
+// ---------------------------------------------------------------------------
+// Bank/card EMI (Step 10): record-keeping + calculation ONLY — no bank
+// API, nothing is sent to or approved by a bank here. At POS the EMI
+// portion counts into Sale.paidAmount (Sale.emiAmount, no Payment row);
+// the customer repays the BANK monthly per the snapshot schedule. The
+// shop tracks the bank's settlement separately: settlementStatus
+// PENDING -> RECEIVED records a Payment IN (method BANK, emiPlanId
+// only) for settlementExpected = principal - merchant discount.
+// Voiding the sale cancels the plan; a settlement already received is
+// reversed with a mirror Payment OUT in the same transaction.
+// ---------------------------------------------------------------------------
+
+enum EmiSettlementStatus {
+  PENDING
+  RECEIVED
+  CANCELLED
+}
+
+model EmiPlan {
+  id                       String              @id @default(cuid())
+  tenantId                 String
+  branchId                 String
+  saleId                   String              @unique
+  customerId               String?
+  /// EMI-000001 per tenant (TenantCounter EMI_PLAN).
+  number                   String
+  /// Snapshot of the bank terms at sale time (settings may change later).
+  bankName                 String
+  tenureMonths             Int
+  annualRatePercent        Decimal             @db.Decimal(5, 2)
+  processingFeePercent     Decimal             @default(0) @db.Decimal(5, 2)
+  merchantDiscountPercent  Decimal             @default(0) @db.Decimal(5, 2)
+  /// Financed portion of the sale total.
+  principalAmount          Decimal             @db.Decimal(14, 2)
+  monthlyEmiAmount         Decimal             @db.Decimal(14, 2)
+  totalInterestAmount      Decimal             @db.Decimal(14, 2)
+  processingFeeAmount      Decimal             @db.Decimal(14, 2)
+  /// principal + interest + fee: what the customer repays the bank.
+  totalPayableAmount       Decimal             @db.Decimal(14, 2)
+  merchantDiscountAmount   Decimal             @default(0) @db.Decimal(14, 2)
+  /// principal - merchant discount: what the bank should settle.
+  settlementExpectedAmount Decimal             @db.Decimal(14, 2)
+  settlementStatus         EmiSettlementStatus @default(PENDING)
+  settlementReceivedAmount Decimal?            @db.Decimal(14, 2)
+  settlementReference      String?
+  settlementReceivedAt     DateTime?
+  settledByMembershipId    String?
+  /// Card last 4 / bank approval reference noted by the cashier (free
+  /// text; never a full card number — UI warns, API caps length).
+  cardReference            String?
+  /// Amortization snapshot [{sequence,dueDate,amount,principal,interest,fee,balanceAfter}] taka strings.
+  schedule                 Json
+  note                     String?
+  createdByMembershipId    String?
+  deletedAt                DateTime?
+  createdAt                DateTime            @default(now())
+  updatedAt                DateTime            @updatedAt
+
+  tenant    Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch    Branch      @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  sale      Sale        @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  customer  Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  createdBy Membership? @relation("EmiPlanCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+  settledBy Membership? @relation("EmiPlanSettledBy", fields: [settledByMembershipId], references: [id], onDelete: SetNull)
+  payments  Payment[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId, settlementStatus, createdAt])
+  @@index([tenantId, branchId, settlementStatus])
+  @@index([tenantId, customerId])
+  @@index([tenantId, bankName])
   @@index([tenantId, deletedAt])
 }

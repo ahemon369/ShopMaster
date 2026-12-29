@@ -17,6 +17,7 @@ import {
   FileText,
   FolderTree,
   HandCoins,
+  Landmark,
   BellRing,
   CalendarClock,
   ChartColumn,
@@ -115,6 +116,7 @@ const NAV: NavItem[] = [
     labelKey: 'nav.installments',
     icon: CalendarClock,
   },
+  { href: '/app/emi', label: 'Bank EMI', labelKey: 'nav.emi', icon: Landmark },
   { href: '/app/purchases', label: 'Purchases', labelKey: 'nav.purchases', icon: ClipboardList },
   { href: '/app/suppliers', label: 'Suppliers', labelKey: 'nav.suppliers', icon: Truck },
   {

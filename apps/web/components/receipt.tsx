@@ -41,6 +41,14 @@ export function invoiceQrPayload(sale: SaleDetail): string {
       `Delivery charge: ${taka(sale.deliveryChargeAmount ?? 0)}${dl ? ` (${dl.number})` : ''}`,
     );
   }
+  if (sale.emiPlan) {
+    lines.push(
+      `Bank EMI: ${sale.emiPlan.bankName} ${sale.emiPlan.tenureMonths}mo ${taka(sale.emiPlan.principalAmount)} (${sale.emiPlan.number})`,
+    );
+    lines.push(`Monthly EMI: ${taka(sale.emiPlan.monthlyEmiAmount)}`);
+  } else if (Number(sale.emiAmount ?? 0) > 0) {
+    lines.push(`Bank EMI: ${taka(sale.emiAmount ?? 0)}`);
+  }
   if (Number(sale.dueAmount) > 0) lines.push(`Due: ${taka(sale.dueAmount)}`);
   return lines.join('\n');
 }
@@ -142,6 +150,14 @@ function ThermalReceipt({ sale, widthMm }: { sale: SaleDetail; widthMm: 58 | 80 
         .map((e) => (
           <Row key={e.id} label="Wallet" value={taka(Math.abs(Number(e.amount)))} />
         ))}
+      {sale.emiPlan ? (
+        <Row
+          label={`Bank EMI (${sale.emiPlan.bankName} ${sale.emiPlan.tenureMonths}mo)`}
+          value={taka(sale.emiPlan.principalAmount)}
+        />
+      ) : Number(sale.emiAmount ?? 0) > 0 ? (
+        <Row label="Bank EMI" value={taka(sale.emiAmount ?? 0)} />
+      ) : null}
       <Row label="Paid" value={taka(sale.paidAmount)} />
       {Number(sale.changeAmount) > 0 ? (
         <Row label="Change" value={taka(sale.changeAmount)} />
@@ -172,6 +188,31 @@ function ThermalReceipt({ sale, widthMm }: { sale: SaleDetail; widthMm: 58 | 80 
           label="Loyalty points earned"
           value={`${formatPoints(sale.loyaltyPointsEarned ?? 0)} pts`}
         />
+      ) : null}
+      {sale.emiPlan ? (
+        <>
+          <p>{line}</p>
+          <p className="font-bold">EMI SCHEDULE ({sale.emiPlan.number})</p>
+          <Row label="Bank" value={sale.emiPlan.bankName} />
+          <Row
+            label="Tenure / rate"
+            value={`${sale.emiPlan.tenureMonths} mo · ${sale.emiPlan.annualRatePercent}%`}
+          />
+          <Row label="Monthly EMI" value={taka(sale.emiPlan.monthlyEmiAmount)} />
+          <Row label="Total interest" value={taka(sale.emiPlan.totalInterestAmount)} />
+          {Number(sale.emiPlan.processingFeeAmount) > 0 ? (
+            <Row label="Processing fee" value={taka(sale.emiPlan.processingFeeAmount)} />
+          ) : null}
+          <Row label="Total payable to bank" value={taka(sale.emiPlan.totalPayableAmount)} />
+          {sale.emiPlan.schedule.map((row) => (
+            <Row
+              key={row.sequence}
+              label={`${row.sequence}. ${row.dueDate}`}
+              value={taka(row.amount)}
+            />
+          ))}
+          <p>Pay installments to the bank, not the shop.</p>
+        </>
       ) : null}
       <p>{line}</p>
       <InvoiceQr sale={sale} sizeMm={widthMm === 58 ? 20 : 24} />
@@ -290,6 +331,14 @@ function A4Invoice({ sale }: { sale: SaleDetail }) {
           .map((e) => (
             <Row key={e.id} label="Paid · Wallet" value={taka(Math.abs(Number(e.amount)))} />
           ))}
+        {sale.emiPlan ? (
+          <Row
+            label={`Paid · Bank EMI (${sale.emiPlan.bankName} ${sale.emiPlan.tenureMonths}mo · ${sale.emiPlan.number})`}
+            value={taka(sale.emiPlan.principalAmount)}
+          />
+        ) : Number(sale.emiAmount ?? 0) > 0 ? (
+          <Row label="Paid · Bank EMI" value={taka(sale.emiAmount ?? 0)} />
+        ) : null}
         <Row label="Paid" value={taka(sale.paidAmount)} />
         {Number(sale.changeAmount) > 0 ? (
           <Row label="Change returned" value={taka(sale.changeAmount)} />
@@ -301,6 +350,47 @@ function A4Invoice({ sale }: { sale: SaleDetail }) {
           </p>
         ) : null}
       </div>
+      {sale.emiPlan ? (
+        <div className="pt-6">
+          <p className="font-semibold">
+            Bank EMI schedule — {sale.emiPlan.bankName} ({sale.emiPlan.number})
+          </p>
+          <p className="text-neutral-600">
+            {sale.emiPlan.tenureMonths} months · {sale.emiPlan.annualRatePercent}% p.a. reducing
+            balance · Monthly EMI {taka(sale.emiPlan.monthlyEmiAmount)} · Total interest{' '}
+            {taka(sale.emiPlan.totalInterestAmount)}
+            {Number(sale.emiPlan.processingFeeAmount) > 0
+              ? ` · Processing fee ${taka(sale.emiPlan.processingFeeAmount)} (in first installment)`
+              : ''}{' '}
+            · Total payable to bank {taka(sale.emiPlan.totalPayableAmount)}. Installments are paid
+            to the bank, not the shop.
+          </p>
+          <table className="mt-2 w-full border-collapse">
+            <thead>
+              <tr className="border-y bg-neutral-100 text-left">
+                <th className="py-1 pr-2">#</th>
+                <th className="py-1 pr-2">Due date</th>
+                <th className="py-1 pr-2 text-right">Installment</th>
+                <th className="py-1 pr-2 text-right">Principal</th>
+                <th className="py-1 pr-2 text-right">Interest</th>
+                <th className="py-1 text-right">Balance</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sale.emiPlan.schedule.map((row) => (
+                <tr key={row.sequence} className="border-b">
+                  <td className="py-1 pr-2">{row.sequence}</td>
+                  <td className="py-1 pr-2">{row.dueDate}</td>
+                  <td className="py-1 pr-2 text-right">{taka(row.amount)}</td>
+                  <td className="py-1 pr-2 text-right">{taka(row.principal)}</td>
+                  <td className="py-1 pr-2 text-right">{taka(row.interest)}</td>
+                  <td className="py-1 text-right">{taka(row.balanceAfter)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
       <InvoiceQr sale={sale} sizeMm={28} />
       <p className="pt-4 text-center text-neutral-600">
         {b.settings.receiptFooter || 'Thank you for your business!'}

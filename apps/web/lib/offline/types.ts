@@ -59,6 +59,14 @@ export interface OfflineSalePayload {
     timeSlot?: string;
     note?: string;
   };
+  /** Bank EMI captured online; terms re-verified from Settings at sync. */
+  emi?: {
+    bankName: string;
+    tenureMonths: number;
+    amount: number;
+    cardReference?: string;
+    note?: string;
+  };
   idempotencyKey: string;
   note?: string;
 }

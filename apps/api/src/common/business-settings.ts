@@ -1,10 +1,14 @@
-import { DEFAULT_BUSINESS_SETTINGS, type BusinessSettings } from '@shopmaster/shared';
+import {
+  DEFAULT_BUSINESS_SETTINGS,
+  sanitizeEmiBanks,
+  type BusinessSettings,
+} from '@shopmaster/shared';
 import type { PrismaClient } from '@shopmaster/db';
 
 /** Tenant.settings JSON merged over the shared defaults (Phase 5/8). */
 export function mergedBusinessSettings(raw: unknown): BusinessSettings {
   const stored = (raw && typeof raw === 'object' ? raw : {}) as Partial<BusinessSettings>;
-  return { ...DEFAULT_BUSINESS_SETTINGS, ...stored };
+  return { ...DEFAULT_BUSINESS_SETTINGS, ...stored, emiBanks: sanitizeEmiBanks(stored.emiBanks) };
 }
 
 /**

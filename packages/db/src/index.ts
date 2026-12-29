@@ -125,6 +125,8 @@ export const TENANT_OWNED_MODELS = [
   'WalletEntry',
   // Delivery management
   'Delivery',
+  // Bank/card EMI plans
+  'EmiPlan',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

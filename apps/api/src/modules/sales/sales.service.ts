@@ -16,6 +16,7 @@ import {
   roundPoints,
   loyaltyRedeem,
   normalizeCouponCode,
+  sanitizeEmiBanks,
   toBaseQuantity,
   unitFactor,
   type BusinessSettings,
@@ -24,6 +25,12 @@ import { createHash } from 'node:crypto';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
 import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
 import { createDeliveryInTx } from '../../common/delivery-create';
+import {
+  createEmiPlanInTx,
+  resolveEmi,
+  serializeEmiPlan,
+  type ResolvedEmi,
+} from '../../common/emi-plan';
 import { bdtTaka, dec, pctOf, poishaOf } from '../../common/money';
 import { applyStockDelta } from '../../common/stock-ledger';
 import {
@@ -81,6 +88,7 @@ export function mergedSettings(raw: unknown): BusinessSettings {
       ...DEFAULT_BUSINESS_SETTINGS.loyaltyCategoryRates,
       ...(stored.loyaltyCategoryRates ?? {}),
     },
+    emiBanks: sanitizeEmiBanks(stored.emiBanks),
   };
 }
 
@@ -102,6 +110,7 @@ export function serializeSale(sale: any) {
     'giftCardAmount',
     'walletAmount',
     'deliveryChargeAmount',
+    'emiAmount',
     'commissionBaseAmount',
     'commissionAmount',
     'commissionClawedAmount',
@@ -146,6 +155,9 @@ export function serializeSale(sale: any) {
       codAmount: Number(d.codAmount ?? 0).toFixed(2),
       codCollectedAmount: Number(d.codCollectedAmount ?? 0).toFixed(2),
     }));
+  }
+  if (sale.emiPlan) {
+    out.emiPlan = serializeEmiPlan(sale.emiPlan);
   }
   if (Array.isArray(sale.walletEntries)) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -268,6 +280,7 @@ const SALE_INCLUDE = {
   },
   walletEntries: { orderBy: { createdAt: 'asc' } },
   deliveries: { where: { deletedAt: null }, orderBy: { createdAt: 'asc' } },
+  emiPlan: true,
   cashier: { select: { id: true, user: { select: { fullName: true } } } },
   salesperson: { select: { id: true, name: true, designation: true } },
 } as const;
@@ -716,6 +729,26 @@ export class SalesService {
 
     const business = await this.businessBlock(user.tenantId);
     const settings = business.settings;
+    // Bank/card EMI (Step 10): terms from settings only; customer
+    // required (the bank contract is in the customer's name).
+    let emi: ResolvedEmi | null = null;
+    if (dto.emi) {
+      if (!customer) {
+        throw new UnprocessableEntityException('Select a customer for bank EMI');
+      }
+      emi = resolveEmi(
+        settings,
+        {
+          bankName: dto.emi.bankName,
+          tenureMonths: dto.emi.tenureMonths,
+          amountPoisha: poishaOf(dto.emi.amount),
+          cardReference: dto.emi.cardReference,
+          note: dto.emi.note,
+        },
+        options.soldAt ?? new Date(),
+      );
+    }
+    const emiTotal = emi?.amountPoisha ?? 0;
     const taxRatePercent = dto.taxRatePercent ?? settings.taxRatePercent;
 
     // ---- Server-side pricing (integer poisha) ----
@@ -913,9 +946,16 @@ export class SalesService {
         `Gift card / wallet amount ${dec(storedValueTotal)} exceeds the payable amount ${dec(Math.max(0, total - exchangeTotal))}`,
       );
     }
+    // EMI portion is capped the same way (down payment covers the rest
+    // as a normal tender; EMI can never exceed the remaining total).
+    if (exchangeTotal + storedValueTotal + emiTotal > total) {
+      throw new UnprocessableEntityException(
+        `EMI amount ${dec(emiTotal)} exceeds the payable amount ${dec(Math.max(0, total - exchangeTotal - storedValueTotal))}`,
+      );
+    }
     const tendered = tenderedEntries.reduce((s, p) => s + p.poisha, 0);
-    const paidMoney = Math.min(tendered, total - exchangeTotal - storedValueTotal);
-    const paid = paidMoney + exchangeTotal + storedValueTotal;
+    const paidMoney = Math.min(tendered, total - exchangeTotal - storedValueTotal - emiTotal);
+    const paid = paidMoney + exchangeTotal + storedValueTotal + emiTotal;
     const change = tendered - paidMoney;
     const due = total - paid;
     if (change > 0) {
@@ -1204,6 +1244,7 @@ export class SalesService {
             giftCardAmount: dec(giftCardTotal),
             walletAmount: dec(walletTotal),
             deliveryChargeAmount: dec(deliveryChargePoisha),
+            emiAmount: dec(emiTotal),
             salespersonEmployeeId: salesperson?.id ?? null,
             commissionRatePercent: salesperson
               ? Number(salesperson.commissionRatePercent ?? 0).toFixed(2)
@@ -1512,6 +1553,17 @@ export class SalesService {
           deliveryNumber = delivery.number;
         }
 
+        let emiNumber: string | null = null;
+        if (emi) {
+          const plan = await createEmiPlanInTx(tx, user.tenantId, user.membershipId, {
+            branchId: branch.id,
+            saleId: sale.id,
+            customerId: customer?.id ?? null,
+            emi,
+          });
+          emiNumber = plan.number;
+        }
+
         await tx.auditLog.create({
           data: {
             tenantId: user.tenantId,
@@ -1541,6 +1593,15 @@ export class SalesService {
               ...(walletTotal > 0 ? { walletAmount: dec(walletTotal) } : {}),
               ...(deliveryNumber
                 ? { deliveryNumber, deliveryCharge: dec(deliveryChargePoisha) }
+                : {}),
+              ...(emi && emiNumber
+                ? {
+                    emiNumber,
+                    emiBank: emi.bank.name,
+                    emiTenureMonths: emi.tenureMonths,
+                    emiAmount: dec(emiTotal),
+                    emiMonthly: dec(emi.math.monthlyEmiPoisha),
+                  }
                 : {}),
               ...(salesperson
                 ? {
@@ -1612,12 +1673,12 @@ export class SalesService {
         return sale.id;
       });
       const sale = await this.detail(user, saleId);
-      if (paidMoney > 0) {
+      if (paidMoney > 0 || emiTotal > 0) {
         await this.notifications.notifyRolesSafe(user.tenantId, ['OWNER', 'ADMIN', 'MANAGER'], {
           type: 'PAYMENT_RECEIVED',
           severity: 'INFO',
           title: `Payment received: ${bdtTaka(dec(paidMoney))} (${sale.invoiceNo})`,
-          body: `POS sale ${sale.invoiceNo} collected ${bdtTaka(dec(paidMoney))} of ${bdtTaka(sale.totalAmount)}${exchangeTotal > 0 ? ` plus ${bdtTaka(dec(exchangeTotal))} exchange` : ''}${storedValueTotal > 0 ? ` plus ${bdtTaka(dec(storedValueTotal))} gift card/wallet` : ''}${Number(sale.dueAmount) > 0 ? `, due ${bdtTaka(sale.dueAmount)}` : ''}.`,
+          body: `POS sale ${sale.invoiceNo} collected ${bdtTaka(dec(paidMoney))} of ${bdtTaka(sale.totalAmount)}${exchangeTotal > 0 ? ` plus ${bdtTaka(dec(exchangeTotal))} exchange` : ''}${storedValueTotal > 0 ? ` plus ${bdtTaka(dec(storedValueTotal))} gift card/wallet` : ''}${emiTotal > 0 ? ` plus ${bdtTaka(dec(emiTotal))} bank EMI (settlement pending)` : ''}${Number(sale.dueAmount) > 0 ? `, due ${bdtTaka(sale.dueAmount)}` : ''}.`,
           entityType: 'Sale',
           entityId: sale.id,
           dedupeKey: `sale-payment:${sale.id}`,
@@ -2203,6 +2264,7 @@ export class SalesService {
           },
           payments: { where: { direction: 'IN' } },
           exchanges: true,
+          emiPlan: { include: { payments: { where: { direction: 'IN' } } } },
         },
       });
       if (!sale || sale.deletedAt) throw new NotFoundException('Sale not found');
@@ -2402,6 +2464,40 @@ export class SalesService {
         },
         data: { status: 'CANCELLED', cancelledAt: new Date() },
       });
+      // EMI plan on a voided sale: cancel it; a settlement the bank
+      // already paid is reversed as a Payment OUT (emiPlanId-linked,
+      // mirroring the settlement IN) so bank money nets to zero.
+      if (sale.emiPlan && sale.emiPlan.settlementStatus !== 'CANCELLED') {
+        // Reverse only the currently-received settlement (earlier
+        // receive/undo cycles already net to zero).
+        const receivedPoisha =
+          sale.emiPlan.settlementStatus === 'RECEIVED'
+            ? poishaOf(sale.emiPlan.settlementReceivedAmount ?? 0)
+            : 0;
+        const lastIn = sale.emiPlan.payments[sale.emiPlan.payments.length - 1];
+        if (receivedPoisha > 0) {
+          if (lastIn?.bankAccountId) {
+            await applyBankDelta(tx, user.tenantId, lastIn.bankAccountId, -receivedPoisha);
+          }
+          await tx.payment.create({
+            data: {
+              tenantId: user.tenantId,
+              direction: 'OUT',
+              method: 'BANK',
+              amount: dec(receivedPoisha),
+              emiPlanId: sale.emiPlan.id,
+              bankAccountId: lastIn?.bankAccountId ?? null,
+              createdByMembershipId: user.membershipId,
+              reference: sale.emiPlan.settlementReference,
+              note: `Void reversal of EMI settlement for ${sale.invoiceNo}`,
+            },
+          });
+        }
+        await tx.emiPlan.update({
+          where: { id: sale.emiPlan.id },
+          data: { settlementStatus: 'CANCELLED' },
+        });
+      }
       await tx.sale.update({
         where: { id: sale.id },
         data: {

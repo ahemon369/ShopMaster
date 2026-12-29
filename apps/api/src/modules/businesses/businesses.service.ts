@@ -10,6 +10,7 @@ import {
   LEGACY_SHOP_TYPE_BY_CATEGORY,
   ROLE_LABELS,
   resolveFeatures,
+  sanitizeEmiBanks,
   type BusinessSettings,
 } from '@shopmaster/shared';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
@@ -42,6 +43,7 @@ function mergedSettings(raw: unknown): BusinessSettings {
       ...DEFAULT_BUSINESS_SETTINGS.loyaltyCategoryRates,
       ...(stored.loyaltyCategoryRates ?? {}),
     },
+    emiBanks: sanitizeEmiBanks(stored.emiBanks),
   };
 }
 
@@ -221,6 +223,9 @@ export class BusinessesService {
             ...mergedSettings(existing.settings).loyaltyCategoryRates,
             ...(dto.settings.loyaltyCategoryRates ?? {}),
           },
+          ...(dto.settings.emiBanks !== undefined
+            ? { emiBanks: sanitizeEmiBanks(dto.settings.emiBanks) }
+            : {}),
         }
       : undefined;
 
@@ -257,7 +262,13 @@ export class BusinessesService {
         ...(dto.addressLine !== undefined ? { addressLine: dto.addressLine || null } : {}),
         ...(dto.city !== undefined ? { city: dto.city || null } : {}),
         ...(dto.district !== undefined ? { district: dto.district || null } : {}),
-        ...(settings ? { settings, currency: settings.currency, timezone: settings.timezone } : {}),
+        ...(settings
+          ? {
+              settings: settings as never,
+              currency: settings.currency,
+              timezone: settings.timezone,
+            }
+          : {}),
       },
       include: { businessType: { select: { code: true, name: true, featureFlags: true } } },
     });

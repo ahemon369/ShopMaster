@@ -6,6 +6,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
@@ -302,6 +303,53 @@ export class SaleDeliveryInputDto {
   note?: string;
 }
 
+/**
+ * Bank/card EMI at POS (Step 10): record-keeping + calculation ONLY —
+ * no bank API, no approval is requested or faked. The cashier picks a
+ * bank configured in Settings + tenure + financed amount; rate/fee/MDR
+ * always come from server-side settings (never the client). The EMI
+ * amount counts into paidAmount (Sale.emiAmount, no Payment row); the
+ * customer repays the BANK monthly, and the bank's settlement to the
+ * shop is tracked on the EmiPlan register. Customer required.
+ */
+export class SaleEmiInputDto {
+  @ApiProperty({ example: 'Example Bank', description: 'Must match a bank configured in Settings' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  bankName!: string;
+
+  @ApiProperty({
+    example: 12,
+    description: 'Tenure months: 3/6/9/12/18/24/36, must be offered by the bank',
+  })
+  @IsIn([3, 6, 9, 12, 18, 24, 36])
+  tenureMonths!: number;
+
+  @ApiProperty({
+    example: 50000,
+    description: 'Financed amount in taka (down payment is a normal tender)',
+  })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100000000)
+  amount!: number;
+
+  @ApiPropertyOptional({
+    description: 'Card last 4 / bank approval reference (never full card number)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  cardReference?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
 export class CreateSaleDto {
   @ApiProperty({ description: 'Branch the sale happens at (access re-validated server-side)' })
   @IsString()
@@ -405,6 +453,15 @@ export class CreateSaleDto {
   @ValidateNested()
   @Type(() => SaleDeliveryInputDto)
   delivery?: SaleDeliveryInputDto;
+
+  @ApiPropertyOptional({
+    type: SaleEmiInputDto,
+    description: 'Bank/card EMI portion (record-keeping only; customer required)',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SaleEmiInputDto)
+  emi?: SaleEmiInputDto;
 
   @ApiPropertyOptional({
     description:

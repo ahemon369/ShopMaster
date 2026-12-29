@@ -1,4 +1,5 @@
 /** Shared enums/constants used by both web and api. Keep runtime-dependency free. */
+import type { EmiBankConfig } from './emi';
 import { DEFAULT_LOYALTY_CATEGORY_RATES, type LoyaltyCategoryKey } from './loyalty';
 
 export const SHOP_TYPES = [
@@ -97,6 +98,9 @@ export const PERMISSIONS = [
   'delivery.view',
   'delivery.manage',
   'delivery.collect',
+  // Bank/card EMI plans + settlement tracking (record-keeping only).
+  'emi.view',
+  'emi.manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -161,6 +165,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'delivery.view',
     'delivery.manage',
     'delivery.collect',
+    'emi.view',
+    'emi.manage',
   ],
   CASHIER: [
     'dashboard.view',
@@ -187,6 +193,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'delivery.view',
     'delivery.manage',
     'delivery.collect',
+    'emi.view',
   ],
   INVENTORY_OFFICER: [
     'dashboard.view',
@@ -235,6 +242,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'wallet.view',
     'delivery.view',
     'delivery.collect',
+    'emi.view',
+    'emi.manage',
   ],
   // Minimal role (Phase 4): can sign in and see the dashboard shell only.
   EMPLOYEE: [
@@ -245,6 +254,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'service.view',
     'catalog.view',
     'delivery.view',
+    'emi.view',
   ],
   VIEWER: [
     'dashboard.view',
@@ -259,6 +269,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'service.view',
     'catalog.view',
     'delivery.view',
+    'emi.view',
   ],
 };
 
@@ -420,7 +431,13 @@ export const DEFAULT_BUSINESS_SETTINGS = {
   loyaltyCategoryRates: { ...DEFAULT_LOYALTY_CATEGORY_RATES },
   // Owner daily summary email (yesterday's sales/profit/due, 08:00 Dhaka).
   dailySummaryEmail: true,
-} as const;
+  // Bank/card EMI (Step 10): record-keeping only, no bank API. Banks are
+  // owner-configured (name/tenures/rate/fee/MDR); empty = POS shows a
+  // configure hint. emiMinAmount is the eligibility floor in taka.
+  emiEnabled: true,
+  emiMinAmount: 5000,
+  emiBanks: [] as EmiBankConfig[],
+};
 export interface BusinessSettings {
   currency: string;
   timezone: string;
@@ -438,6 +455,9 @@ export interface BusinessSettings {
   loyaltyPointValuePoisha: number;
   loyaltyCategoryRates: Record<LoyaltyCategoryKey, number>;
   dailySummaryEmail: boolean;
+  emiEnabled: boolean;
+  emiMinAmount: number;
+  emiBanks: EmiBankConfig[];
 }
 
 /** Default expense categories seeded per tenant (Phase 10); lazily seeded

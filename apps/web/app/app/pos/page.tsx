@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  computeEmiPlan,
   evaluateCoupon,
   formatBDT,
   formatPoints,
@@ -257,6 +258,14 @@ export default function PosPage() {
   const [deliveryPhone, setDeliveryPhone] = useState('');
   const [deliveryRiderId, setDeliveryRiderId] = useState('');
   const [deliveryTimeSlot, setDeliveryTimeSlot] = useState('');
+  // Bank/card EMI (Step 10): bank owes the shop the financed amount;
+  // customer repays the bank. Terms come from Settings, verified
+  // server-side — online-only like stored value.
+  const [emiOn, setEmiOn] = useState(false);
+  const [emiBankName, setEmiBankName] = useState('');
+  const [emiTenure, setEmiTenure] = useState(12);
+  const [emiAmount, setEmiAmount] = useState('');
+  const [emiCardRef, setEmiCardRef] = useState('');
   const [references, setReferences] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<SaleDetail | null>(null);
@@ -576,15 +585,26 @@ export default function PosPage() {
     const giftTotal = giftCards.reduce((s, g) => s + toPoisha(g.amount), 0);
     const walletTotal = customer ? toPoisha(walletAmount) : 0;
     const storedTotal = giftTotal + walletTotal;
+    const emiTotal = emiOn ? toPoisha(emiAmount) : 0;
     const tendered = METHODS.reduce((s, m) => s + toPoisha(payments[m.key] ?? ''), 0);
-    const paidMoney = Math.min(tendered, Math.max(0, total - exchangeTotal - storedTotal));
-    const paid = paidMoney + exchangeTotal + storedTotal;
+    const paidMoney = Math.min(
+      tendered,
+      Math.max(0, total - exchangeTotal - storedTotal - emiTotal),
+    );
+    const paid = paidMoney + exchangeTotal + storedTotal + emiTotal;
+    const emiBanks = business.data?.settings.emiBanks ?? [];
+    const emiBank = emiBanks.find((b) => b.name === emiBankName);
+    const emiMinPoisha = Math.round((business.data?.settings.emiMinAmount ?? 5000) * 100);
     return {
       exchangeTotal,
       giftTotal,
       walletTotal,
       storedTotal,
-      exchangeOverTotal: exchangeTotal + storedTotal > total,
+      emiTotal,
+      emiIncomplete: emiOn && (!emiBank || !emiBank.tenures.includes(emiTenure) || emiTotal <= 0),
+      emiBelowMin: emiOn && emiTotal > 0 && emiTotal < emiMinPoisha,
+      emiNeedsCustomer: emiOn && !customer,
+      exchangeOverTotal: exchangeTotal + storedTotal + emiTotal > total,
       exchangeIncomplete: exchanges.some((e) => !e.name.trim() || toPoisha(e.value) <= 0),
       giftIncomplete: giftCards.some((g) => !g.code.trim() || toPoisha(g.amount) <= 0),
       giftExceedsBalance: giftCards.some(
@@ -592,7 +612,7 @@ export default function PosPage() {
       ),
       walletExceedsBalance:
         customer != null && walletTotal > Math.round(Number(customer.walletBalance ?? 0) * 100),
-      payableAfterExchange: Math.max(0, total - exchangeTotal - storedTotal),
+      payableAfterExchange: Math.max(0, total - exchangeTotal - storedTotal - emiTotal),
       subtotal,
       lineDiscount,
       couponDiscount,
@@ -625,7 +645,32 @@ export default function PosPage() {
     walletAmount,
     homeDelivery,
     deliveryCharge,
+    emiOn,
+    emiAmount,
+    emiBankName,
+    emiTenure,
   ]);
+
+  const emiBanks = business.data?.settings.emiBanks ?? [];
+  const emiEnabled = business.data?.settings.emiEnabled ?? true;
+  const emiBank = emiBanks.find((b) => b.name === emiBankName);
+  const emiPreview =
+    emiOn && emiBank && totals.emiTotal > 0 && emiBank.tenures.includes(emiTenure)
+      ? (() => {
+          try {
+            return computeEmiPlan({
+              principalPoisha: totals.emiTotal,
+              tenureMonths: emiTenure,
+              annualRatePercent: emiBank.annualRatePercent,
+              processingFeePercent: emiBank.processingFeePercent,
+              merchantDiscountPercent: emiBank.merchantDiscountPercent,
+              startDate: new Date().toISOString().slice(0, 10),
+            });
+          } catch {
+            return null;
+          }
+        })()
+      : null;
 
   function addToCart(product: PosProduct, variantId?: string, quantityOverride?: number) {
     if (product.sellByWeight && quantityOverride === undefined) {
@@ -870,6 +915,11 @@ export default function PosPage() {
     setDeliveryPhone('');
     setDeliveryRiderId('');
     setDeliveryTimeSlot('');
+    setEmiOn(false);
+    setEmiBankName('');
+    setEmiTenure(12);
+    setEmiAmount('');
+    setEmiCardRef('');
     setReferences({});
     setCustomer(null);
     setCustomerSearch('');
@@ -1000,6 +1050,15 @@ export default function PosPage() {
             timeSlot: deliveryTimeSlot.trim() || undefined,
           }
         : undefined,
+      emi:
+        emiOn && emiBankName && toPoisha(emiAmount) > 0
+          ? {
+              bankName: emiBankName,
+              tenureMonths: emiTenure,
+              amount: toPoisha(emiAmount) / 100,
+              cardReference: emiCardRef.trim() || undefined,
+            }
+          : undefined,
       payments: paymentEntries,
       idempotencyKey: idempotencyRef.current,
     };
@@ -1109,6 +1168,8 @@ export default function PosPage() {
         ['exchanges'],
         ['deliveries'],
         ['gift-cards'],
+        ['emi-plans'],
+        ['emi-summary'],
         ['customer-wallet'],
         ['notifications'],
       ]) {
@@ -1155,6 +1216,23 @@ export default function PosPage() {
     ) {
       // Stored-value balances are verified + locked server-side.
       setError(t('pos.storedValueOffline'));
+      return;
+    }
+    if (totals.emiIncomplete) {
+      setError(t('pos.emiIncomplete'));
+      return;
+    }
+    if (totals.emiBelowMin) {
+      setError(t('pos.emiBelowMin'));
+      return;
+    }
+    if (totals.emiNeedsCustomer) {
+      setError(t('pos.emiCustomerRequired'));
+      return;
+    }
+    if (emiOn && (offlineMode || !navigator.onLine)) {
+      // EMI terms are verified from Settings server-side.
+      setError(t('pos.emiOffline'));
       return;
     }
     if (homeDelivery && !deliveryAddress.trim()) {
@@ -2200,6 +2278,148 @@ export default function PosPage() {
               ) : null}
             </div>
 
+            {emiEnabled ? (
+              <div className="space-y-2 rounded-lg border border-dashed p-3">
+                <label className="flex min-h-10 items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4"
+                    checked={emiOn}
+                    disabled={offlineMode}
+                    onChange={(e) => {
+                      setEmiOn(e.target.checked);
+                      if (e.target.checked) {
+                        const firstBank = emiBanks[0];
+                        if (!emiBankName && firstBank) {
+                          setEmiBankName(firstBank.name);
+                          setEmiTenure(firstBank.tenures[0] ?? 12);
+                        }
+                        if (!emiAmount) {
+                          setEmiAmount(
+                            String(
+                              Math.max(
+                                0,
+                                (totals.total - totals.exchangeTotal - totals.storedTotal) / 100,
+                              ),
+                            ),
+                          );
+                        }
+                      }
+                    }}
+                  />
+                  {t('pos.emi')}
+                </label>
+                <p className="text-xs text-muted-foreground">{t('pos.emiHint')}</p>
+                {offlineMode ? (
+                  <p className="text-xs text-muted-foreground">{t('pos.emiOffline')}</p>
+                ) : null}
+                {emiOn && emiBanks.length === 0 ? (
+                  <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                    {t('pos.emiNoBanks')}
+                  </p>
+                ) : null}
+                {emiOn && emiBanks.length > 0 ? (
+                  <div className="space-y-2">
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <Label>{t('pos.emiBank')}</Label>
+                        <select
+                          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                          value={emiBankName}
+                          onChange={(e) => {
+                            setEmiBankName(e.target.value);
+                            const bank = emiBanks.find((b) => b.name === e.target.value);
+                            if (bank && !bank.tenures.includes(emiTenure)) {
+                              setEmiTenure(bank.tenures[0] ?? 12);
+                            }
+                          }}
+                        >
+                          <option value="">{t('pos.emiSelectBank')}</option>
+                          {emiBanks.map((bank) => (
+                            <option key={bank.name} value={bank.name}>
+                              {bank.name} ({bank.annualRatePercent}%)
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <Label>{t('pos.emiTenure')}</Label>
+                        <select
+                          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                          value={emiTenure}
+                          disabled={!emiBank}
+                          onChange={(e) => setEmiTenure(Number(e.target.value))}
+                        >
+                          {(emiBank?.tenures ?? []).map((tenure) => (
+                            <option key={tenure} value={tenure}>
+                              {tenure} {t('pos.emiMonths')}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <Label>{t('pos.emiAmount')}</Label>
+                        <Input
+                          value={emiAmount}
+                          inputMode="decimal"
+                          placeholder="0"
+                          onChange={(e) => setEmiAmount(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label>{t('pos.emiCardRef')}</Label>
+                        <Input
+                          value={emiCardRef}
+                          maxLength={60}
+                          onChange={(e) => setEmiCardRef(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                    <p className="text-xs text-muted-foreground">{t('pos.emiDownPaymentHint')}</p>
+                    {emiPreview ? (
+                      <dl className="space-y-1 rounded-md border bg-background p-2 text-sm">
+                        <div className="flex justify-between font-semibold">
+                          <dt>{t('pos.emiMonthly')}</dt>
+                          <dd>{formatBDT(emiPreview.monthlyEmiPoisha)}</dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt>{t('pos.emiInterest')}</dt>
+                          <dd>{formatBDT(emiPreview.totalInterestPoisha)}</dd>
+                        </div>
+                        {emiPreview.processingFeePoisha > 0 ? (
+                          <div className="flex justify-between">
+                            <dt>{t('pos.emiFee')}</dt>
+                            <dd>{formatBDT(emiPreview.processingFeePoisha)}</dd>
+                          </div>
+                        ) : null}
+                        <div className="flex justify-between">
+                          <dt>{t('pos.emiTotalPayable')}</dt>
+                          <dd>{formatBDT(emiPreview.totalPayablePoisha)}</dd>
+                        </div>
+                        <div className="flex justify-between text-muted-foreground">
+                          <dt>{t('pos.emiSettlement')}</dt>
+                          <dd>{formatBDT(emiPreview.settlementExpectedPoisha)}</dd>
+                        </div>
+                      </dl>
+                    ) : null}
+                    {totals.emiNeedsCustomer ? (
+                      <p className="text-xs font-semibold text-destructive">
+                        {t('pos.emiCustomerRequired')}
+                      </p>
+                    ) : null}
+                    {totals.emiBelowMin ? (
+                      <p className="text-xs font-semibold text-destructive">
+                        {t('pos.emiBelowMin')}
+                      </p>
+                    ) : null}
+                    {totals.emiIncomplete && emiBanks.length > 0 ? (
+                      <p className="text-xs text-destructive">{t('pos.emiIncomplete')}</p>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
             <dl className="space-y-1 text-sm">
               <div className="flex justify-between">
                 <dt>{t('pos.subtotal')}</dt>
@@ -2235,7 +2455,7 @@ export default function PosPage() {
                 <dt>{t('pos.total')}</dt>
                 <dd>{formatBDT(totals.total)}</dd>
               </div>
-              {totals.exchangeTotal > 0 || totals.storedTotal > 0 ? (
+              {totals.exchangeTotal > 0 || totals.storedTotal > 0 || totals.emiTotal > 0 ? (
                 <>
                   {totals.exchangeTotal > 0 ? (
                     <div className="flex justify-between">
@@ -2253,6 +2473,15 @@ export default function PosPage() {
                     <div className="flex justify-between">
                       <dt>{t('pos.walletTotal')}</dt>
                       <dd>-{formatBDT(totals.walletTotal)}</dd>
+                    </div>
+                  ) : null}
+                  {totals.emiTotal > 0 ? (
+                    <div className="flex justify-between">
+                      <dt>
+                        {t('pos.emiTotal')}
+                        {emiBankName ? ` (${emiBankName} · ${emiTenure})` : ''}
+                      </dt>
+                      <dd>-{formatBDT(totals.emiTotal)}</dd>
                     </div>
                   ) : null}
                   <div className="flex justify-between font-semibold">
@@ -2352,6 +2581,9 @@ export default function PosPage() {
                   totals.giftIncomplete ||
                   totals.giftExceedsBalance ||
                   totals.walletExceedsBalance ||
+                  totals.emiIncomplete ||
+                  totals.emiBelowMin ||
+                  totals.emiNeedsCustomer ||
                   (totals.due > 0 && !customer)
                 }
                 onClick={completeSale}
