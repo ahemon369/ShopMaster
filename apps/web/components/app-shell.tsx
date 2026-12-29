@@ -40,6 +40,7 @@ import {
   Sun,
   Users,
   Warehouse,
+  Wrench,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -66,7 +67,13 @@ import { useSessionStore } from '@/stores/session';
 const selectClass =
   'flex h-10 max-w-[10rem] rounded-md border border-input bg-background px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-none';
 
-type NavItem = { href: string; label: string; labelKey: I18nKey; icon: typeof LayoutDashboard; feature?: string };
+type NavItem = {
+  href: string;
+  label: string;
+  labelKey: I18nKey;
+  icon: typeof LayoutDashboard;
+  feature?: string;
+};
 const NAV: NavItem[] = [
   { href: '/app', label: 'Dashboard', labelKey: 'nav.dashboard', icon: LayoutDashboard },
   { href: '/app/pos', label: 'POS', labelKey: 'nav.pos', icon: ShoppingCart },
@@ -74,23 +81,62 @@ const NAV: NavItem[] = [
   { href: '/app/quotations', label: 'Quotations', labelKey: 'nav.quotations', icon: FileText },
   { href: '/app/offers', label: 'Offers', labelKey: 'nav.offers', icon: Megaphone },
   { href: '/app/challans', label: 'Challans', labelKey: 'nav.challans', icon: Truck },
+  { href: '/app/service-jobs', label: 'Service jobs', labelKey: 'nav.serviceJobs', icon: Wrench },
   { href: '/app/customers', label: 'Customers & baki', labelKey: 'nav.customers', icon: HandCoins },
-  { href: '/app/due-reminders', label: 'Baki reminders', labelKey: 'nav.dueReminders', icon: BellRing },
-  { href: '/app/installments', label: 'Installments (kisti)', labelKey: 'nav.installments', icon: CalendarClock },
+  {
+    href: '/app/due-reminders',
+    label: 'Baki reminders',
+    labelKey: 'nav.dueReminders',
+    icon: BellRing,
+  },
+  {
+    href: '/app/installments',
+    label: 'Installments (kisti)',
+    labelKey: 'nav.installments',
+    icon: CalendarClock,
+  },
   { href: '/app/purchases', label: 'Purchases', labelKey: 'nav.purchases', icon: ClipboardList },
   { href: '/app/suppliers', label: 'Suppliers', labelKey: 'nav.suppliers', icon: Truck },
-  { href: '/app/supplier-payments', label: 'Supplier payments', labelKey: 'nav.supplierPayments', icon: CalendarClock },
+  {
+    href: '/app/supplier-payments',
+    label: 'Supplier payments',
+    labelKey: 'nav.supplierPayments',
+    icon: CalendarClock,
+  },
   { href: '/app/accounting', label: 'Accounting', labelKey: 'nav.accounting', icon: Calculator },
   { href: '/app/day-closing', label: 'Day closing', labelKey: 'nav.dayClosing', icon: Banknote },
   { href: '/app/reports', label: 'Reports', labelKey: 'nav.reports', icon: ChartColumn },
-  { href: '/app/notifications', label: 'Notifications', labelKey: 'nav.notifications', icon: BellRing },
+  {
+    href: '/app/notifications',
+    label: 'Notifications',
+    labelKey: 'nav.notifications',
+    icon: BellRing,
+  },
   { href: '/app/products', label: 'Products', labelKey: 'nav.products', icon: Package },
   { href: '/app/inventory', label: 'Inventory', labelKey: 'nav.inventory', icon: Warehouse },
   { href: '/app/expiry', label: 'Expiry alerts', labelKey: 'nav.expiry', icon: CalendarClock },
   { href: '/app/categories', label: 'Categories', labelKey: 'nav.categories', icon: FolderTree },
-  { href: '/app/restaurant', label: 'Restaurant', labelKey: 'nav.restaurant', icon: UtensilsCrossed, feature: 'restaurant.tables' },
-  { href: '/app/pharmacy', label: 'Batches & expiry', labelKey: 'nav.pharmacy', icon: Pill, feature: 'pharmacy.batchExpiry' },
-  { href: '/app/electronics', label: 'Serials & warranty', labelKey: 'nav.electronics', icon: ScanBarcode, feature: 'electronics.serialWarranty' },
+  {
+    href: '/app/restaurant',
+    label: 'Restaurant',
+    labelKey: 'nav.restaurant',
+    icon: UtensilsCrossed,
+    feature: 'restaurant.tables',
+  },
+  {
+    href: '/app/pharmacy',
+    label: 'Batches & expiry',
+    labelKey: 'nav.pharmacy',
+    icon: Pill,
+    feature: 'pharmacy.batchExpiry',
+  },
+  {
+    href: '/app/electronics',
+    label: 'Serials & warranty',
+    labelKey: 'nav.electronics',
+    icon: ScanBarcode,
+    feature: 'electronics.serialWarranty',
+  },
   { href: '/app/branches', label: 'Branches', labelKey: 'nav.branches', icon: Building2 },
   { href: '/app/employees', label: 'Employees', labelKey: 'nav.employees', icon: Briefcase },
   { href: '/app/members', label: 'Members', labelKey: 'nav.members', icon: Users },
@@ -363,26 +409,28 @@ export function AppShell({ children }: { children: ReactNode }) {
       </div>
 
       <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Main">
-        {NAV.filter((item) => !item.feature || features.data?.features[item.feature]).map((item) => {
-          const active =
-            item.href === '/app' ? pathname === '/app' : pathname.startsWith(item.href);
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              title={collapsed ? t(item.labelKey) : undefined}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${
-                active
-                  ? 'bg-primary/10 font-medium text-primary'
-                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-              } ${collapsed ? 'justify-center px-0' : ''}`}
-            >
-              <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden />
-              {!collapsed && <span className="truncate">{t(item.labelKey)}</span>}
-            </Link>
-          );
-        })}
+        {NAV.filter((item) => !item.feature || features.data?.features[item.feature]).map(
+          (item) => {
+            const active =
+              item.href === '/app' ? pathname === '/app' : pathname.startsWith(item.href);
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                title={collapsed ? t(item.labelKey) : undefined}
+                className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${
+                  active
+                    ? 'bg-primary/10 font-medium text-primary'
+                    : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                } ${collapsed ? 'justify-center px-0' : ''}`}
+              >
+                <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden />
+                {!collapsed && <span className="truncate">{t(item.labelKey)}</span>}
+              </Link>
+            );
+          },
+        )}
         {user.isSuperAdmin && (
           <Link
             href="/admin"
@@ -733,8 +781,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                         timeZone: 'Asia/Dhaka',
                       })})`
                     : ''}
-                  . POS sales queue on this device and sync automatically once you reconnect
-                  and your session is revalidated.
+                  . POS sales queue on this device and sync automatically once you reconnect and
+                  your session is revalidated.
                 </span>
               </p>
               <Button

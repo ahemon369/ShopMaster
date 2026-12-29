@@ -17,6 +17,7 @@ import { ReportsModule } from './modules/reports/reports.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { PurchasesModule } from './modules/purchases/purchases.module';
 import { SalesModule } from './modules/sales/sales.module';
+import { ServiceJobsModule } from './modules/service-jobs/service-jobs.module';
 import { SpecializedModule } from './modules/specialized/specialized.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
 
@@ -36,6 +37,7 @@ import { UploadsModule } from './modules/uploads/uploads.module';
     InventoryModule,
     DashboardModule,
     SalesModule,
+    ServiceJobsModule,
     PurchasesModule,
     AccountingModule,
     EmployeesModule,

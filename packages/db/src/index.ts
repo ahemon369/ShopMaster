@@ -110,6 +110,8 @@ export const TENANT_OWNED_MODELS = [
   // Season/Eid offers + broadcast
   'OfferCampaign',
   'OfferSendLog',
+  // Repair / service job cards
+  'ServiceJob',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([
@@ -178,5 +180,5 @@ export function tenantScopedClient(tenantId: string) {
 
 export type TenantScopedClient = ReturnType<typeof tenantScopedClient>;
 
-export * from "./notifications";
-export * from "./daily-summary";
+export * from './notifications';
+export * from './daily-summary';

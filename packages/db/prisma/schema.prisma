@@ -135,6 +135,7 @@ model Tenant {
   installmentSchedules      InstallmentSchedule[]
   deliveryChallans          DeliveryChallan[]
   deliveryChallanItems      DeliveryChallanItem[]
+  serviceJobs               ServiceJob[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -231,6 +232,7 @@ model Membership {
   offerSendsSent          OfferSendLog[]     @relation("OfferSentBy")
   installmentPlansCreated InstallmentPlan[]  @relation("InstallmentPlanCreatedBy")
   challansCreated         DeliveryChallan[]  @relation("ChallanCreatedBy")
+  serviceJobsCreated      ServiceJob[]       @relation("ServiceJobCreatedBy")
   employeeRecord          Employee?
 
   @@unique([tenantId, userId])
@@ -275,6 +277,7 @@ model Branch {
   quotations             Quotation[]
   installmentPlans       InstallmentPlan[]
   deliveryChallans       DeliveryChallan[]
+  serviceJobs            ServiceJob[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -871,6 +874,7 @@ model Customer {
   installmentPlans InstallmentPlan[]
   deliveryChallans DeliveryChallan[]
   offerSendLogs    OfferSendLog[]
+  serviceJobs      ServiceJob[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -1396,6 +1400,10 @@ model Payment {
   customerId            String?
   supplierId            String?
   expenseId             String?
+  /// Repair/service job card payment (advance / delivery balance / refund).
+  /// Deliberately NOT customerId-linked: dashboard "collected" is sale/baki
+  /// money; service cash still lands in day-closing otherCashIn.
+  serviceJobId          String?
   /// Phase 10: set when a BANK-method payment moves a tracked bank
   /// account; BankAccount.currentBalance is updated in the same tx.
   bankAccountId         String?
@@ -1412,6 +1420,7 @@ model Payment {
   customer    Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
   supplier    Supplier?    @relation(fields: [supplierId], references: [id], onDelete: SetNull)
   expense     Expense?     @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  serviceJob  ServiceJob?  @relation(fields: [serviceJobId], references: [id], onDelete: SetNull)
   bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
   createdBy   Membership?  @relation("PaymentCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
 
@@ -1422,6 +1431,7 @@ model Payment {
   @@index([tenantId, customerId, paidAt])
   @@index([tenantId, supplierId, paidAt])
   @@index([tenantId, expenseId])
+  @@index([tenantId, serviceJobId])
   @@index([tenantId, bankAccountId, paidAt])
 }
 
@@ -1498,6 +1508,7 @@ model Employee {
   membership     Membership?     @relation(fields: [membershipId], references: [id], onDelete: SetNull)
   attendances    Attendance[]
   salaryPayments SalaryPayment[]
+  serviceJobs    ServiceJob[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -2432,4 +2443,70 @@ model OfferSendLog {
 
   @@unique([offerId, customerId])
   @@index([tenantId, offerId])
+}
+
+enum ServiceJobStatus {
+  RECEIVED
+  DIAGNOSING
+  REPAIRING
+  READY
+  DELIVERED
+  CANCELLED
+}
+
+/// Repair / service job card (mobile, electronics, general repair).
+/// number JC-000001 minted from TenantCounter key=SERVICE_JOB in the
+/// create transaction. Money: advance + delivery payments are Payment
+/// rows (serviceJobId, direction IN; cancel refund OUT) so cash/bkash
+/// reconcile in day closing (otherCashIn / mobile totals) without
+/// polluting sale "collected". paidAmount is a cached net of those rows,
+/// updated in the same transaction as every payment.
+model ServiceJob {
+  id                    String           @id @default(cuid())
+  tenantId              String
+  branchId              String
+  customerId            String?
+  technicianId          String?
+  number                String
+  status                ServiceJobStatus @default(RECEIVED)
+  customerName          String
+  customerPhone         String?
+  device                String
+  brand                 String?
+  model                 String?
+  imeiSerial            String?
+  problem               String
+  accessories           String?
+  diagnosis             String?
+  estimatedCost         Decimal          @default(0) @db.Decimal(14, 2)
+  finalCost             Decimal?         @db.Decimal(14, 2)
+  partsCost             Decimal          @default(0) @db.Decimal(14, 2)
+  paidAmount            Decimal          @default(0) @db.Decimal(14, 2)
+  promisedAt            DateTime?
+  receivedAt            DateTime         @default(now())
+  readyAt               DateTime?
+  deliveredAt           DateTime?
+  cancelledAt           DateTime?
+  deliveredTo           String?
+  note                  String?
+  createdByMembershipId String?
+  deletedAt             DateTime?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch     Branch      @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  customer   Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  technician Employee?   @relation(fields: [technicianId], references: [id], onDelete: SetNull)
+  createdBy  Membership? @relation("ServiceJobCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+  payments   Payment[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId, status, receivedAt])
+  @@index([tenantId, branchId, status])
+  @@index([tenantId, customerPhone])
+  @@index([tenantId, customerId])
+  @@index([tenantId, technicianId])
+  @@index([tenantId, promisedAt])
+  @@index([tenantId, deletedAt])
 }

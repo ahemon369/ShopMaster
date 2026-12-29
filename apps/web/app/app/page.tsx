@@ -69,7 +69,11 @@ function Skeleton({ rows = 3 }: { rows?: number }) {
   return (
     <div className="space-y-2" aria-label="Loading">
       {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="h-4 animate-pulse rounded bg-muted" style={{ width: `${92 - i * 14}%` }} />
+        <div
+          key={i}
+          className="h-4 animate-pulse rounded bg-muted"
+          style={{ width: `${92 - i * 14}%` }}
+        />
       ))}
     </div>
   );
@@ -189,7 +193,8 @@ export default function DashboardPage() {
   const [preset, setPreset] = useState<DashboardPreset>('today');
   const [customFrom, setCustomFrom] = useState(dhakaToday());
   const [customTo, setCustomTo] = useState(dhakaToday());
-  const customValid = preset !== 'custom' || (customFrom <= customTo && Boolean(customFrom && customTo));
+  const customValid =
+    preset !== 'custom' || (customFrom <= customTo && Boolean(customFrom && customTo));
 
   const params: DashboardParams = useMemo(
     () => ({
@@ -248,6 +253,12 @@ export default function DashboardPage() {
     enabled: ready,
   });
 
+  const serviceJobs = useQuery({
+    queryKey: ['dashboard', 'service-jobs', tenantId, branchId ?? 'all'],
+    queryFn: () => api.serviceJobSummary(branchId ?? undefined),
+    enabled: ready,
+  });
+
   const m = summary.data?.metrics;
   const d = summary.data?.deltas;
   const branchName = branchId
@@ -278,7 +289,9 @@ export default function DashboardPage() {
 
   return (
     <AppShell>
-      <div className="mb-4"><OfferBanner /></div>
+      <div className="mb-4">
+        <OfferBanner />
+      </div>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">{t('dash.title')}</h1>
@@ -288,7 +301,11 @@ export default function DashboardPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap gap-1 rounded-xl border bg-card p-1" role="tablist" aria-label={t('dash.dateRange')}>
+          <div
+            className="flex flex-wrap gap-1 rounded-xl border bg-card p-1"
+            role="tablist"
+            aria-label={t('dash.dateRange')}
+          >
             {PRESETS.map((p) => (
               <button
                 key={p.value}
@@ -388,7 +405,9 @@ export default function DashboardPage() {
         <KpiCard
           label={t('dash.totalProducts')}
           value={m ? String(m.totalProducts) : '—'}
-          sub={m ? `${m.lowStockCount} low-stock alert${m.lowStockCount === 1 ? '' : 's'}` : undefined}
+          sub={
+            m ? `${m.lowStockCount} low-stock alert${m.lowStockCount === 1 ? '' : 's'}` : undefined
+          }
           icon={Boxes}
           loading={summary.isLoading}
         />
@@ -417,9 +436,16 @@ export default function DashboardPage() {
               </span>
               <span className="ml-auto">Peak {formatTaka(String(chartMax))}</span>
             </div>
-            <div className="mt-4 flex h-52 items-end gap-1 sm:gap-2" role="img" aria-label="Gross sales and expenses bar chart">
+            <div
+              className="mt-4 flex h-52 items-end gap-1 sm:gap-2"
+              role="img"
+              aria-label="Gross sales and expenses bar chart"
+            >
               {points.map((point) => (
-                <div key={point.date} className="flex min-w-0 flex-1 items-end justify-center gap-0.5">
+                <div
+                  key={point.date}
+                  className="flex min-w-0 flex-1 items-end justify-center gap-0.5"
+                >
                   <div
                     title={`${point.date}: gross sales ${formatTaka(point.salesTotal)}, revenue ${formatTaka(point.revenueTotal)}, ${point.orders} orders`}
                     className="w-full max-w-6 rounded-t bg-primary transition-all"
@@ -439,7 +465,10 @@ export default function DashboardPage() {
             </div>
             <div className="mt-2 flex gap-1 sm:gap-2">
               {points.map((point, index) => (
-                <div key={point.date} className="min-w-0 flex-1 text-center text-[10px] text-muted-foreground">
+                <div
+                  key={point.date}
+                  className="min-w-0 flex-1 text-center text-[10px] text-muted-foreground"
+                >
                   {points.length <= 14 || index % Math.ceil(points.length / 10) === 0
                     ? point.date.slice(5)
                     : ''}
@@ -531,9 +560,7 @@ export default function DashboardPage() {
         <Widget
           title={t('dash.lowStock')}
           subtitle={
-            lowStock.data
-              ? `${lowStock.data.count}${t('dash.lowStockSubtitleSuffix')}`
-              : undefined
+            lowStock.data ? `${lowStock.data.count}${t('dash.lowStockSubtitleSuffix')}` : undefined
           }
           query={lowStock}
           empty={(lowStock.data?.items.length ?? 0) === 0}
@@ -546,7 +573,10 @@ export default function DashboardPage() {
         >
           <ul className="divide-y">
             {lowStock.data?.items.map((item) => (
-              <li key={`${item.branch.id}-${item.productId}`} className="flex items-center gap-3 py-2.5 text-sm">
+              <li
+                key={`${item.branch.id}-${item.productId}`}
+                className="flex items-center gap-3 py-2.5 text-sm"
+              >
                 <AlertTriangle
                   className={`h-4 w-4 shrink-0 ${item.quantity === 0 ? 'text-destructive' : 'text-amber-500'}`}
                   aria-hidden
@@ -571,52 +601,138 @@ export default function DashboardPage() {
           </ul>
         </Widget>
 
-<Widget
+        <Widget
           title={t('dash.expiry')}
-          subtitle={expiry.data ? `${expiry.data.summary.expired.batches + expiry.data.summary.within30.batches} ${t('dash.expirySubtitle')}` : undefined}
+          subtitle={
+            expiry.data
+              ? `${expiry.data.summary.expired.batches + expiry.data.summary.within30.batches} ${t('dash.expirySubtitle')}`
+              : undefined
+          }
           query={expiry}
           empty={expiryUrgent.length === 0}
           emptyMessage={t('dash.expiryEmpty')}
-          action={<Link href="/app/expiry" className="text-xs font-medium text-primary hover:underline">{t('dash.viewExpiry')}</Link>}
+          action={
+            <Link href="/app/expiry" className="text-xs font-medium text-primary hover:underline">
+              {t('dash.viewExpiry')}
+            </Link>
+          }
         >
           <ul className="divide-y">
             {expiryUrgent.slice(0, 5).map((item) => (
               <li key={item.id} className="flex items-center gap-3 py-2.5 text-sm">
-                <AlertTriangle className={`h-4 w-4 shrink-0 ${item.daysLeft < 0 ? 'text-destructive' : 'text-amber-500'}`} aria-hidden />
+                <AlertTriangle
+                  className={`h-4 w-4 shrink-0 ${item.daysLeft < 0 ? 'text-destructive' : 'text-amber-500'}`}
+                  aria-hidden
+                />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">{item.productName}</span>
-                  <span className="block text-xs text-muted-foreground">{item.batchNo} · {item.expiryDate} · {item.quantity}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {item.batchNo} · {item.expiryDate} · {item.quantity}
+                  </span>
                 </span>
-                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.daysLeft < 0 ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'}`}>
-                  {item.daysLeft < 0 ? t('expiry.expiredBadge') : `${item.daysLeft} ${t('expiry.daysSuffix')}`}
+                <span
+                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.daysLeft < 0 ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'}`}
+                >
+                  {item.daysLeft < 0
+                    ? t('expiry.expiredBadge')
+                    : `${item.daysLeft} ${t('expiry.daysSuffix')}`}
                 </span>
               </li>
             ))}
           </ul>
         </Widget>
 
-
         <Widget
           title={t('dash.supplierDue')}
-          subtitle={supplierDue.data ? `${supplierDue.data.summary.dueThisWeekCount} ${t('dash.supplierDueSubtitle')}` : undefined}
+          subtitle={
+            supplierDue.data
+              ? `${supplierDue.data.summary.dueThisWeekCount} ${t('dash.supplierDueSubtitle')}`
+              : undefined
+          }
           query={supplierDue}
           empty={(supplierDue.data?.items.length ?? 0) === 0}
           emptyMessage={t('dash.supplierDueEmpty')}
-          action={<Link href="/app/supplier-payments" className="text-xs font-medium text-primary hover:underline">{t('dash.viewSupplierPayments')}</Link>}
+          action={
+            <Link
+              href="/app/supplier-payments"
+              className="text-xs font-medium text-primary hover:underline"
+            >
+              {t('dash.viewSupplierPayments')}
+            </Link>
+          }
         >
           <ul className="divide-y">
             {(supplierDue.data?.items ?? []).slice(0, 5).map((item) => (
               <li key={item.supplierId} className="flex items-center gap-3 py-2.5 text-sm">
-                <AlertTriangle className={`h-4 w-4 shrink-0 ${item.daysUntilDue < 0 ? 'text-destructive' : 'text-amber-500'}`} aria-hidden />
+                <AlertTriangle
+                  className={`h-4 w-4 shrink-0 ${item.daysUntilDue < 0 ? 'text-destructive' : 'text-amber-500'}`}
+                  aria-hidden
+                />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">{item.name}</span>
-                  <span className="block text-xs text-muted-foreground">{item.effectiveDueDate}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {item.effectiveDueDate}
+                  </span>
                 </span>
-                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.daysUntilDue < 0 ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'}`}>
+                <span
+                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.daysUntilDue < 0 ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'}`}
+                >
                   {formatTaka(item.dueAmount)}
                 </span>
               </li>
             ))}
+          </ul>
+        </Widget>
+
+        <Widget
+          title={t('dash.serviceJobs')}
+          subtitle={
+            serviceJobs.data
+              ? `${serviceJobs.data.ready + serviceJobs.data.overdue} ${t('dash.serviceJobsSubtitle')}`
+              : undefined
+          }
+          query={serviceJobs}
+          empty={
+            Boolean(serviceJobs.data) &&
+            serviceJobs.data!.ready === 0 &&
+            serviceJobs.data!.overdue === 0 &&
+            serviceJobs.data!.inProgress === 0
+          }
+          emptyMessage={t('dash.serviceJobsEmpty')}
+          action={
+            <Link
+              href="/app/service-jobs"
+              className="text-xs font-medium text-primary hover:underline"
+            >
+              {t('dash.viewServiceJobs')}
+            </Link>
+          }
+        >
+          <ul className="divide-y">
+            <li className="flex items-center justify-between py-2.5 text-sm">
+              <span>{t('dash.serviceReady')}</span>
+              <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                {serviceJobs.data?.ready ?? 0}
+              </span>
+            </li>
+            <li className="flex items-center justify-between py-2.5 text-sm">
+              <span>{t('dash.serviceOverdue')}</span>
+              <span className="rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-700 dark:bg-red-950 dark:text-red-300">
+                {serviceJobs.data?.overdue ?? 0}
+              </span>
+            </li>
+            <li className="flex items-center justify-between py-2.5 text-sm">
+              <span>{t('dash.serviceInProgress')}</span>
+              <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold">
+                {serviceJobs.data?.inProgress ?? 0}
+              </span>
+            </li>
+            <li className="flex items-center justify-between py-2.5 text-sm">
+              <span>{t('serviceJobs.balanceDue')}</span>
+              <span className="font-semibold">
+                {formatTaka(serviceJobs.data?.balanceDue ?? '0')}
+              </span>
+            </li>
           </ul>
         </Widget>
 
@@ -634,7 +750,10 @@ export default function DashboardPage() {
               const Icon =
                 item.type === 'SALE' ? ShoppingBag : item.type === 'EXPENSE' ? Receipt : Banknote;
               return (
-                <li key={`${item.type}-${item.id}`} className="flex items-center gap-3 py-2.5 text-sm">
+                <li
+                  key={`${item.type}-${item.id}`}
+                  className="flex items-center gap-3 py-2.5 text-sm"
+                >
                   <span
                     className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
                       incoming

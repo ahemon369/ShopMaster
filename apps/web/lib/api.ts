@@ -514,8 +514,7 @@ export const api = {
     request<Coupon>(`/coupons/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
   deleteCoupon: (id: string) => request<{ ok: true }>(`/coupons/${id}`, { method: 'DELETE' }, true),
   offers: () => request<{ items: OfferCampaign[] }>('/offers', { method: 'GET' }, true),
-  activeOffers: () =>
-    request<{ items: ActiveOffer[] }>('/offers/active', { method: 'GET' }, true),
+  activeOffers: () => request<{ items: ActiveOffer[] }>('/offers/active', { method: 'GET' }, true),
   createOffer: (input: OfferInput) =>
     request<OfferCampaign>('/offers', { method: 'POST', body: JSON.stringify(input) }, true),
   updateOffer: (id: string, input: Partial<OfferInput>) =>
@@ -620,7 +619,11 @@ export const api = {
   createChallan: (input: ChallanInput) =>
     request<DeliveryChallan>('/challans', { method: 'POST', body: JSON.stringify(input) }, true),
   updateChallan: (id: string, input: ChallanInput) =>
-    request<DeliveryChallan>(`/challans/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+    request<DeliveryChallan>(
+      `/challans/${id}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
   setChallanStatus: (id: string, status: string, receivedBy?: string) =>
     request<DeliveryChallan>(
       `/challans/${id}/status`,
@@ -629,6 +632,58 @@ export const api = {
     ),
   deleteChallan: (id: string) =>
     request<{ ok: true }>(`/challans/${id}`, { method: 'DELETE' }, true),
+  serviceJobs: (params: { status?: string; branchId?: string; search?: string } = {}) => {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<{ items: ServiceJob[]; total: number }>(
+      `/service-jobs?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  serviceJobSummary: (branchId?: string) =>
+    request<ServiceJobSummary>(
+      `/service-jobs/summary${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  serviceJob: (id: string) => request<ServiceJob>(`/service-jobs/${id}`, { method: 'GET' }, true),
+  createServiceJob: (input: ServiceJobInput) =>
+    request<ServiceJob>('/service-jobs', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateServiceJob: (id: string, input: Partial<ServiceJobInput>) =>
+    request<ServiceJob>(
+      `/service-jobs/${id}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
+  setServiceJobStatus: (
+    id: string,
+    input: {
+      status: string;
+      finalCost?: number;
+      partsCost?: number;
+      diagnosis?: string;
+      deliveredTo?: string;
+      paymentAmount?: number;
+      paymentMethod?: string;
+    },
+  ) =>
+    request<ServiceJob>(
+      `/service-jobs/${id}/status`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
+  collectServiceJobPayment: (
+    id: string,
+    input: { amount: number; method?: string; note?: string },
+  ) =>
+    request<ServiceJob>(
+      `/service-jobs/${id}/payments`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  deleteServiceJob: (id: string) =>
+    request<{ ok: true }>(`/service-jobs/${id}`, { method: 'DELETE' }, true),
 
   customers: (search?: string, opts?: { groupId?: string; dueOnly?: boolean }) => {
     const qs = new URLSearchParams({ pageSize: '50' });
@@ -677,7 +732,12 @@ export const api = {
   ) =>
     request<{
       customer: CustomerDetail;
-      allocations: { saleId: string; invoiceNo: string; amount: string; loyaltyPointsAwarded?: number }[];
+      allocations: {
+        saleId: string;
+        invoiceNo: string;
+        amount: string;
+        loyaltyPointsAwarded?: number;
+      }[];
       loyaltyPointsAwarded?: number;
     }>(`/customers/${id}/payments`, { method: 'POST', body: JSON.stringify(input) }, true),
   dueReminders: (filter?: string) =>
@@ -712,7 +772,11 @@ export const api = {
     startDate: string;
     note?: string;
   }) =>
-    request<InstallmentPlan>('/installments', { method: 'POST', body: JSON.stringify(input) }, true),
+    request<InstallmentPlan>(
+      '/installments',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
   payInstallment: (
     id: string,
     input: { amount: number; method?: string; reference?: string; bankAccountId?: string },
@@ -856,7 +920,11 @@ export const api = {
     id: string,
     input: { promisedPaymentDate?: string | null; promisedPaymentNote?: string | null },
   ) =>
-    request<Supplier>(`/suppliers/${id}/promise`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+    request<Supplier>(
+      `/suppliers/${id}/promise`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
   supplier: (id: string) => request<SupplierDetail>(`/suppliers/${id}`, { method: 'GET' }, true),
   updateSupplier: (id: string, input: Partial<CreateSupplierInput> & { isActive?: boolean }) =>
     request<Supplier>(`/suppliers/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
@@ -1044,17 +1112,39 @@ export const api = {
   dayClosingPreview: (params: { date?: string; branchId?: string; openingCash?: string } = {}) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
-    return request<DayClosingPreview>(`/accounting/day-closing/preview?${qs.toString()}`, { method: 'GET' }, true);
+    return request<DayClosingPreview>(
+      `/accounting/day-closing/preview?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
   },
   dayClosings: (params: { branchId?: string; limit?: string } = {}) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
-    return request<{ items: DayClosing[] }>(`/accounting/day-closing?${qs.toString()}`, { method: 'GET' }, true);
+    return request<{ items: DayClosing[] }>(
+      `/accounting/day-closing?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
   },
-  closeDay: (input: { date?: string; branchId?: string; openingCash: number; countedCash: number; note?: string }) =>
-    request<DayClosing>('/accounting/day-closing', { method: 'POST', body: JSON.stringify(input) }, true),
+  closeDay: (input: {
+    date?: string;
+    branchId?: string;
+    openingCash: number;
+    countedCash: number;
+    note?: string;
+  }) =>
+    request<DayClosing>(
+      '/accounting/day-closing',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
   reopenDayClosing: (id: string) =>
-    request<{ reopened: boolean; id: string }>(`/accounting/day-closing/${id}`, { method: 'DELETE' }, true),
+    request<{ reopened: boolean; id: string }>(
+      `/accounting/day-closing/${id}`,
+      { method: 'DELETE' },
+      true,
+    ),
   financialSummary: () =>
     request<FinancialSummary>('/accounting/financial-summary', { method: 'GET' }, true),
   activityLogs: (params: Record<string, string | undefined> = {}) => {
@@ -1969,26 +2059,53 @@ export interface CreateSaleInput {
 }
 
 export interface OfferCampaign {
-  id: string; title: string; message: string; discountText: string | null;
-  couponId: string | null; couponCode: string | null;
-  startsAt: string; endsAt: string; isPublished: boolean;
-  status: 'DRAFT' | 'ACTIVE' | 'ENDED'; upcoming: boolean;
-  sentCount: number; audienceCount: number; createdAt: string; updatedAt: string;
+  id: string;
+  title: string;
+  message: string;
+  discountText: string | null;
+  couponId: string | null;
+  couponCode: string | null;
+  startsAt: string;
+  endsAt: string;
+  isPublished: boolean;
+  status: 'DRAFT' | 'ACTIVE' | 'ENDED';
+  upcoming: boolean;
+  sentCount: number;
+  audienceCount: number;
+  createdAt: string;
+  updatedAt: string;
 }
 export interface OfferInput {
-  title: string; message: string; discountText?: string; couponId?: string | null;
-  startsAt: string; endsAt: string; isPublished?: boolean;
+  title: string;
+  message: string;
+  discountText?: string;
+  couponId?: string | null;
+  startsAt: string;
+  endsAt: string;
+  isPublished?: boolean;
 }
 export interface ActiveOffer {
-  id: string; title: string; discountText: string | null;
-  couponCode: string | null; endsAt: string;
+  id: string;
+  title: string;
+  discountText: string | null;
+  couponCode: string | null;
+  endsAt: string;
 }
 export interface OfferAudienceItem {
-  id: string; name: string; phone: string | null; loyaltyPoints: number;
-  due: string; priceTier: string; sent: boolean; sentAt: string | null; message: string;
+  id: string;
+  name: string;
+  phone: string | null;
+  loyaltyPoints: number;
+  due: string;
+  priceTier: string;
+  sent: boolean;
+  sentAt: string | null;
+  message: string;
 }
 export interface OfferAudience {
-  offer: OfferCampaign; shopName: string; items: OfferAudienceItem[];
+  offer: OfferCampaign;
+  shopName: string;
+  items: OfferAudienceItem[];
   progress: { sent: number; total: number };
 }
 export interface Coupon {
@@ -2202,7 +2319,6 @@ export interface QuotationInput {
   note?: string;
 }
 
-
 export interface DeliveryChallanItem {
   id: string;
   productId: string | null;
@@ -2265,6 +2381,80 @@ export interface ChallanInput {
     unitLabel?: string;
   }[];
   note?: string;
+}
+
+export interface ServiceJobPayment {
+  id: string;
+  direction: 'IN' | 'OUT';
+  method: string;
+  amount: string;
+  reference: string | null;
+  note: string | null;
+  paidAt: string;
+}
+export interface ServiceJob {
+  id: string;
+  branchId: string;
+  customerId: string | null;
+  technicianId: string | null;
+  number: string;
+  status: string;
+  customerName: string;
+  customerPhone: string | null;
+  device: string;
+  brand: string | null;
+  model: string | null;
+  imeiSerial: string | null;
+  problem: string;
+  accessories: string | null;
+  diagnosis: string | null;
+  estimatedCost: string;
+  finalCost: string | null;
+  partsCost: string;
+  paidAmount: string;
+  billAmount: string;
+  balanceDue: string;
+  profit: string | null;
+  isOverdue: boolean;
+  promisedAt: string | null;
+  receivedAt: string;
+  readyAt: string | null;
+  deliveredAt: string | null;
+  deliveredTo: string | null;
+  note: string | null;
+  createdAt: string;
+  branch: { id: string; name: string; code: string; address: string | null; phone: string | null };
+  customer: { id: string; name: string; phone: string | null } | null;
+  technician: { id: string; name: string; phone: string | null; designation: string | null } | null;
+  payments: ServiceJobPayment[];
+  business?: DeliveryChallan['business'];
+}
+export interface ServiceJobInput {
+  branchId?: string;
+  customerId?: string;
+  customerName?: string;
+  customerPhone?: string;
+  device?: string;
+  brand?: string;
+  model?: string;
+  imeiSerial?: string;
+  problem?: string;
+  accessories?: string;
+  diagnosis?: string;
+  technicianId?: string;
+  estimatedCost?: number;
+  advanceAmount?: number;
+  advanceMethod?: string;
+  finalCost?: number;
+  partsCost?: number;
+  promisedAt?: string;
+  note?: string;
+}
+export interface ServiceJobSummary {
+  ready: number;
+  overdue: number;
+  inProgress: number;
+  balanceDue: string;
 }
 
 export interface InstallmentScheduleRow {
@@ -2372,7 +2562,12 @@ export interface DueReminderItem {
 }
 export interface DueRemindersResponse {
   shopName: string;
-  summary: { totalDue: string; customersWithDue: number; due30Plus: string; customers30Plus: number };
+  summary: {
+    totalDue: string;
+    customersWithDue: number;
+    due30Plus: string;
+    customers30Plus: number;
+  };
   items: DueReminderItem[];
 }
 export interface Customer {
@@ -3525,14 +3720,39 @@ export interface PlatformAuditLogsResponse {
   pageSize?: number;
 }
 
-export interface ExpiryBucketSummary { batches: number; units: number; valueAtCostPoisha: number }
+export interface ExpiryBucketSummary {
+  batches: number;
+  units: number;
+  valueAtCostPoisha: number;
+}
 export interface ExpiryAlertItem {
-  id: string; productId: string; productName: string; sku: string | null; barcode: string | null;
-  variantName: string | null; batchNo: string; branchId: string | null; branchName: string | null;
-  warehouseName: string | null; quantity: number; expiryDate: string; daysLeft: number;
-  unitCostPoisha: number; valueAtCostPoisha: number; bucket: string;
+  id: string;
+  productId: string;
+  productName: string;
+  sku: string | null;
+  barcode: string | null;
+  variantName: string | null;
+  batchNo: string;
+  branchId: string | null;
+  branchName: string | null;
+  warehouseName: string | null;
+  quantity: number;
+  expiryDate: string;
+  daysLeft: number;
+  unitCostPoisha: number;
+  valueAtCostPoisha: number;
+  bucket: string;
 }
 export interface ExpiryAlertsResponse {
-  bucket: string; today: string; count: number; items: ExpiryAlertItem[];
-  summary: { expired: ExpiryBucketSummary; within7: ExpiryBucketSummary; within30: ExpiryBucketSummary; within90: ExpiryBucketSummary; tracked: ExpiryBucketSummary };
+  bucket: string;
+  today: string;
+  count: number;
+  items: ExpiryAlertItem[];
+  summary: {
+    expired: ExpiryBucketSummary;
+    within7: ExpiryBucketSummary;
+    within30: ExpiryBucketSummary;
+    within90: ExpiryBucketSummary;
+    tracked: ExpiryBucketSummary;
+  };
 }

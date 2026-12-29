@@ -1,8 +1,5 @@
 /** Shared enums/constants used by both web and api. Keep runtime-dependency free. */
-import {
-  DEFAULT_LOYALTY_CATEGORY_RATES,
-  type LoyaltyCategoryKey,
-} from './loyalty';
+import { DEFAULT_LOYALTY_CATEGORY_RATES, type LoyaltyCategoryKey } from './loyalty';
 
 export const SHOP_TYPES = [
   'GENERAL',
@@ -84,6 +81,10 @@ export const PERMISSIONS = [
   'restaurant.order',
   'restaurant.kitchen',
   'restaurant.bill',
+  // Repair / service job cards.
+  'service.view',
+  'service.manage',
+  'service.pay',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -136,6 +137,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'restaurant.order',
     'restaurant.kitchen',
     'restaurant.bill',
+    'service.view',
+    'service.manage',
+    'service.pay',
   ],
   CASHIER: [
     'dashboard.view',
@@ -150,6 +154,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'restaurant.view',
     'restaurant.order',
     'restaurant.bill',
+    'service.view',
+    'service.manage',
+    'service.pay',
   ],
   INVENTORY_OFFICER: [
     'dashboard.view',
@@ -163,6 +170,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'purchase.receive',
     'purchase.return',
     'supplier.manage',
+    'service.view',
+    'service.manage',
   ],
   ACCOUNTANT: [
     'dashboard.view',
@@ -188,9 +197,17 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'report.profit.view',
     'report.export',
     'audit.view',
+    'service.view',
+    'service.pay',
   ],
   // Minimal role (Phase 4): can sign in and see the dashboard shell only.
-  EMPLOYEE: ['dashboard.view', 'restaurant.view', 'restaurant.kitchen', 'restaurant.order'],
+  EMPLOYEE: [
+    'dashboard.view',
+    'restaurant.view',
+    'restaurant.kitchen',
+    'restaurant.order',
+    'service.view',
+  ],
   VIEWER: [
     'dashboard.view',
     'product.view',
@@ -201,6 +218,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'expense.view',
     'report.view',
     'report.sales.view',
+    'service.view',
   ],
 };
 
