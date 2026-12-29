@@ -177,7 +177,9 @@ export class ReportsService {
         { expense: { branchId: { in: ids } } },
         { giftCard: { branchId: { in: ids } } },
         { giftCard: { branchId: null } },
-        { saleId: null, purchaseId: null, expenseId: null, giftCardId: null },
+        // COD money attributes to the delivery branch.
+        { delivery: { branchId: { in: ids } } },
+        { saleId: null, purchaseId: null, expenseId: null, giftCardId: null, deliveryId: null },
         { purchase: { branchId: null } },
         { expense: { branchId: null } },
       ],
@@ -275,7 +277,8 @@ export class ReportsService {
     const range = this.range(query, 'sales');
     const scope = await this.scope(user, query.branchId);
     const granularity = query.granularity ?? 'daily';
-    const fmt = granularity === 'daily' ? 'YYYY-MM-DD' : granularity === 'monthly' ? 'YYYY-MM' : 'YYYY';
+    const fmt =
+      granularity === 'daily' ? 'YYYY-MM-DD' : granularity === 'monthly' ? 'YYYY-MM' : 'YYYY';
     const branchSql =
       scope.kind === 'one'
         ? Prisma.sql`AND s."branchId" = ${scope.id}`
@@ -399,7 +402,10 @@ export class ReportsService {
           grossProfit: dec(tRevenue - tCogs),
         },
       ],
-      extra: { granularity, previous: { ...prev, revenue: dec(prev.revenue), sales: dec(prev.sales) } },
+      extra: {
+        granularity,
+        previous: { ...prev, revenue: dec(prev.revenue), sales: dec(prev.sales) },
+      },
       notes:
         'Counted sales: COMPLETED/PARTIALLY_RETURNED. Sales = subtotal, Revenue = totalAmount, Gross profit = revenue − COGS (expenses are in the P&L report). Collected (net) = customer payments in (sale/baki) minus sale refunds/void reversals out, by payment date — same definition as dashboard. Buckets are Dhaka calendar periods; monthly defaults to last 12 months, yearly to last 5 years.',
     };
@@ -663,9 +669,7 @@ export class ReportsService {
           AND m."createdAt" >= ${utcWall(range.start)}::timestamp
           AND m."createdAt" < ${utcWall(range.end)}::timestamp
           ${typeSql} ${branchSql}`,
-      this.prisma.db.$queryRaw<
-        { name: string; inQty: bigint; outQty: bigint; value: bigint }[]
-      >`
+      this.prisma.db.$queryRaw<{ name: string; inQty: bigint; outQty: bigint; value: bigint }[]>`
         SELECT p."name" AS name,
                COALESCE(SUM(CASE WHEN m."quantityDelta" >= 0 THEN m."quantityDelta" ELSE 0 END),0) AS "inQty",
                COALESCE(SUM(CASE WHEN m."quantityDelta" < 0 THEN -m."quantityDelta" ELSE 0 END),0) AS "outQty",
@@ -925,7 +929,8 @@ export class ReportsService {
         currentBalance: s.currentBalance,
       })),
       extra: { aging: payables.aging, payableSuppliers: payables.items.slice(0, 20) },
-      notes: 'Purchased = received value − returns in range. Balance positive = shop owes supplier.',
+      notes:
+        'Purchased = received value − returns in range. Balance positive = shop owes supplier.',
     };
   }
 
@@ -1076,7 +1081,9 @@ export async function reportToPdf(table: ReportTable, businessName: string): Pro
   });
   const chunks: Buffer[] = [];
   doc.on('data', (c: Buffer) => chunks.push(c));
-  const done = new Promise<Buffer>((resolve) => doc.on('end', () => resolve(Buffer.concat(chunks))));
+  const done = new Promise<Buffer>((resolve) =>
+    doc.on('end', () => resolve(Buffer.concat(chunks))),
+  );
 
   const pageWidth = doc.page.width - 72;
   // Helvetica has no ৳ glyph — money columns are labelled (Tk) already.
@@ -1139,7 +1146,12 @@ export async function reportToPdf(table: ReportTable, businessName: string): Pro
     doc.y = y + 13;
   }
   if (table.notes) {
-    doc.moveDown(1).font('Helvetica-Oblique').fontSize(8).fillColor('#555555').text(clean(table.notes));
+    doc
+      .moveDown(1)
+      .font('Helvetica-Oblique')
+      .fontSize(8)
+      .fillColor('#555555')
+      .text(clean(table.notes));
   }
   const pages = doc.bufferedPageRange();
   for (let i = 0; i < pages.count; i += 1) {
@@ -1197,56 +1209,94 @@ export class ReportsController {
 
   @Get('sales')
   @ApiOperation({ summary: 'Daily/monthly/yearly sales buckets + totals + previous comparison' })
-  async sales(@CurrentUser() user: AuthenticatedUser, @Query() query: ReportQueryDto, @Res() res: Response) {
+  async sales(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ReportQueryDto,
+    @Res() res: Response,
+  ) {
     return this.respond(user, query, await this.reports.sales(user, query), res);
   }
 
   @Get('vat')
-  @ApiOperation({ summary: 'VAT sales register per invoice with taxable/VAT totals (Mushak-style aid)' })
-  async vat(@CurrentUser() user: AuthenticatedUser, @Query() query: ReportQueryDto, @Res() res: Response) {
+  @ApiOperation({
+    summary: 'VAT sales register per invoice with taxable/VAT totals (Mushak-style aid)',
+  })
+  async vat(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ReportQueryDto,
+    @Res() res: Response,
+  ) {
     return this.respond(user, query, await this.reports.vat(user, query), res);
   }
 
   @Get('profit-loss')
   @RequirePermissions('report.profit.view')
   @ApiOperation({ summary: 'Profit and loss (reuses accounting P&L definitions)' })
-  async profitLoss(@CurrentUser() user: AuthenticatedUser, @Query() query: ReportQueryDto, @Res() res: Response) {
+  async profitLoss(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ReportQueryDto,
+    @Res() res: Response,
+  ) {
     return this.respond(user, query, await this.reports.profitLoss(user, query), res);
   }
 
   @Get('inventory-valuation')
   @ApiOperation({ summary: 'Current stock valuation by category/location' })
-  async inventoryValuation(@CurrentUser() user: AuthenticatedUser, @Query() query: ReportQueryDto, @Res() res: Response) {
+  async inventoryValuation(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ReportQueryDto,
+    @Res() res: Response,
+  ) {
     return this.respond(user, query, await this.reports.inventoryValuation(user, query), res);
   }
 
   @Get('stock-movement')
   @ApiOperation({ summary: 'Stock ledger movements with in/out summary and top moved products' })
-  async stockMovement(@CurrentUser() user: AuthenticatedUser, @Query() query: ReportQueryDto, @Res() res: Response) {
+  async stockMovement(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ReportQueryDto,
+    @Res() res: Response,
+  ) {
     return this.respond(user, query, await this.reports.stockMovement(user, query), res);
   }
 
   @Get('purchases')
   @ApiOperation({ summary: 'Purchase report by supplier/product/status with payable aging' })
-  async purchases(@CurrentUser() user: AuthenticatedUser, @Query() query: ReportQueryDto, @Res() res: Response) {
+  async purchases(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ReportQueryDto,
+    @Res() res: Response,
+  ) {
     return this.respond(user, query, await this.reports.purchasesReport(user, query), res);
   }
 
   @Get('customers')
   @ApiOperation({ summary: 'Top customers, new customers, due aging, group breakdown' })
-  async customers(@CurrentUser() user: AuthenticatedUser, @Query() query: ReportQueryDto, @Res() res: Response) {
+  async customers(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ReportQueryDto,
+    @Res() res: Response,
+  ) {
     return this.respond(user, query, await this.reports.customers(user, query), res);
   }
 
   @Get('suppliers')
   @ApiOperation({ summary: 'Supplier purchased/paid/balance with payable aging' })
-  async suppliers(@CurrentUser() user: AuthenticatedUser, @Query() query: ReportQueryDto, @Res() res: Response) {
+  async suppliers(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ReportQueryDto,
+    @Res() res: Response,
+  ) {
     return this.respond(user, query, await this.reports.suppliers(user, query), res);
   }
 
   @Get('employees')
   @ApiOperation({ summary: 'Attendance, salary paid, sales by cashier, activity counts' })
-  async employees(@CurrentUser() user: AuthenticatedUser, @Query() query: ReportQueryDto, @Res() res: Response) {
+  async employees(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ReportQueryDto,
+    @Res() res: Response,
+  ) {
     return this.respond(user, query, await this.reports.employees(user, query), res);
   }
 }

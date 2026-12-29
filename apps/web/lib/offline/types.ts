@@ -44,6 +44,21 @@ export interface OfflineSalePayload {
     productId?: string;
     resalePrice?: number;
   }[];
+  /** Home delivery captured online; server creates the Delivery at sync. */
+  delivery?: {
+    charge: number;
+    customerName?: string;
+    customerPhone?: string;
+    address: string;
+    area?: string;
+    city?: string;
+    riderEmployeeId?: string;
+    riderName?: string;
+    riderPhone?: string;
+    scheduledAt?: string;
+    timeSlot?: string;
+    note?: string;
+  };
   idempotencyKey: string;
   note?: string;
 }

@@ -119,6 +119,12 @@ export const TENANT_OWNED_MODELS = [
   'OrderRequestItem',
   // Staff commission payouts
   'CommissionPayout',
+  // Gift cards + customer wallet
+  'GiftCard',
+  'GiftCardEntry',
+  'WalletEntry',
+  // Delivery management
+  'Delivery',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

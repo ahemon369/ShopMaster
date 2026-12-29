@@ -35,6 +35,12 @@ export function invoiceQrPayload(sale: SaleDetail): string {
   if (Number(sale.walletAmount ?? 0) > 0) {
     lines.push(`Wallet: ${taka(sale.walletAmount ?? 0)}`);
   }
+  if (Number(sale.deliveryChargeAmount ?? 0) > 0) {
+    const dl = sale.deliveries?.[0];
+    lines.push(
+      `Delivery charge: ${taka(sale.deliveryChargeAmount ?? 0)}${dl ? ` (${dl.number})` : ''}`,
+    );
+  }
   if (Number(sale.dueAmount) > 0) lines.push(`Due: ${taka(sale.dueAmount)}`);
   return lines.join('\n');
 }
@@ -102,6 +108,9 @@ function ThermalReceipt({ sale, widthMm }: { sale: SaleDetail; widthMm: 58 | 80 
       ) : null}
       {Number(sale.taxAmount) > 0 ? (
         <Row label={`VAT (${sale.taxRatePercent}%)`} value={taka(sale.taxAmount)} />
+      ) : null}
+      {Number(sale.deliveryChargeAmount ?? 0) > 0 ? (
+        <Row label="Delivery charge" value={taka(sale.deliveryChargeAmount ?? 0)} />
       ) : null}
       <p className="flex justify-between text-[13px] font-bold">
         <span>TOTAL</span>

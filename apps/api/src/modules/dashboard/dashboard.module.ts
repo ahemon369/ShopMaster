@@ -92,10 +92,7 @@ interface ResolvedRange {
   days: number;
 }
 
-type BranchScope =
-  | { kind: 'all' }
-  | { kind: 'list'; ids: string[] }
-  | { kind: 'one'; id: string };
+type BranchScope = { kind: 'all' } | { kind: 'list'; ids: string[] } | { kind: 'one'; id: string };
 
 /** UTC wall-clock string for raw SQL: timestamp columns store UTC, but the
  * DB session timezone would shift a bound Date param — pass text instead. */
@@ -266,7 +263,9 @@ export class DashboardService {
         // Gift-card issue/void money attributes to the selling branch.
         { giftCard: { branchId: { in: ids } } },
         { giftCard: { branchId: null } },
-        { saleId: null, purchaseId: null, expenseId: null, giftCardId: null },
+        // COD money attributes to the delivery branch.
+        { delivery: { branchId: { in: ids } } },
+        { saleId: null, purchaseId: null, expenseId: null, giftCardId: null, deliveryId: null },
         { purchase: { branchId: null } },
         { expense: { branchId: null } },
       ],
@@ -451,7 +450,10 @@ export class DashboardService {
           ${expenseBranch}
         GROUP BY day`,
     ]);
-    const byDay = new Map<string, { sales: Prisma.Decimal; revenue: Prisma.Decimal; orders: number; expenses: Prisma.Decimal }>();
+    const byDay = new Map<
+      string,
+      { sales: Prisma.Decimal; revenue: Prisma.Decimal; orders: number; expenses: Prisma.Decimal }
+    >();
     for (const row of saleRows) {
       byDay.set(row.day, {
         sales: dec(row.sales),
@@ -461,16 +463,25 @@ export class DashboardService {
       });
     }
     for (const row of expenseRows) {
-      const entry =
-        byDay.get(row.day) ??
-        { sales: new Prisma.Decimal(0), revenue: new Prisma.Decimal(0), orders: 0, expenses: new Prisma.Decimal(0) };
+      const entry = byDay.get(row.day) ?? {
+        sales: new Prisma.Decimal(0),
+        revenue: new Prisma.Decimal(0),
+        orders: 0,
+        expenses: new Prisma.Decimal(0),
+      };
       entry.expenses = dec(row.expenses);
       byDay.set(row.day, entry);
     }
     // Zero-filled daily series; ranges over 62 days are bucketed into
     // consecutive 7-day buckets starting at `from` (label = bucket start).
     const weekly = range.days > 62;
-    const points: { date: string; salesTotal: string; revenueTotal: string; orders: number; expenses: string }[] = [];
+    const points: {
+      date: string;
+      salesTotal: string;
+      revenueTotal: string;
+      orders: number;
+      expenses: string;
+    }[] = [];
     for (let offset = 0; offset < range.days; offset += weekly ? 7 : 1) {
       const bucketDays = weekly ? Math.min(7, range.days - offset) : 1;
       let sales = new Prisma.Decimal(0);
@@ -552,7 +563,10 @@ export class DashboardService {
     const netByMethod = new Map<string, Prisma.Decimal>();
     for (const g of grouped) netByMethod.set(g.method, dec(g._sum.amount));
     for (const g of refundGrouped) {
-      netByMethod.set(g.method, (netByMethod.get(g.method) ?? new Prisma.Decimal(0)).minus(dec(g._sum.amount)));
+      netByMethod.set(
+        g.method,
+        (netByMethod.get(g.method) ?? new Prisma.Decimal(0)).minus(dec(g._sum.amount)),
+      );
     }
     const totalIn = [...netByMethod.values()].reduce(
       (acc, v) => acc.plus(v),

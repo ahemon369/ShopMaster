@@ -23,6 +23,7 @@ import {
 import { createHash } from 'node:crypto';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
 import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
+import { createDeliveryInTx } from '../../common/delivery-create';
 import { bdtTaka, dec, pctOf, poishaOf } from '../../common/money';
 import { applyStockDelta } from '../../common/stock-ledger';
 import {
@@ -100,6 +101,7 @@ export function serializeSale(sale: any) {
     'exchangeAmount',
     'giftCardAmount',
     'walletAmount',
+    'deliveryChargeAmount',
     'commissionBaseAmount',
     'commissionAmount',
     'commissionClawedAmount',
@@ -134,6 +136,15 @@ export function serializeSale(sale: any) {
       amount: Number(e.amount).toFixed(2),
       balanceAfter: Number(e.balanceAfter).toFixed(2),
       codeMasked: e.giftCard?.codeLast4 ? maskGiftCardCode(e.giftCard.codeLast4) : null,
+    }));
+  }
+  if (Array.isArray(sale.deliveries)) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    out.deliveries = sale.deliveries.map((d: any) => ({
+      ...d,
+      deliveryCharge: Number(d.deliveryCharge ?? 0).toFixed(2),
+      codAmount: Number(d.codAmount ?? 0).toFixed(2),
+      codCollectedAmount: Number(d.codCollectedAmount ?? 0).toFixed(2),
     }));
   }
   if (Array.isArray(sale.walletEntries)) {
@@ -256,6 +267,7 @@ const SALE_INCLUDE = {
     include: { giftCard: { select: { codeLast4: true } } },
   },
   walletEntries: { orderBy: { createdAt: 'asc' } },
+  deliveries: { where: { deletedAt: null }, orderBy: { createdAt: 'asc' } },
   cashier: { select: { id: true, user: { select: { fullName: true } } } },
   salesperson: { select: { id: true, name: true, designation: true } },
 } as const;
@@ -505,6 +517,21 @@ export class SalesService {
       throw new UnprocessableEntityException('Select a customer to pay from their wallet');
     }
     const storedValueTotal = giftCardTotal + walletTotal;
+    // Home delivery (Step 7): charge added to the sale total; a Delivery
+    // row is created in the sale transaction with COD = sale due.
+    const deliveryInput = dto.delivery ?? null;
+    const deliveryChargePoisha = deliveryInput ? poishaOf(deliveryInput.charge) : 0;
+    if (deliveryInput) {
+      if (!user.permissions.includes('delivery.manage')) {
+        throw new ForbiddenException('You do not have permission to create deliveries');
+      }
+      if (!deliveryInput.address?.trim()) {
+        throw new BadRequestException('Delivery address is required');
+      }
+      if (deliveryChargePoisha < 0) {
+        throw new UnprocessableEntityException('Delivery charge cannot be negative');
+      }
+    }
     const payloadHash = hashSalePayload(dto);
 
     const existing = await this.tenant(user).sale.findFirst({
@@ -575,6 +602,15 @@ export class SalesService {
       }
     }
 
+    let deliveryRider: { id: string; name: string; phone: string | null } | null = null;
+    if (deliveryInput?.riderEmployeeId) {
+      deliveryRider = await db.employee.findFirst({
+        where: { id: deliveryInput.riderEmployeeId, deletedAt: null, isActive: true },
+        select: { id: true, name: true, phone: true },
+      });
+      if (!deliveryRider) throw new NotFoundException('Rider (employee) not found');
+    }
+
     // Exchange stock targets: linked products must be this tenant's,
     // sellable and stock-tracked; the same IMEI cannot be traded in twice
     // while the first unit is still in stock.
@@ -628,6 +664,8 @@ export class SalesService {
     let customer: {
       id: string;
       name: string;
+      phone: string | null;
+      address: string | null;
       loyaltyPoints: unknown;
       walletBalance: unknown;
       priceTier: 'RETAIL' | 'WHOLESALE';
@@ -640,6 +678,8 @@ export class SalesService {
         select: {
           id: true,
           name: true,
+          phone: true,
+          address: true,
           loyaltyPoints: true,
           walletBalance: true,
           priceTier: true,
@@ -842,7 +882,7 @@ export class SalesService {
       lineDiscountTotal + (coupon?.discountPoisha ?? 0) + invoiceDiscount + loyalty.discountPoisha;
     const taxable = subtotal - discountAmount;
     const taxAmount = pctOf(taxable, taxRatePercent);
-    const total = taxable + taxAmount;
+    const total = taxable + taxAmount + deliveryChargePoisha;
 
     // ---- Payments / due / change ----
     const tenderedEntries = dto.payments
@@ -1163,6 +1203,7 @@ export class SalesService {
             exchangeAmount: dec(exchangeTotal),
             giftCardAmount: dec(giftCardTotal),
             walletAmount: dec(walletTotal),
+            deliveryChargeAmount: dec(deliveryChargePoisha),
             salespersonEmployeeId: salesperson?.id ?? null,
             commissionRatePercent: salesperson
               ? Number(salesperson.commissionRatePercent ?? 0).toFixed(2)
@@ -1446,6 +1487,31 @@ export class SalesService {
           }
         }
 
+        let deliveryNumber: string | null = null;
+        if (deliveryInput) {
+          const delivery = await createDeliveryInTx(tx, user.tenantId, user.membershipId, {
+            branchId: branch.id,
+            saleId: sale.id,
+            customerId: customer?.id ?? null,
+            riderEmployeeId: deliveryRider?.id ?? null,
+            riderName: deliveryInput.riderName?.trim() || deliveryRider?.name || null,
+            riderPhone: deliveryInput.riderPhone?.trim() || deliveryRider?.phone || null,
+            customerName:
+              deliveryInput.customerName?.trim() || customer?.name || 'Walk-in customer',
+            customerPhone: deliveryInput.customerPhone?.trim() || customer?.phone || null,
+            address: deliveryInput.address.trim(),
+            area: deliveryInput.area?.trim() || null,
+            city: deliveryInput.city?.trim() || null,
+            itemsNote: `Invoice ${invoiceNo}`,
+            deliveryChargePoisha,
+            codAmountPoisha: due,
+            scheduledAt: deliveryInput.scheduledAt ? new Date(deliveryInput.scheduledAt) : null,
+            timeSlot: deliveryInput.timeSlot ?? null,
+            note: deliveryInput.note ?? null,
+          });
+          deliveryNumber = delivery.number;
+        }
+
         await tx.auditLog.create({
           data: {
             tenantId: user.tenantId,
@@ -1473,6 +1539,9 @@ export class SalesService {
                 : {}),
               ...(giftCardTotal > 0 ? { giftCardAmount: dec(giftCardTotal) } : {}),
               ...(walletTotal > 0 ? { walletAmount: dec(walletTotal) } : {}),
+              ...(deliveryNumber
+                ? { deliveryNumber, deliveryCharge: dec(deliveryChargePoisha) }
+                : {}),
               ...(salesperson
                 ? {
                     salespersonEmployeeId: salesperson.id,
@@ -2015,9 +2084,7 @@ export class SalesService {
         // the shop as stored-value liability, collected unchanged); the
         // wallet ledger carries the credit.
         if (!sale.customerId) {
-          throw new UnprocessableEntityException(
-            'Wallet refund needs a customer on the sale',
-          );
+          throw new UnprocessableEntityException('Wallet refund needs a customer on the sale');
         }
         await creditWallet(tx, {
           tenantId: user.tenantId,
@@ -2074,9 +2141,7 @@ export class SalesService {
           paidAmount: dec(paidAfter),
           dueAmount: dec(dueAfter),
           returnedAmount: dec(alreadyReturned + refundTotal),
-          commissionClawedAmount: dec(
-            poishaOf(sale.commissionClawedAmount) + commissionClawNow,
-          ),
+          commissionClawedAmount: dec(poishaOf(sale.commissionClawedAmount) + commissionClawNow),
           paymentStatus: dueAfter > 0 ? (paidAfter > 0 ? 'PARTIALLY_PAID' : 'UNPAID') : 'PAID',
         },
       });
@@ -2101,9 +2166,7 @@ export class SalesService {
             dueReduced: dec(dueReduced),
             refundAmount: dec(refundCash),
             refundMethod: refundCash > 0 ? refundMethod : null,
-            ...(commissionClawNow > 0
-              ? { commissionClawed: dec(commissionClawNow) }
-              : {}),
+            ...(commissionClawNow > 0 ? { commissionClawed: dec(commissionClawNow) } : {}),
           },
         },
       });
@@ -2328,6 +2391,17 @@ export class SalesService {
           UPDATE "Coupon" SET "usedCount" = GREATEST(0, "usedCount" - 1), "updatedAt" = now()
           WHERE "id" = ${sale.couponId} AND "tenantId" = ${user.tenantId}`;
       }
+      // Open deliveries for a voided sale are cancelled; a delivered
+      // one stays as the record (its COD money is reversed above with
+      // the other sale payments).
+      await tx.delivery.updateMany({
+        where: {
+          tenantId: user.tenantId,
+          saleId: sale.id,
+          status: { in: ['PENDING', 'ASSIGNED', 'PICKED_UP', 'ON_THE_WAY', 'FAILED'] },
+        },
+        data: { status: 'CANCELLED', cancelledAt: new Date() },
+      });
       await tx.sale.update({
         where: { id: sale.id },
         data: {

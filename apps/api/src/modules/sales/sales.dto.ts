@@ -224,6 +224,84 @@ export class SaleExchangeInputDto {
   resalePrice?: number;
 }
 
+/**
+ * Home delivery at POS (Step 7): charge is added on top of taxable +
+ * VAT into the sale total (Sale.deliveryChargeAmount; not part of the
+ * commission/loyalty base). A Delivery row is created in the same
+ * transaction with codAmount = sale due (collect on delivery). A due
+ * (COD) sale still requires a linked customer (baki rule).
+ */
+export class SaleDeliveryInputDto {
+  @ApiProperty({ example: 60, description: 'Delivery charge in taka, added to the sale total' })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100000000)
+  charge!: number;
+
+  @ApiPropertyOptional({ description: 'Defaults to the linked customer name' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  customerName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  customerPhone?: string;
+
+  @ApiProperty({ example: 'House 12, Road 5, Dhanmondi' })
+  @IsString()
+  @MaxLength(500)
+  address!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  area?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  city?: string;
+
+  @ApiPropertyOptional({ description: 'Rider (employee id), optional' })
+  @IsOptional()
+  @IsString()
+  riderEmployeeId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  riderName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  riderPhone?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  scheduledAt?: string;
+
+  @ApiPropertyOptional({ example: '4pm-6pm' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  timeSlot?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
+}
+
 export class CreateSaleDto {
   @ApiProperty({ description: 'Branch the sale happens at (access re-validated server-side)' })
   @IsString()
@@ -318,6 +396,15 @@ export class CreateSaleDto {
   @ValidateNested({ each: true })
   @Type(() => SaleExchangeInputDto)
   exchanges?: SaleExchangeInputDto[];
+
+  @ApiPropertyOptional({
+    type: SaleDeliveryInputDto,
+    description: 'Home delivery: charge added to total, Delivery created with COD = due',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SaleDeliveryInputDto)
+  delivery?: SaleDeliveryInputDto;
 
   @ApiPropertyOptional({
     description:

@@ -93,6 +93,10 @@ export const PERMISSIONS = [
   'giftcard.manage',
   'wallet.view',
   'wallet.manage',
+  // Delivery management + COD collection/settlement.
+  'delivery.view',
+  'delivery.manage',
+  'delivery.collect',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -154,6 +158,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'giftcard.manage',
     'wallet.view',
     'wallet.manage',
+    'delivery.view',
+    'delivery.manage',
+    'delivery.collect',
   ],
   CASHIER: [
     'dashboard.view',
@@ -177,6 +184,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'giftcard.manage',
     'wallet.view',
     'wallet.manage',
+    'delivery.view',
+    'delivery.manage',
+    'delivery.collect',
   ],
   INVENTORY_OFFICER: [
     'dashboard.view',
@@ -192,6 +202,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'supplier.manage',
     'service.view',
     'service.manage',
+    'delivery.view',
+    'delivery.manage',
   ],
   ACCOUNTANT: [
     'dashboard.view',
@@ -221,6 +233,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'service.pay',
     'giftcard.view',
     'wallet.view',
+    'delivery.view',
+    'delivery.collect',
   ],
   // Minimal role (Phase 4): can sign in and see the dashboard shell only.
   EMPLOYEE: [
@@ -230,6 +244,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'restaurant.order',
     'service.view',
     'catalog.view',
+    'delivery.view',
   ],
   VIEWER: [
     'dashboard.view',
@@ -243,6 +258,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'report.sales.view',
     'service.view',
     'catalog.view',
+    'delivery.view',
   ],
 };
 

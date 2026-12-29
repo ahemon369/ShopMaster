@@ -38,6 +38,7 @@ import {
   Store,
   Globe,
   Gift,
+  Bike,
   UtensilsCrossed,
   Truck,
   Sun,
@@ -93,6 +94,7 @@ const NAV: NavItem[] = [
   },
   { href: '/app/exchanges', label: 'Exchange / trade-in', labelKey: 'nav.exchanges', icon: Repeat },
   { href: '/app/gift-cards', label: 'Gift cards & wallet', labelKey: 'nav.giftCards', icon: Gift },
+  { href: '/app/deliveries', label: 'Deliveries', labelKey: 'nav.deliveries', icon: Bike },
   { href: '/app/customers', label: 'Customers & baki', labelKey: 'nav.customers', icon: HandCoins },
   {
     href: '/app/due-reminders',

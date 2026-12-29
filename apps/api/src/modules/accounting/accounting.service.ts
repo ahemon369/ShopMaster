@@ -104,7 +104,8 @@ function serializeExpense(e: Row) {
     ...e,
     amount: dec(poishaOf(e.amount)),
     expenseDate: dhakaDateString(e.expenseDate),
-    categoryName: e.categoryRef?.name ?? NAME_BY_LEGACY[e.category as LegacyExpenseCategoryInput] ?? e.category,
+    categoryName:
+      e.categoryRef?.name ?? NAME_BY_LEGACY[e.category as LegacyExpenseCategoryInput] ?? e.category,
     categoryRef: undefined,
     bankAccount: e.bankAccount
       ? { id: e.bankAccount.id, name: e.bankAccount.name, bankName: e.bankAccount.bankName }
@@ -264,11 +265,7 @@ export class AccountingService {
     return created;
   }
 
-  async updateExpenseCategory(
-    user: AuthenticatedUser,
-    id: string,
-    dto: UpdateExpenseCategoryDto,
-  ) {
+  async updateExpenseCategory(user: AuthenticatedUser, id: string, dto: UpdateExpenseCategoryDto) {
     const db = this.tenant(user);
     const existing = await db.expenseCategory.findFirst({ where: { id } });
     if (!existing) throw new NotFoundException('Expense category not found');
@@ -277,7 +274,8 @@ export class AccountingService {
         where: { name: { equals: dto.name.trim(), mode: 'insensitive' }, id: { not: id } },
         select: { id: true },
       });
-      if (clash) throw new ConflictException(`Expense category "${dto.name.trim()}" already exists`);
+      if (clash)
+        throw new ConflictException(`Expense category "${dto.name.trim()}" already exists`);
     }
     const updated = await db.expenseCategory.updateMany({
       where: { id },
@@ -373,8 +371,7 @@ export class AccountingService {
   async listExpenses(user: AuthenticatedUser, query: ListExpensesQueryDto) {
     await this.ensureExpenseCategories(user.tenantId);
     const scope = await this.scope(user, query.branchId);
-    const range =
-      query.from || query.to ? resolveDhakaRange(query.from, query.to) : null;
+    const range = query.from || query.to ? resolveDhakaRange(query.from, query.to) : null;
     const where: Row = {
       deletedAt: null,
       ...(query.status === 'ALL' ? {} : { status: query.status ?? 'POSTED' }),
@@ -460,7 +457,9 @@ export class AccountingService {
           branchId,
           paymentMethod: method,
           bankAccountId,
-          ...(dto.expenseDate !== undefined ? { expenseDate: this.entryDate(dto.expenseDate) } : {}),
+          ...(dto.expenseDate !== undefined
+            ? { expenseDate: this.entryDate(dto.expenseDate) }
+            : {}),
           ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
           ...(dto.attachmentUrl !== undefined ? { attachmentUrl: dto.attachmentUrl } : {}),
         },
@@ -492,7 +491,8 @@ export class AccountingService {
       include: { salaryPayment: { select: { id: true } } },
     });
     if (!existing) throw new NotFoundException('Expense not found');
-    if (existing.status === 'VOID') throw new UnprocessableEntityException('Expense is already void');
+    if (existing.status === 'VOID')
+      throw new UnprocessableEntityException('Expense is already void');
     if (existing.salaryPayment) {
       throw new UnprocessableEntityException(
         'Salary expenses are voided from Employees → Salary (void the salary entry instead)',
@@ -693,9 +693,7 @@ export class AccountingService {
 
   // ----------------------------------------------------------- bank accounts
   private canSeeBalances(user: AuthenticatedUser): boolean {
-    return (
-      user.permissions.includes('accounting.view') || user.permissions.includes('bank.manage')
-    );
+    return user.permissions.includes('accounting.view') || user.permissions.includes('bank.manage');
   }
 
   async listBankAccounts(user: AuthenticatedUser) {
@@ -757,9 +755,7 @@ export class AccountingService {
           data: {
             ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
             ...(dto.bankName !== undefined ? { bankName: dto.bankName.trim() } : {}),
-            ...(dto.accountNumber !== undefined
-              ? { accountNumber: dto.accountNumber.trim() }
-              : {}),
+            ...(dto.accountNumber !== undefined ? { accountNumber: dto.accountNumber.trim() } : {}),
             ...(dto.branchName !== undefined ? { branchName: dto.branchName.trim() || null } : {}),
             ...(dto.openingBalance !== undefined
               ? { openingBalance: dec(poishaOf(dto.openingBalance)) }
@@ -1038,7 +1034,7 @@ export class AccountingService {
           direction: p.direction as 'IN' | 'OUT',
           amountPoisha: poishaOf(p.amount),
           at: p.paidAt,
-        createdAt: p.createdAt,
+          createdAt: p.createdAt,
           label: this.paymentLabel(p),
           reference: p.reference,
           branchId: p.sale?.branchId ?? null,
@@ -1049,7 +1045,7 @@ export class AccountingService {
           direction: 'OUT' as const,
           amountPoisha: poishaOf(e.amount),
           at: e.expenseDate,
-        createdAt: e.createdAt,
+          createdAt: e.createdAt,
           label: e.categoryRef?.name ? `${e.title} (${e.categoryRef.name})` : e.title,
           reference: null,
           branchId: e.branchId,
@@ -1060,18 +1056,18 @@ export class AccountingService {
           direction: 'IN' as const,
           amountPoisha: poishaOf(e.amount),
           at: e.incomeDate,
-        createdAt: e.createdAt,
+          createdAt: e.createdAt,
           label: e.title ? `${e.source} — ${e.title}` : e.source,
           reference: null,
           branchId: e.branchId,
         })),
       ];
       entries.sort(
-      (a, b) =>
-        dhakaDateString(a.at).localeCompare(dhakaDateString(b.at)) ||
-        a.createdAt.getTime() - b.createdAt.getTime() ||
-        a.id.localeCompare(b.id),
-    );
+        (a, b) =>
+          dhakaDateString(a.at).localeCompare(dhakaDateString(b.at)) ||
+          a.createdAt.getTime() - b.createdAt.getTime() ||
+          a.id.localeCompare(b.id),
+      );
       return entries;
     };
     const before = await fetch(null, range.start);
@@ -1259,8 +1255,8 @@ export class AccountingService {
         : scope.kind === 'list'
           ? Prisma.sql`AND s."branchId" IN (${Prisma.join(scope.ids.length ? scope.ids : [''])})`
           : Prisma.empty;
-    const [sales, cogsRows, expenseGroups, incomeAgg, incomeGroups, returnsAgg] =
-      await Promise.all([
+    const [sales, cogsRows, expenseGroups, incomeAgg, incomeGroups, returnsAgg] = await Promise.all(
+      [
         db.sale.aggregate({
           where: saleWhere,
           _sum: { subtotal: true, discountAmount: true, taxAmount: true, totalAmount: true },
@@ -1312,7 +1308,8 @@ export class AccountingService {
           _sum: { amount: true },
           _count: { _all: true },
         }),
-      ]);
+      ],
+    );
     const categoryIds = expenseGroups
       .map((g) => g.categoryId)
       .filter((id): id is string => Boolean(id));
@@ -1420,61 +1417,70 @@ export class AccountingService {
       select: { settings: true },
     });
     const settings = mergedBusinessSettings(tenant?.settings);
-    const [cashEntries, bankAgg, receivableAgg, payableAgg, advanceAgg, branchStocks, warehouseStocks, giftCardAgg, walletAgg] =
-      await Promise.all([
-        this.cashEntries(user, { kind: 'all' }, null, null),
-        db.bankAccount.aggregate({
-          where: { deletedAt: null, isActive: true },
-          _sum: { currentBalance: true },
-          _count: { _all: true },
-        }),
-        db.customer.aggregate({
-          where: { deletedAt: null, currentBalance: { gt: 0 } },
-          _sum: { currentBalance: true },
-          _count: { _all: true },
-        }),
-        db.supplier.aggregate({
-          where: { deletedAt: null, currentBalance: { gt: 0 } },
-          _sum: { currentBalance: true },
-          _count: { _all: true },
-        }),
-        db.supplier.aggregate({
-          where: { deletedAt: null, currentBalance: { lt: 0 } },
-          _sum: { currentBalance: true },
-        }),
-        db.branchStock.findMany({
-          // Archived products excluded, consistent with inventory valuation.
-          where: { quantity: { not: 0 }, product: { isActive: true, deletedAt: null } },
-          select: {
-            quantity: true,
-            product: { select: { costPricePoisha: true } },
-            variant: { select: { costPricePoisha: true, costPrice: true } },
-          },
-        }),
-        db.warehouseStock.findMany({
-          where: { quantity: { not: 0 }, product: { isActive: true, deletedAt: null } },
-          select: {
-            quantity: true,
-            product: { select: { costPricePoisha: true } },
-            variant: { select: { costPricePoisha: true, costPrice: true } },
-          },
-        }),
-        // Stored-value liability (Step 6): unexpired gift-card balances
-        // + customer wallet balances are owed back in goods/money.
-        db.giftCard.aggregate({
-          where: {
-            status: 'ACTIVE',
-            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-          },
-          _sum: { balance: true },
-          _count: { _all: true },
-        }),
-        db.customer.aggregate({
-          where: { deletedAt: null, walletBalance: { gt: 0 } },
-          _sum: { walletBalance: true },
-          _count: { _all: true },
-        }),
-      ]);
+    const [
+      cashEntries,
+      bankAgg,
+      receivableAgg,
+      payableAgg,
+      advanceAgg,
+      branchStocks,
+      warehouseStocks,
+      giftCardAgg,
+      walletAgg,
+    ] = await Promise.all([
+      this.cashEntries(user, { kind: 'all' }, null, null),
+      db.bankAccount.aggregate({
+        where: { deletedAt: null, isActive: true },
+        _sum: { currentBalance: true },
+        _count: { _all: true },
+      }),
+      db.customer.aggregate({
+        where: { deletedAt: null, currentBalance: { gt: 0 } },
+        _sum: { currentBalance: true },
+        _count: { _all: true },
+      }),
+      db.supplier.aggregate({
+        where: { deletedAt: null, currentBalance: { gt: 0 } },
+        _sum: { currentBalance: true },
+        _count: { _all: true },
+      }),
+      db.supplier.aggregate({
+        where: { deletedAt: null, currentBalance: { lt: 0 } },
+        _sum: { currentBalance: true },
+      }),
+      db.branchStock.findMany({
+        // Archived products excluded, consistent with inventory valuation.
+        where: { quantity: { not: 0 }, product: { isActive: true, deletedAt: null } },
+        select: {
+          quantity: true,
+          product: { select: { costPricePoisha: true } },
+          variant: { select: { costPricePoisha: true, costPrice: true } },
+        },
+      }),
+      db.warehouseStock.findMany({
+        where: { quantity: { not: 0 }, product: { isActive: true, deletedAt: null } },
+        select: {
+          quantity: true,
+          product: { select: { costPricePoisha: true } },
+          variant: { select: { costPricePoisha: true, costPrice: true } },
+        },
+      }),
+      // Stored-value liability (Step 6): unexpired gift-card balances
+      // + customer wallet balances are owed back in goods/money.
+      db.giftCard.aggregate({
+        where: {
+          status: 'ACTIVE',
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+        },
+        _sum: { balance: true },
+        _count: { _all: true },
+      }),
+      db.customer.aggregate({
+        where: { deletedAt: null, walletBalance: { gt: 0 } },
+        _sum: { walletBalance: true },
+        _count: { _all: true },
+      }),
+    ]);
     const cashNet = cashEntries.reduce(
       (s, e) => s + (e.direction === 'IN' ? e.amountPoisha : -e.amountPoisha),
       0,
@@ -1589,6 +1595,7 @@ export class AccountingService {
           purchase: { select: { branchId: true } },
           expense: { select: { branchId: true } },
           giftCard: { select: { branchId: true } },
+          delivery: { select: { branchId: true } },
         },
       }),
       db.expense.findMany({
@@ -1642,12 +1649,18 @@ export class AccountingService {
     let bankTotal = 0;
     for (const p of payments) {
       const attributed =
-        p.sale?.branchId ?? p.purchase?.branchId ?? p.expense?.branchId ?? p.giftCard?.branchId ?? null;
+        p.sale?.branchId ??
+        p.purchase?.branchId ??
+        p.expense?.branchId ??
+        p.giftCard?.branchId ??
+        p.delivery?.branchId ??
+        null;
       if (attributed !== null && attributed !== branchId) continue;
       const amount = poishaOf(p.amount);
       const signed = p.direction === 'IN' ? amount : -amount;
       if (p.method === 'CARD') cardTotal += signed;
-      else if (p.method === 'BKASH' || p.method === 'NAGAD' || p.method === 'ROCKET') mobileTotal += signed;
+      else if (p.method === 'BKASH' || p.method === 'NAGAD' || p.method === 'ROCKET')
+        mobileTotal += signed;
       else if (p.method === 'BANK') bankTotal += signed;
       else if (p.method === 'CASH') {
         if (p.direction === 'IN') {
@@ -1662,8 +1675,13 @@ export class AccountingService {
     const cashExpenseTotal = cashExpenses.reduce((sum, e) => sum + poishaOf(e.amount), 0);
     otherCashIn += cashIncome.reduce((sum, e) => sum + poishaOf(e.amount), 0);
     const expectedCash =
-      openingPoisha + cashSales + cashDueCollections + otherCashIn
-      - cashExpenseTotal - cashRefunds - cashPayouts;
+      openingPoisha +
+      cashSales +
+      cashDueCollections +
+      otherCashIn -
+      cashExpenseTotal -
+      cashRefunds -
+      cashPayouts;
     return {
       openingCash: openingPoisha,
       expectedCash,
@@ -1687,7 +1705,9 @@ export class AccountingService {
     return {
       id: row.id,
       branchId: row.branchId,
-      branch: row.branch ? { id: row.branch.id, name: row.branch.name, code: row.branch.code } : null,
+      branch: row.branch
+        ? { id: row.branch.id, name: row.branch.name, code: row.branch.code }
+        : null,
       businessDate: row.businessDate.toISOString().slice(0, 10),
       openingCash: money(row.openingCash),
       expectedCash: money(row.expectedCash),

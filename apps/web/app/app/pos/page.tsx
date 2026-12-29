@@ -240,6 +240,15 @@ export default function PosPage() {
     { code: string; amount: string; balance: number | null; checking: boolean }[]
   >([]);
   const [walletAmount, setWalletAmount] = useState('');
+  // Home delivery (Step 7): charge added to total, Delivery row created
+  // server-side in the sale transaction with COD = due. Online-only.
+  const [homeDelivery, setHomeDelivery] = useState(false);
+  const [deliveryCharge, setDeliveryCharge] = useState('');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [deliveryArea, setDeliveryArea] = useState('');
+  const [deliveryPhone, setDeliveryPhone] = useState('');
+  const [deliveryRiderId, setDeliveryRiderId] = useState('');
+  const [deliveryTimeSlot, setDeliveryTimeSlot] = useState('');
   const [references, setReferences] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<SaleDetail | null>(null);
@@ -548,7 +557,8 @@ export default function PosPage() {
     const discount = lineDiscount + couponDiscount + invoiceDisc + loyalty.discountPoisha;
     const taxable = subtotal - discount;
     const tax = pct(taxable, Number(taxRate) || 0);
-    const total = taxable + tax;
+    const deliveryChargeTotal = homeDelivery ? toPoisha(deliveryCharge) : 0;
+    const total = taxable + tax + deliveryChargeTotal;
     // Exchange is payment-in-kind: money only covers total - exchange,
     // paid includes the exchange value, due is after exchange. Mirrors
     // the server cap (exchange > total is rejected there and flagged here).
@@ -585,6 +595,7 @@ export default function PosPage() {
       discount,
       taxable,
       tax,
+      deliveryChargeTotal,
       total,
       tendered,
       paid,
@@ -604,6 +615,8 @@ export default function PosPage() {
     exchanges,
     giftCards,
     walletAmount,
+    homeDelivery,
+    deliveryCharge,
   ]);
 
   function addToCart(product: PosProduct, variantId?: string, quantityOverride?: number) {
@@ -762,6 +775,13 @@ export default function PosPage() {
     setExchanges([]);
     setGiftCards([]);
     setWalletAmount('');
+    setHomeDelivery(false);
+    setDeliveryCharge('');
+    setDeliveryAddress('');
+    setDeliveryArea('');
+    setDeliveryPhone('');
+    setDeliveryRiderId('');
+    setDeliveryTimeSlot('');
     setReferences({});
     setCustomer(null);
     setCustomerSearch('');
@@ -881,6 +901,17 @@ export default function PosPage() {
             }))
           : undefined,
       taxRatePercent: taxRate === '' ? undefined : Number(taxRate),
+      delivery: homeDelivery
+        ? {
+            charge: toPoisha(deliveryCharge) / 100,
+            customerName: customer?.name,
+            customerPhone: deliveryPhone.trim() || customer?.phone || undefined,
+            address: deliveryAddress.trim(),
+            area: deliveryArea.trim() || undefined,
+            riderEmployeeId: deliveryRiderId || undefined,
+            timeSlot: deliveryTimeSlot.trim() || undefined,
+          }
+        : undefined,
       payments: paymentEntries,
       idempotencyKey: idempotencyRef.current,
     };
@@ -988,6 +1019,7 @@ export default function PosPage() {
         ['sales'],
         ['customers'],
         ['exchanges'],
+        ['deliveries'],
         ['gift-cards'],
         ['customer-wallet'],
         ['notifications'],
@@ -1035,6 +1067,14 @@ export default function PosPage() {
     ) {
       // Stored-value balances are verified + locked server-side.
       setError(t('pos.storedValueOffline'));
+      return;
+    }
+    if (homeDelivery && !deliveryAddress.trim()) {
+      setError(t('pos.deliveryAddressRequired'));
+      return;
+    }
+    if (homeDelivery && (offlineMode || !navigator.onLine)) {
+      setError(t('pos.deliveryOffline'));
       return;
     }
     if (exchanges.length > 0 && (offlineMode || !navigator.onLine)) {
@@ -1995,6 +2035,82 @@ export default function PosPage() {
               ) : null}
             </div>
 
+            <div className="space-y-2 rounded-lg border p-3">
+              <label className="flex min-h-10 items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4"
+                  checked={homeDelivery}
+                  onChange={(e) => {
+                    setHomeDelivery(e.target.checked);
+                    if (e.target.checked && customer?.address && !deliveryAddress) {
+                      setDeliveryAddress(customer.address);
+                    }
+                    if (e.target.checked && customer?.phone && !deliveryPhone) {
+                      setDeliveryPhone(customer.phone);
+                    }
+                  }}
+                />
+                {t('pos.homeDelivery')}
+              </label>
+              {homeDelivery ? (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label>{t('pos.deliveryCharge')}</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      value={deliveryCharge}
+                      onChange={(e) => setDeliveryCharge(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>{t('pos.deliveryPhone')}</Label>
+                    <Input
+                      value={deliveryPhone}
+                      onChange={(e) => setDeliveryPhone(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1 sm:col-span-2">
+                    <Label>{t('pos.deliveryAddress')}</Label>
+                    <Input
+                      value={deliveryAddress}
+                      onChange={(e) => setDeliveryAddress(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>{t('pos.deliveryArea')}</Label>
+                    <Input value={deliveryArea} onChange={(e) => setDeliveryArea(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>{t('pos.deliveryTimeSlot')}</Label>
+                    <Input
+                      value={deliveryTimeSlot}
+                      onChange={(e) => setDeliveryTimeSlot(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1 sm:col-span-2">
+                    <Label>{t('pos.deliveryRider')}</Label>
+                    <select
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                      value={deliveryRiderId}
+                      onChange={(e) => setDeliveryRiderId(e.target.value)}
+                    >
+                      <option value="">{t('pos.deliveryNoRider')}</option>
+                      {(salespeople.data?.items ?? []).map((sp) => (
+                        <option key={sp.id} value={sp.id}>
+                          {sp.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <p className="text-xs text-muted-foreground sm:col-span-2">
+                    {t('pos.deliveryCodHint')}
+                  </p>
+                </div>
+              ) : null}
+            </div>
+
             <dl className="space-y-1 text-sm">
               <div className="flex justify-between">
                 <dt>{t('pos.subtotal')}</dt>
@@ -2018,6 +2134,12 @@ export default function PosPage() {
                 <div className="flex justify-between">
                   <dt>VAT ({taxRate || 0}%)</dt>
                   <dd>{formatBDT(totals.tax)}</dd>
+                </div>
+              ) : null}
+              {totals.deliveryChargeTotal > 0 ? (
+                <div className="flex justify-between">
+                  <dt>{t('pos.deliveryCharge')}</dt>
+                  <dd>{formatBDT(totals.deliveryChargeTotal)}</dd>
                 </div>
               ) : null}
               <div className="flex justify-between border-t pt-2 text-lg font-bold">

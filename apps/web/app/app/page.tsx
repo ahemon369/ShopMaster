@@ -266,6 +266,12 @@ export default function DashboardPage() {
     enabled: ready,
   });
 
+  const deliveries = useQuery({
+    queryKey: ['dashboard', 'deliveries', tenantId, branchId ?? 'all'],
+    queryFn: () => api.deliverySummary(branchId ?? undefined),
+    enabled: ready,
+  });
+
   const m = summary.data?.metrics;
   const d = summary.data?.deltas;
   const branchName = branchId
@@ -799,6 +805,58 @@ export default function DashboardPage() {
               <span>{t('serviceJobs.balanceDue')}</span>
               <span className="font-semibold">
                 {formatTaka(serviceJobs.data?.balanceDue ?? '0')}
+              </span>
+            </li>
+          </ul>
+        </Widget>
+
+        <Widget
+          title={t('dash.deliveries')}
+          subtitle={
+            deliveries.data
+              ? `${deliveries.data.pending + deliveries.data.onTheWay} ${t('dash.deliveriesSubtitle')}`
+              : undefined
+          }
+          query={deliveries}
+          empty={
+            Boolean(deliveries.data) &&
+            deliveries.data!.pending === 0 &&
+            deliveries.data!.onTheWay === 0 &&
+            Number(deliveries.data!.codUnsettled) === 0
+          }
+          emptyMessage={t('dash.deliveriesEmpty')}
+          action={
+            <Link
+              href="/app/deliveries"
+              className="text-xs font-medium text-primary hover:underline"
+            >
+              {t('dash.deliveries')}
+            </Link>
+          }
+        >
+          <ul className="divide-y">
+            <li className="flex items-center justify-between py-2.5 text-sm">
+              <span>{t('deliveries.summaryPending')}</span>
+              <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+                {deliveries.data?.pending ?? 0}
+              </span>
+            </li>
+            <li className="flex items-center justify-between py-2.5 text-sm">
+              <span>{t('deliveries.summaryOnWay')}</span>
+              <span className="rounded-full bg-sky-100 px-2.5 py-1 text-xs font-semibold text-sky-700 dark:bg-sky-950 dark:text-sky-300">
+                {deliveries.data?.onTheWay ?? 0}
+              </span>
+            </li>
+            <li className="flex items-center justify-between py-2.5 text-sm">
+              <span>{t('dash.codPending')}</span>
+              <span className="font-semibold">
+                {formatTaka(deliveries.data?.codPending ?? '0')}
+              </span>
+            </li>
+            <li className="flex items-center justify-between py-2.5 text-sm">
+              <span>{t('dash.codUnsettled')}</span>
+              <span className="font-semibold">
+                {formatTaka(deliveries.data?.codUnsettled ?? '0')}
               </span>
             </li>
           </ul>

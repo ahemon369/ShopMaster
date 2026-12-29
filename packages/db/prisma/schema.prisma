@@ -148,6 +148,7 @@ model Tenant {
   giftCards                 GiftCard[]
   giftCardEntries           GiftCardEntry[]
   walletEntries             WalletEntry[]
+  deliveries                Delivery[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -250,6 +251,8 @@ model Membership {
   giftCardsIssued          GiftCard[]         @relation("GiftCardIssuedBy")
   giftCardEntriesCreated   GiftCardEntry[]    @relation("GiftCardEntryCreatedBy")
   walletEntriesCreated     WalletEntry[]      @relation("WalletEntryCreatedBy")
+  deliveriesCreated        Delivery[]         @relation("DeliveryCreatedBy")
+  deliveriesSettled        Delivery[]         @relation("DeliveryCodSettledBy")
   employeeRecord           Employee?
 
   @@unique([tenantId, userId])
@@ -297,6 +300,7 @@ model Branch {
   serviceJobs            ServiceJob[]
   saleExchanges          SaleExchange[]
   giftCards              GiftCard[]
+  deliveries             Delivery[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -912,6 +916,7 @@ model Customer {
   saleExchanges    SaleExchange[]
   giftCards        GiftCard[]
   walletEntries    WalletEntry[]
+  deliveries       Delivery[]
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -1004,6 +1009,11 @@ model Sale {
   /// gift-card issue / wallet top-up time.
   giftCardAmount             Decimal       @default(0) @db.Decimal(14, 2)
   walletAmount               Decimal       @default(0) @db.Decimal(14, 2)
+  /// Home-delivery charge (Step 7): added on top of taxable + VAT into
+  /// totalAmount at POS when the delivery toggle is on. Not part of the
+  /// commission/loyalty base (taxable). The linked Delivery row carries
+  /// the same charge + COD amount (= sale due at creation).
+  deliveryChargeAmount       Decimal       @default(0) @db.Decimal(14, 2)
   /// Staff commission snapshot: salesperson chosen at POS (default: the
   /// employee linked to the cashier login), rate/base/amount frozen at
   /// sale time. Base = taxable (after all discounts, excl. VAT).
@@ -1043,6 +1053,7 @@ model Sale {
   exchanges              SaleExchange[]
   giftCardEntries        GiftCardEntry[]
   walletEntries          WalletEntry[]
+  deliveries             Delivery[]
 
   @@unique([tenantId, invoiceNo])
   @@unique([tenantId, idempotencyKey])
@@ -1474,6 +1485,11 @@ model Payment {
   /// for the same reason.
   giftCardId            String?
   walletEntryId         String?          @unique
+  /// COD collected by the rider on delivery (Step 7). The part applied
+  /// to a linked sale also carries saleId/customerId (due collection,
+  /// counted once in collected); any remainder (manual delivery charge
+  /// etc.) carries only deliveryId -> day-closing otherCashIn.
+  deliveryId            String?
   /// Phase 10: set when a BANK-method payment moves a tracked bank
   /// account; BankAccount.currentBalance is updated in the same tx.
   bankAccountId         String?
@@ -1493,6 +1509,7 @@ model Payment {
   serviceJob  ServiceJob?  @relation(fields: [serviceJobId], references: [id], onDelete: SetNull)
   giftCard    GiftCard?    @relation(fields: [giftCardId], references: [id], onDelete: SetNull)
   walletEntry WalletEntry? @relation(fields: [walletEntryId], references: [id], onDelete: SetNull)
+  delivery    Delivery?    @relation(fields: [deliveryId], references: [id], onDelete: SetNull)
   bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
   createdBy   Membership?  @relation("PaymentCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
 
@@ -1505,6 +1522,7 @@ model Payment {
   @@index([tenantId, expenseId])
   @@index([tenantId, serviceJobId])
   @@index([tenantId, giftCardId])
+  @@index([tenantId, deliveryId])
   @@index([tenantId, bankAccountId, paidAt])
 }
 
@@ -1589,6 +1607,7 @@ model Employee {
   serviceJobs        ServiceJob[]
   salesAsSalesperson Sale[]             @relation("SaleSalesperson")
   commissionPayouts  CommissionPayout[]
+  riderDeliveries    Delivery[]         @relation("DeliveryRider")
 
   @@unique([tenantId, phone])
   @@index([tenantId, isActive, name])
@@ -2650,8 +2669,9 @@ model OrderRequest {
   createdAt     DateTime           @default(now())
   updatedAt     DateTime           @updatedAt
 
-  tenant Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  items  OrderRequestItem[]
+  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  items      OrderRequestItem[]
+  deliveries Delivery[]
 
   @@unique([tenantId, number])
   @@index([tenantId, status, createdAt])
@@ -2856,4 +2876,99 @@ model WalletEntry {
   @@index([tenantId, customerId, createdAt])
   @@index([tenantId, saleId])
   @@index([tenantId, type, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Delivery management (Step 7): home deliveries linked to a sale, a public
+// catalog order request, or manual. deliveryCharge may be inside the sale
+// total (POS toggle -> Sale.deliveryChargeAmount) or recorded only here
+// (manual). codAmount = cash/value to collect from the customer on
+// delivery (POS: the sale due at creation). COD collection creates real
+// Payment rows linked deliveryId: the part applied to the linked sale
+// also carries saleId/customerId and reduces sale due + customer baki
+// exactly like a due collection (counted once in collected); any
+// remainder carries only deliveryId (day-closing otherCashIn). Rider
+// settlement is the internal cash handover rider -> shop: it stamps
+// codSettledAt and creates NO Payment row (money was recorded at
+// collection), so cash is never double-counted.
+// ---------------------------------------------------------------------------
+
+enum DeliveryStatus {
+  PENDING
+  ASSIGNED
+  PICKED_UP
+  ON_THE_WAY
+  DELIVERED
+  FAILED
+  RETURNED
+  CANCELLED
+}
+
+model Delivery {
+  id                       String         @id @default(cuid())
+  tenantId                 String
+  branchId                 String
+  saleId                   String?
+  orderRequestId           String?
+  customerId               String?
+  /// Rider: linked employee OR external rider name/phone snapshot
+  /// (riderName/riderPhone are always snapshotted for label/WhatsApp).
+  riderEmployeeId          String?
+  number                   String
+  status                   DeliveryStatus @default(PENDING)
+  customerName             String
+  customerPhone            String?
+  address                  String
+  area                     String?
+  city                     String?
+  /// What is being delivered (manual deliveries / parcel description).
+  itemsNote                String?
+  deliveryCharge           Decimal        @default(0) @db.Decimal(14, 2)
+  /// Amount to collect from the customer on delivery (COD).
+  codAmount                Decimal        @default(0) @db.Decimal(14, 2)
+  codCollectedAmount       Decimal        @default(0) @db.Decimal(14, 2)
+  codMethod                PaymentMethod?
+  codCollectedAt           DateTime?
+  /// Rider handed the collected COD cash to the shop.
+  codSettledAt             DateTime?
+  codSettledByMembershipId String?
+  riderName                String?
+  riderPhone               String?
+  scheduledAt              DateTime?
+  timeSlot                 String?
+  note                     String?
+  proofNote                String?
+  failureReason            String?
+  assignedAt               DateTime?
+  pickedUpAt               DateTime?
+  onTheWayAt               DateTime?
+  deliveredAt              DateTime?
+  failedAt                 DateTime?
+  returnedAt               DateTime?
+  cancelledAt              DateTime?
+  createdByMembershipId    String?
+  deletedAt                DateTime?
+  createdAt                DateTime       @default(now())
+  updatedAt                DateTime       @updatedAt
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch       Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  sale         Sale?         @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  orderRequest OrderRequest? @relation(fields: [orderRequestId], references: [id], onDelete: SetNull)
+  customer     Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  rider        Employee?     @relation("DeliveryRider", fields: [riderEmployeeId], references: [id], onDelete: SetNull)
+  createdBy    Membership?   @relation("DeliveryCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+  codSettledBy Membership?   @relation("DeliveryCodSettledBy", fields: [codSettledByMembershipId], references: [id], onDelete: SetNull)
+  payments     Payment[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId, status, scheduledAt])
+  @@index([tenantId, branchId, status])
+  @@index([tenantId, saleId])
+  @@index([tenantId, orderRequestId])
+  @@index([tenantId, customerId])
+  @@index([tenantId, customerPhone])
+  @@index([tenantId, riderEmployeeId, status])
+  @@index([tenantId, codSettledAt])
+  @@index([tenantId, deletedAt])
 }

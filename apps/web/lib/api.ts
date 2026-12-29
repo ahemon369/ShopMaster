@@ -732,6 +732,65 @@ export const api = {
   deleteServiceJob: (id: string) =>
     request<{ ok: true }>(`/service-jobs/${id}`, { method: 'DELETE' }, true),
 
+  deliveries: (params: { status?: string; branchId?: string; search?: string } = {}) => {
+    const qs = new URLSearchParams({ pageSize: '50' });
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return request<{ items: Delivery[]; total: number }>(
+      `/deliveries?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  deliverySummary: (branchId?: string) =>
+    request<DeliverySummary>(
+      `/deliveries/summary${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  deliverySettlements: (branchId?: string) =>
+    request<DeliverySettlements>(
+      `/deliveries/settlements${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  settleDeliveryCod: (deliveryIds: string[]) =>
+    request<{ ok: true; settled: number; total: string }>(
+      '/deliveries/settlements',
+      { method: 'POST', body: JSON.stringify({ deliveryIds }) },
+      true,
+    ),
+  delivery: (id: string) => request<Delivery>(`/deliveries/${id}`, { method: 'GET' }, true),
+  createDelivery: (input: DeliveryInput) =>
+    request<Delivery>('/deliveries', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateDelivery: (id: string, input: Partial<DeliveryInput>) =>
+    request<Delivery>(`/deliveries/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  setDeliveryStatus: (
+    id: string,
+    input: {
+      status: string;
+      riderEmployeeId?: string;
+      riderName?: string;
+      riderPhone?: string;
+      proofNote?: string;
+      failureReason?: string;
+      codCollectedAmount?: number;
+      codMethod?: string;
+    },
+  ) =>
+    request<Delivery>(
+      `/deliveries/${id}/status`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
+  collectDeliveryCod: (id: string, input: { amount: number; method?: string }) =>
+    request<Delivery>(
+      `/deliveries/${id}/cod`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  deleteDelivery: (id: string) =>
+    request<{ ok: true }>(`/deliveries/${id}`, { method: 'DELETE' }, true),
+
   giftCards: (params: { status?: string; branchId?: string; search?: string } = {}) => {
     const qs = new URLSearchParams({ pageSize: '50' });
     for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
@@ -2272,7 +2331,24 @@ export interface CreateSaleInput {
   taxRatePercent?: number;
   payments: { method: string; amount: number; reference?: string }[];
   exchanges?: SaleExchangeInput[];
+  /** Home delivery: charge added to total, Delivery created with COD = due. */
+  delivery?: SaleDeliveryInput;
   idempotencyKey: string;
+  note?: string;
+}
+
+export interface SaleDeliveryInput {
+  charge: number;
+  customerName?: string;
+  customerPhone?: string;
+  address: string;
+  area?: string;
+  city?: string;
+  riderEmployeeId?: string;
+  riderName?: string;
+  riderPhone?: string;
+  scheduledAt?: string;
+  timeSlot?: string;
   note?: string;
 }
 
@@ -2542,6 +2618,8 @@ export interface SaleDetail {
   exchanges?: SaleExchange[];
   giftCardAmount?: string;
   walletAmount?: string;
+  deliveryChargeAmount?: string;
+  deliveries?: Delivery[];
   giftCardEntries?: StoredValueEntry[];
   walletEntries?: StoredValueEntry[];
   salespersonEmployeeId?: string | null;
@@ -2811,6 +2889,106 @@ export interface ServiceJobSummary {
   overdue: number;
   inProgress: number;
   balanceDue: string;
+}
+
+export interface DeliveryPayment {
+  id: string;
+  direction: string;
+  method: string;
+  amount: string;
+  saleId: string | null;
+  reference: string | null;
+  note: string | null;
+  paidAt: string;
+}
+
+export interface Delivery {
+  id: string;
+  branchId: string;
+  saleId: string | null;
+  orderRequestId: string | null;
+  customerId: string | null;
+  riderEmployeeId: string | null;
+  number: string;
+  status: string;
+  customerName: string;
+  customerPhone: string | null;
+  address: string;
+  area: string | null;
+  city: string | null;
+  itemsNote: string | null;
+  deliveryCharge: string;
+  codAmount: string;
+  codCollectedAmount: string;
+  codPendingAmount: string;
+  codUnsettledAmount: string;
+  codMethod: string | null;
+  codCollectedAt: string | null;
+  codSettledAt: string | null;
+  riderName: string | null;
+  riderPhone: string | null;
+  scheduledAt: string | null;
+  timeSlot: string | null;
+  note: string | null;
+  proofNote: string | null;
+  failureReason: string | null;
+  deliveredAt: string | null;
+  createdAt: string;
+  branch: { id: string; name: string; code: string; address: string | null; phone: string | null };
+  customer: { id: string; name: string; phone: string | null } | null;
+  rider: { id: string; name: string; phone: string | null; designation: string | null } | null;
+  sale: {
+    id: string;
+    invoiceNo: string;
+    totalAmount: string;
+    paidAmount: string;
+    dueAmount: string;
+    deliveryChargeAmount: string;
+    status: string;
+  } | null;
+  orderRequest: { id: string; number: string; totalAmount: string; status: string } | null;
+  payments: DeliveryPayment[];
+  business?: DeliveryChallan['business'];
+}
+
+export interface DeliveryInput {
+  branchId: string;
+  saleId?: string;
+  orderRequestId?: string;
+  customerId?: string;
+  customerName?: string;
+  customerPhone?: string;
+  address: string;
+  area?: string;
+  city?: string;
+  itemsNote?: string;
+  deliveryCharge?: number;
+  codAmount?: number;
+  riderEmployeeId?: string;
+  riderName?: string;
+  riderPhone?: string;
+  scheduledAt?: string;
+  timeSlot?: string;
+  note?: string;
+}
+
+export interface DeliverySummary {
+  pending: number;
+  onTheWay: number;
+  codPending: string;
+  codUnsettled: string;
+}
+
+export interface DeliverySettlements {
+  riders: {
+    riderKey: string;
+    riderEmployeeId: string | null;
+    riderName: string;
+    riderPhone: string | null;
+    deliveries: Delivery[];
+    totalUnsettled: string;
+  }[];
+  totalUnsettled: string;
 }
 
 export interface InstallmentScheduleRow {
