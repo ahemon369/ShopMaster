@@ -133,6 +133,7 @@ function BillingContent() {
       ['Kitchen display', t('billing.featureKitchen')],
       ['Serial / IMEI & warranty', t('billing.featureSerialWarranty')],
       ['Offline POS', t('billing.featureOfflinePos')],
+      ['Home rent management', t('nav.rental')],
       ['Reports', t('billing.featureReports')],
     ];
     for (const [en, translated] of known) {
@@ -571,18 +572,30 @@ function BillingContent() {
                 )}
                 <ul className="mt-4 flex-1 space-y-1.5 text-sm">
                   {[
-                    limitLine(
-                      plan.limits.maxBranches,
-                      t('billing.branch'),
-                      t('billing.branchesLower'),
-                    ),
-                    `${isUnlimited(plan.limits.maxUsers) ? t('billing.unlimited') : plan.limits.maxUsers} ${t('billing.usersLower')}`,
-                    `${isUnlimited(plan.limits.maxProducts) ? t('billing.unlimited') : plan.limits.maxProducts} ${t('billing.productsLower')}`,
-                    limitLine(
-                      plan.limits.maxWarehouses,
-                      t('billing.warehouse'),
-                      t('billing.warehousesLower'),
-                    ),
+                    ...(plan.code === 'HOME_RENT'
+                      ? [
+                          limitLine(
+                            plan.limits.maxBranches,
+                            t('rental.properties'),
+                            t('rental.properties'),
+                          ),
+                          `${isUnlimited(plan.limits.maxUsers) ? t('billing.unlimited') : plan.limits.maxUsers} ${t('billing.usersLower')}`,
+                          limitLine(plan.limits.maxProducts, t('rental.units'), t('rental.units')),
+                        ]
+                      : [
+                          limitLine(
+                            plan.limits.maxBranches,
+                            t('billing.branch'),
+                            t('billing.branchesLower'),
+                          ),
+                          `${isUnlimited(plan.limits.maxUsers) ? t('billing.unlimited') : plan.limits.maxUsers} ${t('billing.usersLower')}`,
+                          `${isUnlimited(plan.limits.maxProducts) ? t('billing.unlimited') : plan.limits.maxProducts} ${t('billing.productsLower')}`,
+                          limitLine(
+                            plan.limits.maxWarehouses,
+                            t('billing.warehouse'),
+                            t('billing.warehousesLower'),
+                          ),
+                        ]),
                     ...featureLabels(plan.features).map(featureLabel),
                   ].map((line) => (
                     <li key={line} className="flex gap-2">

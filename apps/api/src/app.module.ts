@@ -17,6 +17,7 @@ import { InventoryModule } from './modules/inventory/inventory.module';
 import { HealthModule } from './modules/health/health.module';
 import { MembersModule } from './modules/members/members.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { RentalModule } from './modules/rental/rental.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { PublicCatalogModule } from './modules/public-catalog/public-catalog.module';
@@ -48,6 +49,7 @@ import { UploadsModule } from './modules/uploads/uploads.module';
     PublicCatalogModule,
     FacebookOrdersModule,
     EmiModule,
+    RentalModule,
     PurchasesModule,
     AccountingModule,
     EmployeesModule,

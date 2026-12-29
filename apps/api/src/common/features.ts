@@ -6,7 +6,12 @@ import {
   SetMetadata,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { FEATURE_KEYS, resolveFeatures, type FeatureKey, type FeatureMap } from '@shopmaster/shared';
+import {
+  FEATURE_KEYS,
+  resolveFeatures,
+  type FeatureKey,
+  type FeatureMap,
+} from '@shopmaster/shared';
 import { PrismaService } from '../modules/prisma/prisma.service';
 import type { AuthenticatedUser } from './auth/auth.types';
 import { mergedBusinessSettings } from './business-settings';
@@ -26,6 +31,7 @@ export async function tenantFeatures(
 ): Promise<{
   features: FeatureMap;
   categoryCode: string | null;
+  planCode: string | null;
   settings: ReturnType<typeof mergedBusinessSettings>;
 }> {
   const tenant = await prisma.db.tenant.findUnique({
@@ -45,14 +51,24 @@ export async function tenantFeatures(
   // override can never enable a module the paid plan excludes. Tenants
   // without a subscription row (legacy) keep category features.
   const sub = await prisma.db.subscription.findFirst({
-    where: { tenantId }, orderBy: { createdAt: 'desc' },
-    select: { plan: { select: { features: true } } },
+    where: { tenantId },
+    orderBy: { createdAt: 'desc' },
+    select: { plan: { select: { code: true, features: true } } },
   });
   const planFeatures = (sub?.plan.features ?? null) as Record<string, unknown> | null;
   if (planFeatures) {
     for (const key of FEATURE_KEYS) if (planFeatures[key] === false) features[key] = false;
   }
-  return { categoryCode: tenant?.businessType?.code ?? null, settings, features };
+  // Home Rent is enabled by category OR by the HOME_RENT plan itself
+  // (a shop tenant who switches plan gets the rental module; a Home
+  // Rent category tenant keeps it during trial/plan transitions).
+  if (sub?.plan.code === 'HOME_RENT') features.homeRent = true;
+  return {
+    categoryCode: tenant?.businessType?.code ?? null,
+    planCode: sub?.plan.code ?? null,
+    settings,
+    features,
+  };
 }
 
 export function featureDisabled(feature: FeatureKey): ForbiddenException {

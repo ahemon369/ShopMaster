@@ -12,3 +12,4 @@ export * from './commission';
 export * from './voice-search';
 export * from './facebook-order';
 export * from './emi';
+export * from './rental';

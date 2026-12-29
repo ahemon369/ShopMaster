@@ -840,6 +840,141 @@ export const api = {
       true,
     ),
 
+  // ------------------------------------------------ Home Rent plan
+  rentalSummary: (period?: string) =>
+    request<RentalSummary>(
+      `/rental/summary${period ? `?period=${encodeURIComponent(period)}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  rentalProperties: () =>
+    request<{ items: RentalProperty[] }>('/rental/properties', { method: 'GET' }, true),
+  createRentalProperty: (input: { name: string; address?: string; note?: string }) =>
+    request<RentalProperty>(
+      '/rental/properties',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  deleteRentalProperty: (id: string) =>
+    request<{ ok: true }>(`/rental/properties/${id}`, { method: 'DELETE' }, true),
+  rentalUnits: (propertyId?: string) =>
+    request<{ items: RentalUnit[] }>(
+      `/rental/units${propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  createRentalUnit: (input: {
+    propertyId: string;
+    name: string;
+    floor?: string;
+    monthlyRent: number;
+    status?: 'VACANT' | 'MAINTENANCE';
+    note?: string;
+  }) => request<RentalUnit>('/rental/units', { method: 'POST', body: JSON.stringify(input) }, true),
+  deleteRentalUnit: (id: string) =>
+    request<{ ok: true }>(`/rental/units/${id}`, { method: 'DELETE' }, true),
+  rentalTenants: () =>
+    request<{ items: RentalTenant[] }>('/rental/tenants', { method: 'GET' }, true),
+  createRentalTenant: (input: {
+    name: string;
+    phone: string;
+    nid?: string;
+    address?: string;
+    note?: string;
+  }) =>
+    request<RentalTenant>('/rental/tenants', { method: 'POST', body: JSON.stringify(input) }, true),
+  deleteRentalTenant: (id: string) =>
+    request<{ ok: true }>(`/rental/tenants/${id}`, { method: 'DELETE' }, true),
+  rentalLeases: (status?: string) =>
+    request<{ items: RentalLease[] }>(
+      `/rental/leases${status ? `?status=${encodeURIComponent(status)}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  createRentalLease: (input: {
+    unitId: string;
+    rentalTenantId: string;
+    startDate: string;
+    endDate?: string;
+    monthlyRent?: number;
+    dueDay?: number;
+    advanceAmount?: number;
+    securityDepositAmount?: number;
+    note?: string;
+  }) =>
+    request<RentalLease & { currentMonthInvoice: { id: string; number: string } | null }>(
+      '/rental/leases',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  endRentalLease: (id: string, input: { endDate?: string } = {}) =>
+    request<RentalLease>(
+      `/rental/leases/${id}/end`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  generateRentInvoices: (period: string) =>
+    request<{
+      period: string;
+      leases: number;
+      created: number;
+      skipped: number;
+      numbers: string[];
+    }>('/rental/invoices/generate', { method: 'POST', body: JSON.stringify({ period }) }, true),
+  rentInvoices: (
+    params: { status?: string; period?: string; dueOnly?: boolean; search?: string } = {},
+  ) => {
+    const qs = new URLSearchParams({ pageSize: '100' });
+    if (params.status) qs.set('status', params.status);
+    if (params.period) qs.set('period', params.period);
+    if (params.dueOnly) qs.set('dueOnly', 'true');
+    if (params.search) qs.set('search', params.search);
+    return request<{ items: RentInvoice[]; total: number }>(
+      `/rental/invoices?${qs.toString()}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  rentInvoice: (id: string) =>
+    request<RentInvoice>(`/rental/invoices/${id}`, { method: 'GET' }, true),
+  addRentCharge: (
+    id: string,
+    input: { type: 'GAS' | 'WATER' | 'ELECTRICITY' | 'OTHER'; label?: string; amount: number },
+  ) =>
+    request<RentInvoice>(
+      `/rental/invoices/${id}/charges`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  collectRent: (id: string, input: { amount: number; method?: string; reference?: string }) =>
+    request<RentInvoice>(
+      `/rental/invoices/${id}/payments`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+  voidRentInvoice: (id: string) =>
+    request<RentInvoice>(`/rental/invoices/${id}/void`, { method: 'POST', body: '{}' }, true),
+  rentalMaintenance: (propertyId?: string) =>
+    request<{ items: RentalMaintenance[] }>(
+      `/rental/maintenance${propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  createRentalMaintenance: (input: {
+    propertyId: string;
+    unitId?: string;
+    title: string;
+    amount: number;
+    method?: string;
+    expenseDate?: string;
+    note?: string;
+  }) =>
+    request<RentalMaintenance>(
+      '/rental/maintenance',
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
+
   giftCards: (params: { status?: string; branchId?: string; search?: string } = {}) => {
     const qs = new URLSearchParams({ pageSize: '50' });
     for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
@@ -1547,6 +1682,7 @@ export const api = {
   currentFeatures: () =>
     request<{
       businessType: { code: string; name: string } | null;
+      planCode: string | null;
       features: Record<string, boolean>;
       allowExpiredSale: boolean;
     }>('/businesses/current/features', { method: 'GET' }, true),
@@ -2591,6 +2727,127 @@ export interface EmiSummary {
   receivedSettlement: string;
   cancelledCount: number;
   financedTotal: string;
+}
+
+// ------------------------------------------------------ Home Rent plan
+export interface RentalSummary {
+  period: string;
+  properties: number;
+  units: number;
+  vacantUnits: number;
+  occupiedUnits: number;
+  occupancyPercent: number;
+  activeLeases: number;
+  monthInvoices: number;
+  monthBilled: string;
+  monthInvoicePaid: string;
+  monthDue: string;
+  collectedThisMonth: string;
+  totalDue: string;
+  dueInvoices: number;
+  maintenanceThisMonth: string;
+  maintenanceCount: number;
+}
+export interface RentalProperty {
+  id: string;
+  branchId: string | null;
+  name: string;
+  address: string | null;
+  note: string | null;
+  units?: RentalUnit[];
+}
+export interface RentalUnit {
+  id: string;
+  propertyId: string;
+  property?: { id: string; name: string };
+  name: string;
+  floor: string | null;
+  monthlyRent: string;
+  status: 'VACANT' | 'OCCUPIED' | 'MAINTENANCE';
+  note: string | null;
+  activeLease?: {
+    id: string;
+    rentalTenant: { id: string; name: string; phone: string };
+    monthlyRent: string;
+    startDate: string | null;
+    endDate: string | null;
+  } | null;
+}
+export interface RentalTenant {
+  id: string;
+  name: string;
+  phone: string;
+  nidMasked: string | null;
+  address: string | null;
+  note: string | null;
+  activeLeases?: number;
+}
+export interface RentalLease {
+  id: string;
+  unitId: string;
+  rentalTenantId: string;
+  unit?: {
+    id: string;
+    name: string;
+    floor: string | null;
+    status: string;
+    property?: { id: string; name: string };
+  };
+  rentalTenant?: { id: string; name: string; phone: string };
+  startDate: string | null;
+  endDate: string | null;
+  monthlyRent: string;
+  dueDay: number;
+  advanceAmount: string;
+  securityDepositAmount: string;
+  status: 'ACTIVE' | 'ENDED' | 'CANCELLED';
+  note: string | null;
+}
+export interface RentInvoice {
+  id: string;
+  leaseId: string;
+  number: string;
+  period: string;
+  dueDate: string | null;
+  rentAmount: string;
+  utilityAmount: string;
+  totalAmount: string;
+  paidAmount: string;
+  dueAmount: string;
+  status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'VOID';
+  charges?: { id: string; type: string; label: string | null; amount: string }[];
+  payments?: {
+    id: string;
+    direction: string;
+    method: string;
+    amount: string;
+    reference: string | null;
+    paidAt: string;
+  }[];
+  lease?: {
+    id: string;
+    monthlyRent: string;
+    dueDay: number;
+    unit?: {
+      id: string;
+      name: string;
+      floor: string | null;
+      property?: { id: string; name: string; branchId: string | null };
+    };
+    rentalTenant?: { id: string; name: string; phone: string };
+  };
+}
+export interface RentalMaintenance {
+  id: string;
+  propertyId: string;
+  property?: { id: string; name: string };
+  unitId: string | null;
+  unit?: { id: string; name: string } | null;
+  expenseId: string | null;
+  title: string;
+  amount: string;
+  expenseDate: string;
+  note: string | null;
 }
 
 export interface SaleExchangeInput {

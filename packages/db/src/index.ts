@@ -127,6 +127,14 @@ export const TENANT_OWNED_MODELS = [
   'Delivery',
   // Bank/card EMI plans
   'EmiPlan',
+  // Home Rent plan
+  'RentalProperty',
+  'RentalUnit',
+  'RentalTenant',
+  'RentalLease',
+  'RentInvoice',
+  'RentCharge',
+  'RentalMaintenance',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

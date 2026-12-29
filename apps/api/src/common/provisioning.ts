@@ -53,7 +53,7 @@ export function slugifyBusiness(name: string): string {
   return `${base || 'shop'}-${randomBytes(3).toString('hex')}`;
 }
 
-/** Idempotently ensure the 11 canonical BusinessType rows exist. */
+/** Idempotently ensure the 12 canonical BusinessType rows exist. */
 export async function ensureBusinessTypes(tx: Tx): Promise<Map<string, string>> {
   const idByCode = new Map<string, string>();
   for (const category of BUSINESS_CATEGORIES) {
@@ -158,8 +158,10 @@ export async function provisionBusiness(tx: Tx, input: ProvisionBusinessInput) {
   });
 
   // Phase 12: every new business starts a 14-day trial (Business plan so
-  // all specialized modules can be evaluated). Plans are upserted so a
-  // fresh database works without running the seed first.
+  // all specialized modules can be evaluated). Home Rent signups trial
+  // the Home Rent plan itself (৳499/month after trial). Plans are
+  // upserted so a fresh database works without running the seed first.
+  const trialPlanCode = input.businessTypeCode === 'HOME_RENT' ? 'HOME_RENT' : TRIAL_PLAN_CODE;
   let trialPlanId = '';
   for (const plan of DEFAULT_PLANS) {
     const row = await tx.subscriptionPlan.upsert({
@@ -167,7 +169,7 @@ export async function provisionBusiness(tx: Tx, input: ProvisionBusinessInput) {
       update: {},
       create: { ...plan, limits: plan.limits, features: plan.features },
     });
-    if (plan.code === TRIAL_PLAN_CODE) trialPlanId = row.id;
+    if (plan.code === trialPlanCode) trialPlanId = row.id;
   }
   const trialEndsAt = new Date(Date.now() + 14 * 24 * 3600 * 1000);
   await tx.subscription.create({

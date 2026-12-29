@@ -150,6 +150,14 @@ model Tenant {
   walletEntries             WalletEntry[]
   deliveries                Delivery[]
   emiPlans                  EmiPlan[]
+  // Home Rent plan
+  rentalProperties          RentalProperty[]
+  rentalUnits               RentalUnit[]
+  rentalTenants             RentalTenant[]
+  rentalLeases              RentalLease[]
+  rentInvoices              RentInvoice[]
+  rentCharges               RentCharge[]
+  rentalMaintenances        RentalMaintenance[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -305,6 +313,7 @@ model Branch {
   giftCards              GiftCard[]
   deliveries             Delivery[]
   emiPlans               EmiPlan[]
+  rentalProperties       RentalProperty[]
 
   @@unique([tenantId, code])
   @@index([tenantId, deletedAt])
@@ -1510,6 +1519,11 @@ model Payment {
   /// sale tenders — never double-counts the EMI portion. Bank-method
   /// totals / day-closing still see the money when it lands.
   emiPlanId             String?
+  /// Home-rent collection (Home Rent plan): Payment IN linked only
+  /// here (no saleId/customerId) so dashboard "collected" stays
+  /// sale/baki money; day-closing otherCashIn + accounting P&L
+  /// other income (source "Home rent") see the money.
+  rentInvoiceId         String?
   /// Phase 10: set when a BANK-method payment moves a tracked bank
   /// account; BankAccount.currentBalance is updated in the same tx.
   bankAccountId         String?
@@ -1531,6 +1545,7 @@ model Payment {
   walletEntry WalletEntry? @relation(fields: [walletEntryId], references: [id], onDelete: SetNull)
   delivery    Delivery?    @relation(fields: [deliveryId], references: [id], onDelete: SetNull)
   emiPlan     EmiPlan?     @relation(fields: [emiPlanId], references: [id], onDelete: SetNull)
+  rentInvoice RentInvoice? @relation(fields: [rentInvoiceId], references: [id], onDelete: SetNull)
   bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
   createdBy   Membership?  @relation("PaymentCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
 
@@ -1545,6 +1560,7 @@ model Payment {
   @@index([tenantId, giftCardId])
   @@index([tenantId, deliveryId])
   @@index([tenantId, emiPlanId])
+  @@index([tenantId, rentInvoiceId])
   @@index([tenantId, bankAccountId, paidAt])
 }
 
@@ -1573,14 +1589,15 @@ model Expense {
   createdAt             DateTime              @default(now())
   updatedAt             DateTime              @updatedAt
 
-  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch           Branch?           @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  categoryRef      ExpenseCategory?  @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  bankAccount      BankAccount?      @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
-  createdBy        Membership?       @relation("ExpenseCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
-  payments         Payment[]
-  salaryPayment    SalaryPayment?
-  commissionPayout CommissionPayout?
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch            Branch?            @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  categoryRef       ExpenseCategory?   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  bankAccount       BankAccount?       @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  createdBy         Membership?        @relation("ExpenseCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+  payments          Payment[]
+  salaryPayment     SalaryPayment?
+  commissionPayout  CommissionPayout?
+  rentalMaintenance RentalMaintenance?
 
   @@index([tenantId, expenseDate])
   @@index([tenantId, category, expenseDate])
@@ -3087,5 +3104,208 @@ model EmiPlan {
   @@index([tenantId, branchId, settlementStatus])
   @@index([tenantId, customerId])
   @@index([tenantId, bankName])
+  @@index([tenantId, deletedAt])
+}
+
+// ---------------------------------------------------------------------------
+// Home Rent plan (2026-12-29): house/flat rent management ONLY.
+// Property (building) -> Unit (flat/room) -> Lease (unit + rental tenant)
+// -> monthly RentInvoice (+ utility RentCharges) -> Payment rows
+// (rentInvoiceId only; collected definition unchanged, see Payment).
+// Maintenance creates a linked Expense row so P&L/day-closing include it.
+// ---------------------------------------------------------------------------
+
+enum RentalUnitStatus {
+  VACANT
+  OCCUPIED
+  MAINTENANCE
+}
+
+enum RentalLeaseStatus {
+  ACTIVE
+  ENDED
+  CANCELLED
+}
+
+enum RentInvoiceStatus {
+  UNPAID
+  PARTIAL
+  PAID
+  VOID
+}
+
+enum RentChargeType {
+  GAS
+  WATER
+  ELECTRICITY
+  OTHER
+}
+
+model RentalProperty {
+  id        String    @id @default(cuid())
+  tenantId  String
+  /// Branch attribution for day-closing/accounting (defaults to main).
+  branchId  String?
+  name      String
+  address   String?
+  note      String?
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch       Branch?             @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  units        RentalUnit[]
+  maintenances RentalMaintenance[]
+
+  @@index([tenantId, deletedAt])
+  @@index([tenantId, branchId])
+}
+
+model RentalUnit {
+  id          String           @id @default(cuid())
+  tenantId    String
+  propertyId  String
+  /// Flat/room label, e.g. "3B", "Ground floor".
+  name        String
+  floor       String?
+  monthlyRent Decimal          @default(0) @db.Decimal(14, 2)
+  status      RentalUnitStatus @default(VACANT)
+  note        String?
+  deletedAt   DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  property     RentalProperty      @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  leases       RentalLease[]
+  maintenances RentalMaintenance[]
+
+  @@unique([tenantId, propertyId, name])
+  @@index([tenantId, propertyId, status])
+  @@index([tenantId, deletedAt])
+}
+
+/// A varatia (renter). Distinct from Customer (shop baki) by design.
+model RentalTenant {
+  id        String    @id @default(cuid())
+  tenantId  String
+  name      String
+  phone     String
+  /// National ID — optional, stored as given, only returned masked.
+  nid       String?
+  address   String?
+  note      String?
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  leases RentalLease[]
+
+  @@index([tenantId, phone])
+  @@index([tenantId, deletedAt])
+}
+
+model RentalLease {
+  id                    String            @id @default(cuid())
+  tenantId              String
+  unitId                String
+  rentalTenantId        String
+  /// Dhaka calendar dates stored date-only (UTC midnight).
+  startDate             DateTime          @db.Date
+  endDate               DateTime?         @db.Date
+  monthlyRent           Decimal           @db.Decimal(14, 2)
+  /// Day of month rent is due (1-31, clamped to month end).
+  dueDay                Int               @default(5)
+  advanceAmount         Decimal           @default(0) @db.Decimal(14, 2)
+  securityDepositAmount Decimal           @default(0) @db.Decimal(14, 2)
+  status                RentalLeaseStatus @default(ACTIVE)
+  endedAt               DateTime?
+  note                  String?
+  deletedAt             DateTime?
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  unit         RentalUnit    @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  rentalTenant RentalTenant  @relation(fields: [rentalTenantId], references: [id], onDelete: Restrict)
+  invoices     RentInvoice[]
+
+  @@index([tenantId, unitId, status])
+  @@index([tenantId, rentalTenantId])
+  @@index([tenantId, status])
+  @@index([tenantId, deletedAt])
+}
+
+model RentInvoice {
+  id            String            @id @default(cuid())
+  tenantId      String
+  leaseId       String
+  /// RENT-000001 per tenant (TenantCounter RENT_INVOICE).
+  number        String
+  periodYear    Int
+  periodMonth   Int
+  dueDate       DateTime          @db.Date
+  rentAmount    Decimal           @db.Decimal(14, 2)
+  utilityAmount Decimal           @default(0) @db.Decimal(14, 2)
+  totalAmount   Decimal           @db.Decimal(14, 2)
+  paidAmount    Decimal           @default(0) @db.Decimal(14, 2)
+  dueAmount     Decimal           @db.Decimal(14, 2)
+  status        RentInvoiceStatus @default(UNPAID)
+  note          String?
+  deletedAt     DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lease    RentalLease  @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+  charges  RentCharge[]
+  payments Payment[]
+
+  @@unique([tenantId, number])
+  @@unique([leaseId, periodYear, periodMonth])
+  @@index([tenantId, status, dueDate])
+  @@index([tenantId, periodYear, periodMonth])
+  @@index([tenantId, deletedAt])
+}
+
+model RentCharge {
+  id            String         @id @default(cuid())
+  tenantId      String
+  rentInvoiceId String
+  type          RentChargeType
+  label         String?
+  amount        Decimal        @db.Decimal(14, 2)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  rentInvoice RentInvoice @relation(fields: [rentInvoiceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, rentInvoiceId])
+}
+
+model RentalMaintenance {
+  id          String    @id @default(cuid())
+  tenantId    String
+  propertyId  String
+  unitId      String?
+  /// Linked Expense row (P&L + day-closing include the cost once).
+  expenseId   String?   @unique
+  title       String
+  amount      Decimal   @db.Decimal(14, 2)
+  expenseDate DateTime  @default(now())
+  note        String?
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  property RentalProperty @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  unit     RentalUnit?    @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  expense  Expense?       @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, propertyId, expenseDate])
   @@index([tenantId, deletedAt])
 }

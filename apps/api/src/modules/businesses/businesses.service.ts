@@ -81,7 +81,7 @@ function profileOf(tenant: any) {
 export class BusinessesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Public category list for onboarding (canonical 11, shared order). */
+  /** Public category list for onboarding (canonical 12, shared order). */
   async listBusinessTypes() {
     // Phase 15: public reference data — 60s in-process cache so an
     // unauthenticated endpoint does not run seed writes per request.
@@ -196,6 +196,7 @@ export class BusinessesService {
     const resolved = await tenantFeatures(this.prisma, user.tenantId);
     return {
       businessType: profile.businessType,
+      planCode: resolved.planCode,
       features: resolved.features,
       allowExpiredSale: profile.settings.allowExpiredSale,
     };

@@ -69,7 +69,7 @@ describeLocal('Phase 5 multi-tenant businesses (integration)', () => {
     await app.close();
   }, 60_000);
 
-  it('business-types lists exactly the 11 canonical categories', async () => {
+  it('business-types lists exactly the 12 canonical categories', async () => {
     const res = await http().get('/api/v1/business-types').expect(200);
     expect(res.body.map((t: { code: string }) => t.code)).toEqual([
       'GROCERY',
@@ -82,6 +82,7 @@ describeLocal('Phase 5 multi-tenant businesses (integration)', () => {
       'SUPER_SHOP',
       'HARDWARE',
       'BOOK_SHOP',
+      'HOME_RENT',
       'OTHER',
     ]);
     expect(res.body[1].name).toBe('Pharmacy');

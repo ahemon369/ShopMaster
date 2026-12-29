@@ -1255,8 +1255,28 @@ export class AccountingService {
         : scope.kind === 'list'
           ? Prisma.sql`AND s."branchId" IN (${Prisma.join(scope.ids.length ? scope.ids : [''])})`
           : Prisma.empty;
-    const [sales, cogsRows, expenseGroups, incomeAgg, incomeGroups, returnsAgg] = await Promise.all(
-      [
+    const rentBranchWhere: Row =
+      scope.kind === 'one'
+        ? {
+            rentInvoice: {
+              lease: { unit: { property: { OR: [{ branchId: scope.id }, { branchId: null }] } } },
+            },
+          }
+        : scope.kind === 'list'
+          ? {
+              rentInvoice: {
+                lease: {
+                  unit: {
+                    property: {
+                      OR: [{ branchId: { in: scope.ids } }, { branchId: null }],
+                    },
+                  },
+                },
+              },
+            }
+          : {};
+    const [sales, cogsRows, expenseGroups, incomeAgg, incomeGroups, returnsAgg, rentAgg] =
+      await Promise.all([
         db.sale.aggregate({
           where: saleWhere,
           _sum: { subtotal: true, discountAmount: true, taxAmount: true, totalAmount: true },
@@ -1308,8 +1328,19 @@ export class AccountingService {
           _sum: { amount: true },
           _count: { _all: true },
         }),
-      ],
-    );
+        // Home Rent collections (Payment IN, rentInvoiceId only) count
+        // as other income; dashboard collected stays sale/baki-only.
+        db.payment.aggregate({
+          where: {
+            direction: 'IN',
+            rentInvoiceId: { not: null },
+            paidAt: { gte: range.start, lt: range.end },
+            ...rentBranchWhere,
+          },
+          _sum: { amount: true },
+          _count: { _all: true },
+        }),
+      ]);
     const categoryIds = expenseGroups
       .map((g) => g.categoryId)
       .filter((id): id is string => Boolean(id));
@@ -1336,7 +1367,8 @@ export class AccountingService {
     }
     const revenue = poishaOf(sales._sum.totalAmount);
     const cogs = poishaOf(cogsRows[0]?.cogs);
-    const otherIncome = poishaOf(incomeAgg._sum.amount);
+    const rentIncome = poishaOf(rentAgg._sum.amount);
+    const otherIncome = poishaOf(incomeAgg._sum.amount) + rentIncome;
     const grossProfit = revenue - cogs;
     return {
       orders: sales._count._all,
@@ -1351,9 +1383,13 @@ export class AccountingService {
         (a, b) => b.amountPoisha - a.amountPoisha,
       ),
       otherIncome,
-      otherIncomeBySource: incomeGroups
-        .map((g) => ({ source: g.source, amountPoisha: poishaOf(g._sum.amount) }))
-        .sort((a, b) => b.amountPoisha - a.amountPoisha),
+      otherIncomeBySource: [
+        ...incomeGroups.map((g) => ({
+          source: g.source,
+          amountPoisha: poishaOf(g._sum.amount),
+        })),
+        ...(rentIncome > 0 ? [{ source: 'Home rent', amountPoisha: rentIncome }] : []),
+      ].sort((a, b) => b.amountPoisha - a.amountPoisha),
       returnsValue: poishaOf(returnsAgg._sum.amount),
       returnsCount: returnsAgg._count._all,
       netProfit: grossProfit - expensesTotal + otherIncome,
@@ -1596,6 +1632,15 @@ export class AccountingService {
           expense: { select: { branchId: true } },
           giftCard: { select: { branchId: true } },
           delivery: { select: { branchId: true } },
+          rentInvoice: {
+            select: {
+              lease: {
+                select: {
+                  unit: { select: { property: { select: { branchId: true } } } },
+                },
+              },
+            },
+          },
         },
       }),
       db.expense.findMany({
@@ -1654,6 +1699,7 @@ export class AccountingService {
         p.expense?.branchId ??
         p.giftCard?.branchId ??
         p.delivery?.branchId ??
+        p.rentInvoice?.lease.unit.property.branchId ??
         null;
       if (attributed !== null && attributed !== branchId) continue;
       const amount = poishaOf(p.amount);

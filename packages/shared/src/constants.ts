@@ -101,6 +101,10 @@ export const PERMISSIONS = [
   // Bank/card EMI plans + settlement tracking (record-keeping only).
   'emi.view',
   'emi.manage',
+  // Home Rent plan: properties/units/tenants/leases/rent collection.
+  'rental.view',
+  'rental.manage',
+  'rental.collect',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -167,6 +171,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'delivery.collect',
     'emi.view',
     'emi.manage',
+    'rental.view',
+    'rental.manage',
+    'rental.collect',
   ],
   CASHIER: [
     'dashboard.view',
@@ -194,6 +201,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'delivery.manage',
     'delivery.collect',
     'emi.view',
+    'rental.view',
+    'rental.collect',
   ],
   INVENTORY_OFFICER: [
     'dashboard.view',
@@ -244,6 +253,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'delivery.collect',
     'emi.view',
     'emi.manage',
+    'rental.view',
+    'rental.manage',
+    'rental.collect',
   ],
   // Minimal role (Phase 4): can sign in and see the dashboard shell only.
   EMPLOYEE: [
@@ -255,6 +267,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'catalog.view',
     'delivery.view',
     'emi.view',
+    'rental.view',
   ],
   VIEWER: [
     'dashboard.view',
@@ -270,6 +283,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<DefaultRole, readonly Permission[]
     'catalog.view',
     'delivery.view',
     'emi.view',
+    'rental.view',
   ],
 };
 
@@ -303,7 +317,7 @@ export const ROLE_LABELS: Record<string, string> = {
 };
 
 /**
- * Business categories (Phase 5) — the canonical 11 shop verticals offered in
+ * Business categories (Phase 5) — the canonical 12 verticals offered in
  * onboarding. Seeded into the platform BusinessType table (code = unique key);
  * Tenant.businessTypeId references it. Legacy Tenant.shopType enum is kept in
  * sync via LEGACY_SHOP_TYPE_BY_CATEGORY for Phase 1 API compatibility.
@@ -369,6 +383,12 @@ export const BUSINESS_CATEGORIES = [
     description: 'Books and stationery',
     featureFlags: { isbn: true },
   },
+  {
+    code: 'HOME_RENT',
+    name: 'Home Rent',
+    description: 'House/flat rent management for owners',
+    featureFlags: { homeRent: true },
+  },
   { code: 'OTHER', name: 'Other', description: 'Any other business type', featureFlags: {} },
 ] as const;
 export type BusinessCategoryCode = (typeof BUSINESS_CATEGORIES)[number]['code'];
@@ -388,6 +408,7 @@ export const LEGACY_SHOP_TYPE_BY_CATEGORY: Record<BusinessCategoryCode, ShopType
   SUPER_SHOP: 'GENERAL',
   HARDWARE: 'HARDWARE',
   BOOK_SHOP: 'GENERAL',
+  HOME_RENT: 'OTHER',
   OTHER: 'OTHER',
 };
 

@@ -1,0 +1,1095 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import {
+  leaseCoversMonth,
+  normalizeLimits,
+  parseRentPeriod,
+  rentDueDate,
+  rentInvoiceTotals,
+  rentPeriodKey,
+} from '@shopmaster/shared';
+import { BranchAccessService } from '../../common/auth/branch-access.service';
+import type { AuthenticatedUser } from '../../common/auth/auth.types';
+import { applyBankDelta, assertMethodBankAccount } from '../../common/bank';
+import {
+  assertValidDhakaDate,
+  dhakaDateOnly,
+  dhakaDayStartUtc,
+  dhakaToday,
+} from '../../common/dhaka-date';
+import { dec, poishaOf } from '../../common/money';
+import { currentSubscription } from '../../common/plan-limits';
+import { PrismaService } from '../prisma/prisma.service';
+import type {
+  AddRentChargeDto,
+  CollectRentDto,
+  CreateRentalLeaseDto,
+  CreateRentalMaintenanceDto,
+  CreateRentalPropertyDto,
+  CreateRentalTenantDto,
+  CreateRentalUnitDto,
+  EndRentalLeaseDto,
+  GenerateRentInvoicesDto,
+  ListRentInvoicesQueryDto,
+  UpdateRentalPropertyDto,
+  UpdateRentalTenantDto,
+  UpdateRentalUnitDto,
+} from './rental.dto';
+
+// Prisma transaction client, loosely typed like provisioning/emi-plan.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Tx = any;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Row = any;
+
+const INVOICE_INCLUDE = {
+  charges: { orderBy: { createdAt: 'asc' } },
+  payments: {
+    orderBy: { paidAt: 'asc' },
+    select: {
+      id: true,
+      direction: true,
+      method: true,
+      amount: true,
+      reference: true,
+      note: true,
+      paidAt: true,
+    },
+  },
+  lease: {
+    include: {
+      unit: { include: { property: { select: { id: true, name: true, branchId: true } } } },
+      rentalTenant: { select: { id: true, name: true, phone: true } },
+    },
+  },
+} as const;
+
+const maskNid = (nid: string | null): string | null => (nid ? `••••${nid.slice(-4)}` : null);
+const dateOnly = (value: Date | null): string | null =>
+  value ? value.toISOString().slice(0, 10) : null;
+
+/**
+ * Home Rent plan (2026-12-29). Accounting: rent collection is a
+ * Payment IN linked rentInvoiceId ONLY (no sale/customer), so the
+ * dashboard/reports "collected" definition (sale/baki money) is
+ * unchanged; day-closing counts it as otherCashIn (branch via the
+ * property) and accounting P&L adds it as other income "Home rent".
+ * Maintenance creates a linked Expense row (counted once in P&L and
+ * day-closing). Advance/security deposit are lease records only —
+ * they are held money, not income, so no Payment row is written.
+ * Plan limits reuse shared keys: maxBranches = buildings,
+ * maxProducts = units (see DEFAULT_PLANS HOME_RENT).
+ */
+@Injectable()
+export class RentalService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly branchAccess: BranchAccessService,
+  ) {}
+
+  private tenant(user: AuthenticatedUser) {
+    return this.prisma.tenant(user.tenantId);
+  }
+
+  // ---------------------------------------------------------- serializers
+  private property(row: Row) {
+    return {
+      id: row.id,
+      branchId: row.branchId,
+      name: row.name,
+      address: row.address,
+      note: row.note,
+      units: row.units?.map((u: Row) => this.unit(u)),
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  private unit(row: Row) {
+    return {
+      id: row.id,
+      propertyId: row.propertyId,
+      property: row.property ? { id: row.property.id, name: row.property.name } : undefined,
+      name: row.name,
+      floor: row.floor,
+      monthlyRent: dec(poishaOf(row.monthlyRent)),
+      status: row.status,
+      note: row.note,
+      activeLease: row.leases?.[0]
+        ? {
+            id: row.leases[0].id,
+            rentalTenant: row.leases[0].rentalTenant,
+            monthlyRent: dec(poishaOf(row.leases[0].monthlyRent)),
+            startDate: dateOnly(row.leases[0].startDate),
+            endDate: dateOnly(row.leases[0].endDate),
+          }
+        : null,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  private rentalTenant(row: Row) {
+    return {
+      id: row.id,
+      name: row.name,
+      phone: row.phone,
+      nidMasked: maskNid(row.nid),
+      address: row.address,
+      note: row.note,
+      activeLeases: row._count?.leases ?? row.leases?.length ?? undefined,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  private lease(row: Row) {
+    return {
+      id: row.id,
+      unitId: row.unitId,
+      rentalTenantId: row.rentalTenantId,
+      unit: row.unit
+        ? {
+            id: row.unit.id,
+            name: row.unit.name,
+            floor: row.unit.floor,
+            status: row.unit.status,
+            property: row.unit.property
+              ? { id: row.unit.property.id, name: row.unit.property.name }
+              : undefined,
+          }
+        : undefined,
+      rentalTenant: row.rentalTenant
+        ? {
+            id: row.rentalTenant.id,
+            name: row.rentalTenant.name,
+            phone: row.rentalTenant.phone,
+          }
+        : undefined,
+      startDate: dateOnly(row.startDate),
+      endDate: dateOnly(row.endDate),
+      monthlyRent: dec(poishaOf(row.monthlyRent)),
+      dueDay: row.dueDay,
+      advanceAmount: dec(poishaOf(row.advanceAmount)),
+      securityDepositAmount: dec(poishaOf(row.securityDepositAmount)),
+      status: row.status,
+      note: row.note,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  private invoice(row: Row) {
+    return {
+      id: row.id,
+      leaseId: row.leaseId,
+      number: row.number,
+      period: rentPeriodKey(row.periodYear, row.periodMonth),
+      periodYear: row.periodYear,
+      periodMonth: row.periodMonth,
+      dueDate: dateOnly(row.dueDate),
+      rentAmount: dec(poishaOf(row.rentAmount)),
+      utilityAmount: dec(poishaOf(row.utilityAmount)),
+      totalAmount: dec(poishaOf(row.totalAmount)),
+      paidAmount: dec(poishaOf(row.paidAmount)),
+      dueAmount: dec(poishaOf(row.dueAmount)),
+      status: row.status,
+      note: row.note,
+      charges: row.charges?.map((c: Row) => ({
+        id: c.id,
+        type: c.type,
+        label: c.label,
+        amount: dec(poishaOf(c.amount)),
+        createdAt: c.createdAt,
+      })),
+      payments: row.payments?.map((p: Row) => ({
+        ...p,
+        amount: dec(poishaOf(p.amount)),
+      })),
+      lease: row.lease
+        ? {
+            id: row.lease.id,
+            monthlyRent: dec(poishaOf(row.lease.monthlyRent)),
+            dueDay: row.lease.dueDay,
+            unit: row.lease.unit
+              ? {
+                  id: row.lease.unit.id,
+                  name: row.lease.unit.name,
+                  floor: row.lease.unit.floor,
+                  property: row.lease.unit.property,
+                }
+              : undefined,
+            rentalTenant: row.lease.rentalTenant,
+          }
+        : undefined,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  // ------------------------------------------------------------- helpers
+  /** HOME_RENT limit mapping: buildings = maxBranches, units = maxProducts. */
+  private async assertRentalLimit(
+    user: AuthenticatedUser,
+    kind: 'properties' | 'units',
+  ): Promise<void> {
+    const sub = await currentSubscription(this.prisma, user.tenantId);
+    if (!sub) return;
+    const limits = normalizeLimits(sub.plan.limits);
+    const limit = kind === 'properties' ? limits.maxBranches : limits.maxProducts;
+    if (limit < 0) return;
+    const db = this.tenant(user);
+    const current =
+      kind === 'properties'
+        ? await db.rentalProperty.count({ where: { deletedAt: null } })
+        : await db.rentalUnit.count({ where: { deletedAt: null } });
+    if (current >= limit) {
+      throw new ForbiddenException({
+        error: 'plan_limit_exceeded',
+        message: `Plan limit reached for ${kind}: ${current}/${limit}. Upgrade your plan to add more.`,
+        limit,
+        current,
+        kind,
+      });
+    }
+  }
+
+  private async resolveBranchId(
+    user: AuthenticatedUser,
+    branchId?: string,
+  ): Promise<string | null> {
+    if (branchId) {
+      await this.branchAccess.assertBranchAccess(user, branchId);
+      return branchId;
+    }
+    const allowed = await this.branchAccess.allowedBranchIds(user);
+    const branch = await this.tenant(user).branch.findFirst({
+      where: {
+        deletedAt: null,
+        ...(allowed !== null ? { id: { in: allowed } } : {}),
+      },
+      orderBy: [{ isMain: 'desc' }, { createdAt: 'asc' }],
+      select: { id: true },
+    });
+    return branch?.id ?? null;
+  }
+
+  /** RENT-000001 numbering under the TenantCounter row lock (EMI pattern). */
+  private async nextInvoiceNumber(tx: Tx, tenantId: string): Promise<string> {
+    await tx.$executeRaw`
+      INSERT INTO "TenantCounter" ("id","tenantId","key","value","createdAt","updatedAt")
+      VALUES (gen_random_uuid()::text, ${tenantId}, 'RENT_INVOICE', 0, now(), now())
+      ON CONFLICT ("tenantId","key") DO NOTHING`;
+    const rows = await tx.$queryRaw<{ id: string; value: number }[]>`
+      SELECT "id","value" FROM "TenantCounter"
+      WHERE "tenantId" = ${tenantId} AND "key" = 'RENT_INVOICE' FOR UPDATE`;
+    const counter = rows[0]!;
+    let next = counter.value;
+    let number = '';
+    for (;;) {
+      next += 1;
+      number = `RENT-${String(next).padStart(6, '0')}`;
+      const clash = await tx.rentInvoice.findFirst({
+        where: { tenantId, number },
+        select: { id: true },
+      });
+      if (!clash) break;
+    }
+    await tx.tenantCounter.update({ where: { id: counter.id }, data: { value: next } });
+    return number;
+  }
+
+  /** Create the month invoice for a lease inside tx; null if it exists. */
+  private async createInvoiceInTx(
+    tx: Tx,
+    tenantId: string,
+    lease: Row,
+    year: number,
+    month: number,
+  ): Promise<Row | null> {
+    const existing = await tx.rentInvoice.findFirst({
+      where: { tenantId, leaseId: lease.id, periodYear: year, periodMonth: month },
+      select: { id: true },
+    });
+    if (existing) return null;
+    const totals = rentInvoiceTotals({
+      rentPoisha: poishaOf(lease.monthlyRent),
+      chargePoishaList: [],
+      paidPoisha: 0,
+    });
+    return tx.rentInvoice.create({
+      data: {
+        tenantId,
+        leaseId: lease.id,
+        number: await this.nextInvoiceNumber(tx, tenantId),
+        periodYear: year,
+        periodMonth: month,
+        dueDate: dhakaDateOnly(rentDueDate(year, month, lease.dueDay)),
+        rentAmount: dec(totals.rentPoisha),
+        utilityAmount: dec(0),
+        totalAmount: dec(totals.totalPoisha),
+        paidAmount: dec(0),
+        dueAmount: dec(totals.duePoisha),
+        status: totals.status,
+      },
+    });
+  }
+
+  // ------------------------------------------------------------ summary
+  async summary(user: AuthenticatedUser, periodInput?: string) {
+    const db = this.tenant(user);
+    const today = dhakaToday();
+    const period = periodInput ? parseRentPeriod(periodInput) : parseRentPeriod(today.slice(0, 7));
+    if (!period) throw new BadRequestException('period must be YYYY-MM');
+    const monthStart = dhakaDayStartUtc(`${rentPeriodKey(period.year, period.month)}-01`);
+    const next =
+      period.month === 12
+        ? { year: period.year + 1, month: 1 }
+        : { year: period.year, month: period.month + 1 };
+    const monthEnd = dhakaDayStartUtc(`${rentPeriodKey(next.year, next.month)}-01`);
+
+    const [
+      properties,
+      units,
+      vacant,
+      occupied,
+      activeLeases,
+      monthInvoices,
+      dueAgg,
+      collectedAgg,
+      maintenanceAgg,
+    ] = await Promise.all([
+      db.rentalProperty.count({ where: { deletedAt: null } }),
+      db.rentalUnit.count({ where: { deletedAt: null } }),
+      db.rentalUnit.count({ where: { deletedAt: null, status: 'VACANT' } }),
+      db.rentalUnit.count({ where: { deletedAt: null, status: 'OCCUPIED' } }),
+      db.rentalLease.count({ where: { deletedAt: null, status: 'ACTIVE' } }),
+      db.rentInvoice.aggregate({
+        where: {
+          deletedAt: null,
+          periodYear: period.year,
+          periodMonth: period.month,
+          status: { not: 'VOID' },
+        },
+        _count: true,
+        _sum: { totalAmount: true, paidAmount: true, dueAmount: true },
+      }),
+      db.rentInvoice.aggregate({
+        where: { deletedAt: null, status: { in: ['UNPAID', 'PARTIAL'] } },
+        _count: true,
+        _sum: { dueAmount: true },
+      }),
+      db.payment.aggregate({
+        where: {
+          direction: 'IN',
+          rentInvoiceId: { not: null },
+          paidAt: { gte: monthStart, lt: monthEnd },
+        },
+        _sum: { amount: true },
+      }),
+      db.rentalMaintenance.aggregate({
+        where: {
+          deletedAt: null,
+          expenseDate: { gte: monthStart, lt: monthEnd },
+        },
+        _count: true,
+        _sum: { amount: true },
+      }),
+    ]);
+    return {
+      period: rentPeriodKey(period.year, period.month),
+      properties,
+      units,
+      vacantUnits: vacant,
+      occupiedUnits: occupied,
+      occupancyPercent: units > 0 ? Math.round((occupied / units) * 1000) / 10 : 0,
+      activeLeases,
+      monthInvoices: monthInvoices._count,
+      monthBilled: dec(poishaOf(monthInvoices._sum.totalAmount)),
+      monthInvoicePaid: dec(poishaOf(monthInvoices._sum.paidAmount)),
+      monthDue: dec(poishaOf(monthInvoices._sum.dueAmount)),
+      collectedThisMonth: dec(poishaOf(collectedAgg._sum.amount)),
+      totalDue: dec(poishaOf(dueAgg._sum.dueAmount)),
+      dueInvoices: dueAgg._count,
+      maintenanceThisMonth: dec(poishaOf(maintenanceAgg._sum.amount)),
+      maintenanceCount: maintenanceAgg._count,
+    };
+  }
+
+  // ---------------------------------------------------------- properties
+  async listProperties(user: AuthenticatedUser) {
+    const rows = await this.tenant(user).rentalProperty.findMany({
+      where: { deletedAt: null },
+      include: {
+        units: {
+          where: { deletedAt: null },
+          include: {
+            leases: {
+              where: { status: 'ACTIVE', deletedAt: null },
+              include: {
+                rentalTenant: { select: { id: true, name: true, phone: true } },
+              },
+              take: 1,
+            },
+          },
+          orderBy: { name: 'asc' },
+        },
+      },
+      orderBy: { name: 'asc' },
+    });
+    return { items: rows.map((r: Row) => this.property(r)) };
+  }
+
+  async createProperty(user: AuthenticatedUser, dto: CreateRentalPropertyDto) {
+    await this.assertRentalLimit(user, 'properties');
+    const branchId = await this.resolveBranchId(user, dto.branchId);
+    const created = await this.tenant(user).rentalProperty.create({
+      data: {
+        tenantId: user.tenantId,
+        branchId,
+        name: dto.name.trim(),
+        address: dto.address?.trim() || null,
+        note: dto.note?.trim() || null,
+      },
+    });
+    return this.property(created);
+  }
+
+  async updateProperty(user: AuthenticatedUser, id: string, dto: UpdateRentalPropertyDto) {
+    const db = this.tenant(user);
+    const existing = await db.rentalProperty.findFirst({ where: { id, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Property not found');
+    const branchId =
+      dto.branchId !== undefined ? await this.resolveBranchId(user, dto.branchId) : undefined;
+    await db.rentalProperty.updateMany({
+      where: { id },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.address !== undefined ? { address: dto.address.trim() || null } : {}),
+        ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
+        ...(branchId !== undefined ? { branchId } : {}),
+      },
+    });
+    return this.property(
+      await db.rentalProperty.findFirst({ where: { id }, include: { units: true } }),
+    );
+  }
+
+  async deleteProperty(user: AuthenticatedUser, id: string) {
+    const db = this.tenant(user);
+    const existing = await db.rentalProperty.findFirst({
+      where: { id, deletedAt: null },
+      include: { units: { where: { deletedAt: null }, select: { id: true } } },
+    });
+    if (!existing) throw new NotFoundException('Property not found');
+    if (existing.units.length > 0) {
+      throw new ConflictException('Delete the units first, then the property');
+    }
+    await db.rentalProperty.updateMany({ where: { id }, data: { deletedAt: new Date() } });
+    return { ok: true };
+  }
+
+  // --------------------------------------------------------------- units
+  async listUnits(user: AuthenticatedUser, propertyId?: string) {
+    const rows = await this.tenant(user).rentalUnit.findMany({
+      where: { deletedAt: null, ...(propertyId ? { propertyId } : {}) },
+      include: {
+        property: { select: { id: true, name: true } },
+        leases: {
+          where: { status: 'ACTIVE', deletedAt: null },
+          include: { rentalTenant: { select: { id: true, name: true, phone: true } } },
+          take: 1,
+        },
+      },
+      orderBy: [{ property: { name: 'asc' } }, { name: 'asc' }],
+    });
+    return { items: rows.map((r: Row) => this.unit(r)) };
+  }
+
+  async createUnit(user: AuthenticatedUser, dto: CreateRentalUnitDto) {
+    const db = this.tenant(user);
+    const property = await db.rentalProperty.findFirst({
+      where: { id: dto.propertyId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!property) throw new NotFoundException('Property not found');
+    await this.assertRentalLimit(user, 'units');
+    const clash = await db.rentalUnit.findFirst({
+      where: { propertyId: dto.propertyId, name: dto.name.trim(), deletedAt: null },
+      select: { id: true },
+    });
+    if (clash) throw new ConflictException(`Unit "${dto.name.trim()}" already exists here`);
+    const created = await db.rentalUnit.create({
+      data: {
+        tenantId: user.tenantId,
+        propertyId: dto.propertyId,
+        name: dto.name.trim(),
+        floor: dto.floor?.trim() || null,
+        monthlyRent: dec(poishaOf(dto.monthlyRent)),
+        status: dto.status ?? 'VACANT',
+        note: dto.note?.trim() || null,
+      },
+      include: { property: { select: { id: true, name: true } } },
+    });
+    return this.unit(created);
+  }
+
+  async updateUnit(user: AuthenticatedUser, id: string, dto: UpdateRentalUnitDto) {
+    const db = this.tenant(user);
+    const existing = await db.rentalUnit.findFirst({ where: { id, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Unit not found');
+    if (dto.status === 'VACANT' && existing.status === 'OCCUPIED') {
+      throw new ConflictException('End the active lease first — the unit then becomes vacant');
+    }
+    await db.rentalUnit.updateMany({
+      where: { id },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.floor !== undefined ? { floor: dto.floor.trim() || null } : {}),
+        ...(dto.monthlyRent !== undefined ? { monthlyRent: dec(poishaOf(dto.monthlyRent)) } : {}),
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+        ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
+      },
+    });
+    return this.unit(
+      await db.rentalUnit.findFirst({
+        where: { id },
+        include: { property: { select: { id: true, name: true } } },
+      }),
+    );
+  }
+
+  async deleteUnit(user: AuthenticatedUser, id: string) {
+    const db = this.tenant(user);
+    const existing = await db.rentalUnit.findFirst({ where: { id, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Unit not found');
+    const active = await db.rentalLease.count({
+      where: { unitId: id, status: 'ACTIVE', deletedAt: null },
+    });
+    if (active > 0) throw new ConflictException('End the active lease before deleting the unit');
+    await db.rentalUnit.updateMany({ where: { id }, data: { deletedAt: new Date() } });
+    return { ok: true };
+  }
+
+  // -------------------------------------------------------- rental tenants
+  async listRentalTenants(user: AuthenticatedUser) {
+    const rows = await this.tenant(user).rentalTenant.findMany({
+      where: { deletedAt: null },
+      include: {
+        _count: { select: { leases: { where: { status: 'ACTIVE', deletedAt: null } } } },
+      },
+      orderBy: { name: 'asc' },
+    });
+    return { items: rows.map((r: Row) => this.rentalTenant(r)) };
+  }
+
+  async createRentalTenant(user: AuthenticatedUser, dto: CreateRentalTenantDto) {
+    const created = await this.tenant(user).rentalTenant.create({
+      data: {
+        tenantId: user.tenantId,
+        name: dto.name.trim(),
+        phone: dto.phone.trim(),
+        nid: dto.nid?.trim() || null,
+        address: dto.address?.trim() || null,
+        note: dto.note?.trim() || null,
+      },
+    });
+    return this.rentalTenant(created);
+  }
+
+  async updateRentalTenant(user: AuthenticatedUser, id: string, dto: UpdateRentalTenantDto) {
+    const db = this.tenant(user);
+    const existing = await db.rentalTenant.findFirst({ where: { id, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Rental tenant not found');
+    await db.rentalTenant.updateMany({
+      where: { id },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.phone !== undefined ? { phone: dto.phone.trim() } : {}),
+        ...(dto.nid !== undefined ? { nid: dto.nid.trim() || null } : {}),
+        ...(dto.address !== undefined ? { address: dto.address.trim() || null } : {}),
+        ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
+      },
+    });
+    return this.rentalTenant(await db.rentalTenant.findFirst({ where: { id } }));
+  }
+
+  async deleteRentalTenant(user: AuthenticatedUser, id: string) {
+    const db = this.tenant(user);
+    const existing = await db.rentalTenant.findFirst({ where: { id, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Rental tenant not found');
+    const active = await db.rentalLease.count({
+      where: { rentalTenantId: id, status: 'ACTIVE', deletedAt: null },
+    });
+    if (active > 0) throw new ConflictException('End the active lease before deleting');
+    await db.rentalTenant.updateMany({ where: { id }, data: { deletedAt: new Date() } });
+    return { ok: true };
+  }
+
+  // -------------------------------------------------------------- leases
+  async listLeases(user: AuthenticatedUser, status?: string) {
+    const rows = await this.tenant(user).rentalLease.findMany({
+      where: {
+        deletedAt: null,
+        ...(status ? { status: status as Row } : {}),
+      },
+      include: {
+        unit: {
+          include: { property: { select: { id: true, name: true } } },
+        },
+        rentalTenant: { select: { id: true, name: true, phone: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    return { items: rows.map((r: Row) => this.lease(r)) };
+  }
+
+  async createLease(user: AuthenticatedUser, dto: CreateRentalLeaseDto) {
+    assertValidDhakaDate(dto.startDate, 'startDate');
+    if (dto.endDate) {
+      assertValidDhakaDate(dto.endDate, 'endDate');
+      if (dto.endDate < dto.startDate) {
+        throw new BadRequestException('endDate must be on or after startDate');
+      }
+    }
+    const db = this.tenant(user);
+    const [unit, rentalTenant] = await Promise.all([
+      db.rentalUnit.findFirst({ where: { id: dto.unitId, deletedAt: null } }),
+      db.rentalTenant.findFirst({
+        where: { id: dto.rentalTenantId, deletedAt: null },
+        select: { id: true },
+      }),
+    ]);
+    if (!unit) throw new NotFoundException('Unit not found');
+    if (!rentalTenant) throw new NotFoundException('Rental tenant not found');
+    if (unit.status === 'MAINTENANCE') {
+      throw new ConflictException('Unit is under maintenance');
+    }
+    const monthlyRentPoisha =
+      dto.monthlyRent !== undefined ? poishaOf(dto.monthlyRent) : poishaOf(unit.monthlyRent);
+    if (monthlyRentPoisha <= 0) {
+      throw new UnprocessableEntityException('Monthly rent must be positive');
+    }
+
+    const created = await this.prisma.db.$transaction(async (tx: Tx) => {
+      // Lock the unit row so two leases cannot race onto one unit.
+      const locked = await tx.$queryRaw<{ id: string; status: string }[]>`
+        SELECT "id", "status"::text AS "status" FROM "RentalUnit"
+        WHERE "id" = ${dto.unitId} AND "tenantId" = ${user.tenantId}
+          AND "deletedAt" IS NULL FOR UPDATE`;
+      if (!locked[0]) throw new NotFoundException('Unit not found');
+      const active = await tx.rentalLease.count({
+        where: {
+          tenantId: user.tenantId,
+          unitId: dto.unitId,
+          status: 'ACTIVE',
+          deletedAt: null,
+        },
+      });
+      if (active > 0) throw new ConflictException('Unit already has an active lease');
+      const lease = await tx.rentalLease.create({
+        data: {
+          tenantId: user.tenantId,
+          unitId: dto.unitId,
+          rentalTenantId: dto.rentalTenantId,
+          startDate: dhakaDateOnly(dto.startDate),
+          endDate: dto.endDate ? dhakaDateOnly(dto.endDate) : null,
+          monthlyRent: dec(monthlyRentPoisha),
+          dueDay: dto.dueDay ?? 5,
+          advanceAmount: dec(poishaOf(dto.advanceAmount ?? 0)),
+          securityDepositAmount: dec(poishaOf(dto.securityDepositAmount ?? 0)),
+          status: 'ACTIVE',
+          note: dto.note?.trim() || null,
+        },
+      });
+      await tx.rentalUnit.updateMany({
+        where: { id: dto.unitId, tenantId: user.tenantId },
+        data: { status: 'OCCUPIED' },
+      });
+      // Auto-create the current month's invoice when the lease covers it.
+      const today = dhakaToday();
+      const period = parseRentPeriod(today.slice(0, 7))!;
+      let invoice: Row | null = null;
+      if (leaseCoversMonth(dto.startDate, dto.endDate ?? null, period.year, period.month)) {
+        invoice = await this.createInvoiceInTx(tx, user.tenantId, lease, period.year, period.month);
+      }
+      return { lease, invoice };
+    });
+
+    const full = await db.rentalLease.findFirst({
+      where: { id: created.lease.id },
+      include: {
+        unit: { include: { property: { select: { id: true, name: true } } } },
+        rentalTenant: { select: { id: true, name: true, phone: true } },
+      },
+    });
+    return {
+      ...this.lease(full),
+      currentMonthInvoice: created.invoice
+        ? { id: created.invoice.id, number: created.invoice.number }
+        : null,
+    };
+  }
+
+  async endLease(user: AuthenticatedUser, id: string, dto: EndRentalLeaseDto) {
+    const endDate = dto.endDate ?? dhakaToday();
+    assertValidDhakaDate(endDate, 'endDate');
+    const db = this.tenant(user);
+    const lease = await db.rentalLease.findFirst({ where: { id, deletedAt: null } });
+    if (!lease) throw new NotFoundException('Lease not found');
+    if (lease.status !== 'ACTIVE') throw new ConflictException('Lease is not active');
+    await this.prisma.db.$transaction(async (tx: Tx) => {
+      await tx.rentalLease.updateMany({
+        where: { id, tenantId: user.tenantId },
+        data: {
+          status: 'ENDED',
+          endDate: dhakaDateOnly(endDate),
+          endedAt: new Date(),
+        },
+      });
+      const stillActive = await tx.rentalLease.count({
+        where: {
+          tenantId: user.tenantId,
+          unitId: lease.unitId,
+          status: 'ACTIVE',
+          deletedAt: null,
+        },
+      });
+      if (stillActive === 0) {
+        await tx.rentalUnit.updateMany({
+          where: { id: lease.unitId, tenantId: user.tenantId },
+          data: { status: 'VACANT' },
+        });
+      }
+    });
+    const full = await db.rentalLease.findFirst({
+      where: { id },
+      include: {
+        unit: { include: { property: { select: { id: true, name: true } } } },
+        rentalTenant: { select: { id: true, name: true, phone: true } },
+      },
+    });
+    return this.lease(full);
+  }
+
+  // ------------------------------------------------------------ invoices
+  async generateInvoices(user: AuthenticatedUser, dto: GenerateRentInvoicesDto) {
+    const period = parseRentPeriod(dto.period);
+    if (!period) throw new BadRequestException('period must be YYYY-MM');
+    const db = this.tenant(user);
+    const leases = await db.rentalLease.findMany({
+      where: { deletedAt: null, status: { in: ['ACTIVE', 'ENDED'] } },
+      select: {
+        id: true,
+        monthlyRent: true,
+        dueDay: true,
+        startDate: true,
+        endDate: true,
+      },
+    });
+    const covering = leases.filter((lease: Row) =>
+      leaseCoversMonth(
+        dateOnly(lease.startDate)!,
+        dateOnly(lease.endDate),
+        period.year,
+        period.month,
+      ),
+    );
+    let created = 0;
+    let skipped = 0;
+    const numbers: string[] = [];
+    await this.prisma.db.$transaction(async (tx: Tx) => {
+      for (const lease of covering) {
+        const invoice = await this.createInvoiceInTx(
+          tx,
+          user.tenantId,
+          lease,
+          period.year,
+          period.month,
+        );
+        if (invoice) {
+          created += 1;
+          numbers.push(invoice.number);
+        } else {
+          skipped += 1;
+        }
+      }
+    });
+    return {
+      period: rentPeriodKey(period.year, period.month),
+      leases: covering.length,
+      created,
+      skipped,
+      numbers,
+    };
+  }
+
+  async listInvoices(user: AuthenticatedUser, query: ListRentInvoicesQueryDto) {
+    const db = this.tenant(user);
+    const period = query.period ? parseRentPeriod(query.period) : null;
+    if (query.period && !period) throw new BadRequestException('period must be YYYY-MM');
+    const search = query.search?.trim();
+    const where: Row = {
+      deletedAt: null,
+      ...(query.status ? { status: query.status } : {}),
+      ...(period ? { periodYear: period.year, periodMonth: period.month } : {}),
+      ...(query.dueOnly === 'true' ? { dueAmount: { gt: 0 }, status: { not: 'VOID' } } : {}),
+      ...(search
+        ? {
+            OR: [
+              { number: { contains: search, mode: 'insensitive' } },
+              {
+                lease: {
+                  rentalTenant: { name: { contains: search, mode: 'insensitive' } },
+                },
+              },
+              { lease: { rentalTenant: { phone: { contains: search } } } },
+              { lease: { unit: { name: { contains: search, mode: 'insensitive' } } } },
+            ],
+          }
+        : {}),
+    };
+    const [rows, total] = await Promise.all([
+      db.rentInvoice.findMany({
+        where,
+        include: INVOICE_INCLUDE,
+        orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      }),
+      db.rentInvoice.count({ where }),
+    ]);
+    return {
+      items: rows.map((r: Row) => this.invoice(r)),
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+    };
+  }
+
+  async getInvoice(user: AuthenticatedUser, id: string) {
+    const row = await this.tenant(user).rentInvoice.findFirst({
+      where: { id, deletedAt: null },
+      include: INVOICE_INCLUDE,
+    });
+    if (!row) throw new NotFoundException('Rent invoice not found');
+    return this.invoice(row);
+  }
+
+  async addCharge(user: AuthenticatedUser, id: string, dto: AddRentChargeDto) {
+    const amountPoisha = poishaOf(dto.amount);
+    if (amountPoisha <= 0) throw new BadRequestException('Amount must be positive');
+    await this.prisma.db.$transaction(async (tx: Tx) => {
+      const locked = await tx.$queryRaw<Row[]>`
+        SELECT "id", "status"::text AS "status", "rentAmount"::text AS "rentAmount",
+               "paidAmount"::text AS "paidAmount"
+        FROM "RentInvoice"
+        WHERE "id" = ${id} AND "tenantId" = ${user.tenantId} AND "deletedAt" IS NULL
+        FOR UPDATE`;
+      const invoice = locked[0];
+      if (!invoice) throw new NotFoundException('Rent invoice not found');
+      if (invoice.status === 'VOID') throw new ConflictException('Invoice is void');
+      await tx.rentCharge.create({
+        data: {
+          tenantId: user.tenantId,
+          rentInvoiceId: id,
+          type: dto.type,
+          label: dto.label?.trim() || null,
+          amount: dec(amountPoisha),
+        },
+      });
+      const charges = await tx.rentCharge.findMany({
+        where: { tenantId: user.tenantId, rentInvoiceId: id },
+        select: { amount: true },
+      });
+      const totals = rentInvoiceTotals({
+        rentPoisha: poishaOf(invoice.rentAmount),
+        chargePoishaList: charges.map((c: Row) => poishaOf(c.amount)),
+        paidPoisha: poishaOf(invoice.paidAmount),
+      });
+      await tx.rentInvoice.updateMany({
+        where: { id, tenantId: user.tenantId },
+        data: {
+          utilityAmount: dec(totals.chargesPoisha),
+          totalAmount: dec(totals.totalPoisha),
+          dueAmount: dec(totals.duePoisha),
+          status: totals.status,
+        },
+      });
+    });
+    return this.getInvoice(user, id);
+  }
+
+  async collect(user: AuthenticatedUser, id: string, dto: CollectRentDto) {
+    const method = dto.method ?? 'CASH';
+    assertMethodBankAccount(method, dto.bankAccountId);
+    const amountPoisha = poishaOf(dto.amount);
+    if (amountPoisha <= 0) throw new BadRequestException('Amount must be positive');
+    await this.prisma.db.$transaction(async (tx: Tx) => {
+      const locked = await tx.$queryRaw<Row[]>`
+        SELECT "id", "status"::text AS "status", "rentAmount"::text AS "rentAmount",
+               "utilityAmount"::text AS "utilityAmount", "paidAmount"::text AS "paidAmount",
+               "dueAmount"::text AS "dueAmount"
+        FROM "RentInvoice"
+        WHERE "id" = ${id} AND "tenantId" = ${user.tenantId} AND "deletedAt" IS NULL
+        FOR UPDATE`;
+      const invoice = locked[0];
+      if (!invoice) throw new NotFoundException('Rent invoice not found');
+      if (invoice.status === 'VOID') throw new ConflictException('Invoice is void');
+      const duePoisha = poishaOf(invoice.dueAmount);
+      if (duePoisha <= 0) throw new ConflictException('Invoice is already fully paid');
+      if (amountPoisha > duePoisha) {
+        throw new UnprocessableEntityException(
+          `Amount ${dec(amountPoisha)} exceeds due ${dec(duePoisha)}`,
+        );
+      }
+      if (dto.bankAccountId) {
+        await applyBankDelta(tx, user.tenantId, dto.bankAccountId, amountPoisha);
+      }
+      await tx.payment.create({
+        data: {
+          tenantId: user.tenantId,
+          direction: 'IN',
+          method,
+          amount: dec(amountPoisha),
+          rentInvoiceId: id,
+          bankAccountId: dto.bankAccountId ?? null,
+          createdByMembershipId: user.membershipId,
+          reference: dto.reference?.trim() || null,
+          note: dto.note?.trim() || null,
+        },
+      });
+      const totals = rentInvoiceTotals({
+        rentPoisha: poishaOf(invoice.rentAmount),
+        chargePoishaList: [poishaOf(invoice.utilityAmount)],
+        paidPoisha: poishaOf(invoice.paidAmount) + amountPoisha,
+      });
+      await tx.rentInvoice.updateMany({
+        where: { id, tenantId: user.tenantId },
+        data: {
+          paidAmount: dec(totals.paidPoisha),
+          dueAmount: dec(totals.duePoisha),
+          status: totals.status,
+        },
+      });
+    });
+    return this.getInvoice(user, id);
+  }
+
+  async voidInvoice(user: AuthenticatedUser, id: string) {
+    const db = this.tenant(user);
+    const invoice = await db.rentInvoice.findFirst({ where: { id, deletedAt: null } });
+    if (!invoice) throw new NotFoundException('Rent invoice not found');
+    if (invoice.status === 'VOID') throw new ConflictException('Invoice is already void');
+    if (poishaOf(invoice.paidAmount) > 0) {
+      throw new ConflictException('Cannot void an invoice with payments collected');
+    }
+    await db.rentInvoice.updateMany({
+      where: { id },
+      data: { status: 'VOID', dueAmount: dec(0) },
+    });
+    return this.getInvoice(user, id);
+  }
+
+  // ---------------------------------------------------------- maintenance
+  async listMaintenance(user: AuthenticatedUser, propertyId?: string) {
+    const rows = await this.tenant(user).rentalMaintenance.findMany({
+      where: { deletedAt: null, ...(propertyId ? { propertyId } : {}) },
+      include: {
+        property: { select: { id: true, name: true } },
+        unit: { select: { id: true, name: true } },
+      },
+      orderBy: { expenseDate: 'desc' },
+      take: 200,
+    });
+    return {
+      items: rows.map((r: Row) => ({
+        id: r.id,
+        propertyId: r.propertyId,
+        property: r.property,
+        unitId: r.unitId,
+        unit: r.unit,
+        expenseId: r.expenseId,
+        title: r.title,
+        amount: dec(poishaOf(r.amount)),
+        expenseDate: r.expenseDate,
+        note: r.note,
+        createdAt: r.createdAt,
+      })),
+    };
+  }
+
+  async createMaintenance(user: AuthenticatedUser, dto: CreateRentalMaintenanceDto) {
+    const db = this.tenant(user);
+    const property = await db.rentalProperty.findFirst({
+      where: { id: dto.propertyId, deletedAt: null },
+    });
+    if (!property) throw new NotFoundException('Property not found');
+    let unit: Row | null = null;
+    if (dto.unitId) {
+      unit = await db.rentalUnit.findFirst({
+        where: { id: dto.unitId, propertyId: dto.propertyId, deletedAt: null },
+      });
+      if (!unit) throw new NotFoundException('Unit not found in this property');
+    }
+    const amountPoisha = poishaOf(dto.amount);
+    if (amountPoisha <= 0) throw new BadRequestException('Amount must be positive');
+    const expenseDate = dto.expenseDate
+      ? (assertValidDhakaDate(dto.expenseDate, 'expenseDate'), dhakaDayStartUtc(dto.expenseDate))
+      : new Date();
+    const method = dto.method ?? 'CASH';
+
+    const created = await this.prisma.db.$transaction(async (tx: Tx) => {
+      // Linked Expense row: P&L + day-closing count the cost once.
+      const expense = await tx.expense.create({
+        data: {
+          tenantId: user.tenantId,
+          branchId: property.branchId,
+          createdByMembershipId: user.membershipId,
+          category: 'OTHER',
+          title: `Maintenance: ${dto.title.trim()} (${property.name}${unit ? ` · ${unit.name}` : ''})`,
+          amount: dec(amountPoisha),
+          paymentMethod: method,
+          note: dto.note?.trim() || null,
+          expenseDate,
+          status: 'POSTED',
+        },
+      });
+      return tx.rentalMaintenance.create({
+        data: {
+          tenantId: user.tenantId,
+          propertyId: dto.propertyId,
+          unitId: dto.unitId ?? null,
+          expenseId: expense.id,
+          title: dto.title.trim(),
+          amount: dec(amountPoisha),
+          expenseDate,
+          note: dto.note?.trim() || null,
+        },
+        include: {
+          property: { select: { id: true, name: true } },
+          unit: { select: { id: true, name: true } },
+        },
+      });
+    });
+    return {
+      id: created.id,
+      propertyId: created.propertyId,
+      property: created.property,
+      unitId: created.unitId,
+      unit: created.unit,
+      expenseId: created.expenseId,
+      title: created.title,
+      amount: dec(poishaOf(created.amount)),
+      expenseDate: created.expenseDate,
+      note: created.note,
+      createdAt: created.createdAt,
+    };
+  }
+}

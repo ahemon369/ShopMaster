@@ -26,7 +26,16 @@ export function limitLabel(limit: number | null | undefined): string {
   return isUnlimited(limit) ? 'Unlimited' : String(limit);
 }
 
-export function planLimitLines(limits: PlanLimits): string[] {
+export function planLimitLines(limits: PlanLimits, planCode?: string): string[] {
+  if (planCode === 'HOME_RENT') {
+    // Shared limit keys mapped for rent: branches=buildings, products=units.
+    return [
+      `${limitLabel(limits.maxBranches)} buildings`,
+      `${limitLabel(limits.maxUsers)} users`,
+      `${limitLabel(limits.maxProducts)} flats / units`,
+      'Rent invoices, dues & receipts',
+    ];
+  }
   return [
     `${limitLabel(limits.maxBranches)} branch${limits.maxBranches === 1 ? '' : 'es'}`,
     `${limitLabel(limits.maxUsers)} users`,
@@ -56,6 +65,7 @@ export function featureLabels(
     'restaurant.tables': 'Restaurant tables',
     'restaurant.kitchen': 'Kitchen display',
     'electronics.serialWarranty': 'Serial / IMEI & warranty',
+    homeRent: 'Home rent management',
     offlinePos: 'Offline POS',
     reports: 'Reports',
   };

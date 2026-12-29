@@ -1,0 +1,248 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Module,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { BranchAccessService } from '../../common/auth/branch-access.service';
+import type { AuthenticatedUser } from '../../common/auth/auth.types';
+import { CurrentUser, RequirePermissions } from '../../common/auth/decorators';
+import { JwtAuthGuard, PermissionsGuard } from '../../common/auth/guards';
+import { FeatureGuard, RequireFeature } from '../../common/features';
+import {
+  AddRentChargeDto,
+  CollectRentDto,
+  CreateRentalLeaseDto,
+  CreateRentalMaintenanceDto,
+  CreateRentalPropertyDto,
+  CreateRentalTenantDto,
+  CreateRentalUnitDto,
+  EndRentalLeaseDto,
+  GenerateRentInvoicesDto,
+  ListRentInvoicesQueryDto,
+  UpdateRentalPropertyDto,
+  UpdateRentalTenantDto,
+  UpdateRentalUnitDto,
+} from './rental.dto';
+import { RentalService } from './rental.service';
+
+/**
+ * Home Rent plan module: enabled by HOME_RENT category or HOME_RENT
+ * plan (feature homeRent). Shop tenants without it get 403
+ * feature_not_enabled; routes are also permission-protected.
+ */
+@ApiTags('rental')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard, FeatureGuard)
+@RequireFeature('homeRent')
+@Controller({ path: 'rental', version: '1' })
+export class RentalController {
+  constructor(private readonly rental: RentalService) {}
+
+  @Get('summary')
+  @RequirePermissions('rental.view')
+  @ApiQuery({ name: 'period', required: false, example: '2026-12' })
+  @ApiOperation({ summary: 'Owner dashboard: collected/due/vacant/occupancy' })
+  summary(@CurrentUser() user: AuthenticatedUser, @Query('period') period?: string) {
+    return this.rental.summary(user, period || undefined);
+  }
+
+  // ---------------------------------------------------------- properties
+  @Get('properties')
+  @RequirePermissions('rental.view')
+  listProperties(@CurrentUser() user: AuthenticatedUser) {
+    return this.rental.listProperties(user);
+  }
+
+  @Post('properties')
+  @RequirePermissions('rental.manage')
+  createProperty(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateRentalPropertyDto) {
+    return this.rental.createProperty(user, dto);
+  }
+
+  @Patch('properties/:id')
+  @RequirePermissions('rental.manage')
+  updateProperty(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateRentalPropertyDto,
+  ) {
+    return this.rental.updateProperty(user, id, dto);
+  }
+
+  @Delete('properties/:id')
+  @RequirePermissions('rental.manage')
+  deleteProperty(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.rental.deleteProperty(user, id);
+  }
+
+  // --------------------------------------------------------------- units
+  @Get('units')
+  @RequirePermissions('rental.view')
+  @ApiQuery({ name: 'propertyId', required: false })
+  listUnits(@CurrentUser() user: AuthenticatedUser, @Query('propertyId') propertyId?: string) {
+    return this.rental.listUnits(user, propertyId || undefined);
+  }
+
+  @Post('units')
+  @RequirePermissions('rental.manage')
+  createUnit(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateRentalUnitDto) {
+    return this.rental.createUnit(user, dto);
+  }
+
+  @Patch('units/:id')
+  @RequirePermissions('rental.manage')
+  updateUnit(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateRentalUnitDto,
+  ) {
+    return this.rental.updateUnit(user, id, dto);
+  }
+
+  @Delete('units/:id')
+  @RequirePermissions('rental.manage')
+  deleteUnit(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.rental.deleteUnit(user, id);
+  }
+
+  // -------------------------------------------------------- rental tenants
+  @Get('tenants')
+  @RequirePermissions('rental.view')
+  listTenants(@CurrentUser() user: AuthenticatedUser) {
+    return this.rental.listRentalTenants(user);
+  }
+
+  @Post('tenants')
+  @RequirePermissions('rental.manage')
+  createTenant(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateRentalTenantDto) {
+    return this.rental.createRentalTenant(user, dto);
+  }
+
+  @Patch('tenants/:id')
+  @RequirePermissions('rental.manage')
+  updateTenant(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateRentalTenantDto,
+  ) {
+    return this.rental.updateRentalTenant(user, id, dto);
+  }
+
+  @Delete('tenants/:id')
+  @RequirePermissions('rental.manage')
+  deleteTenant(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.rental.deleteRentalTenant(user, id);
+  }
+
+  // -------------------------------------------------------------- leases
+  @Get('leases')
+  @RequirePermissions('rental.view')
+  @ApiQuery({ name: 'status', required: false, enum: ['ACTIVE', 'ENDED', 'CANCELLED'] })
+  listLeases(@CurrentUser() user: AuthenticatedUser, @Query('status') status?: string) {
+    return this.rental.listLeases(user, status || undefined);
+  }
+
+  @Post('leases')
+  @RequirePermissions('rental.manage')
+  @ApiOperation({
+    summary: 'Start a lease (unit becomes occupied; current-month invoice auto-created)',
+  })
+  createLease(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateRentalLeaseDto) {
+    return this.rental.createLease(user, dto);
+  }
+
+  @Post('leases/:id/end')
+  @RequirePermissions('rental.manage')
+  @ApiOperation({ summary: 'End a lease (unit becomes vacant)' })
+  endLease(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: EndRentalLeaseDto,
+  ) {
+    return this.rental.endLease(user, id, dto);
+  }
+
+  // ------------------------------------------------------------ invoices
+  @Post('invoices/generate')
+  @RequirePermissions('rental.manage')
+  @ApiOperation({ summary: 'Generate a month of rent invoices (idempotent per lease)' })
+  generateInvoices(@CurrentUser() user: AuthenticatedUser, @Body() dto: GenerateRentInvoicesDto) {
+    return this.rental.generateInvoices(user, dto);
+  }
+
+  @Get('invoices')
+  @RequirePermissions('rental.view')
+  listInvoices(@CurrentUser() user: AuthenticatedUser, @Query() query: ListRentInvoicesQueryDto) {
+    return this.rental.listInvoices(user, query);
+  }
+
+  @Get('invoices/:id')
+  @RequirePermissions('rental.view')
+  @ApiOperation({ summary: 'Rent invoice / receipt data with charges + payments' })
+  getInvoice(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.rental.getInvoice(user, id);
+  }
+
+  @Post('invoices/:id/charges')
+  @RequirePermissions('rental.manage')
+  @ApiOperation({ summary: 'Add utility/other charge (gas/water/electricity)' })
+  addCharge(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: AddRentChargeDto,
+  ) {
+    return this.rental.addCharge(user, id, dto);
+  }
+
+  @Post('invoices/:id/payments')
+  @RequirePermissions('rental.collect')
+  @ApiOperation({ summary: 'Collect rent (partial allowed, capped at due)' })
+  collect(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: CollectRentDto,
+  ) {
+    return this.rental.collect(user, id, dto);
+  }
+
+  @Post('invoices/:id/void')
+  @RequirePermissions('rental.manage')
+  voidInvoice(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.rental.voidInvoice(user, id);
+  }
+
+  // ---------------------------------------------------------- maintenance
+  @Get('maintenance')
+  @RequirePermissions('rental.view')
+  @ApiQuery({ name: 'propertyId', required: false })
+  listMaintenance(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('propertyId') propertyId?: string,
+  ) {
+    return this.rental.listMaintenance(user, propertyId || undefined);
+  }
+
+  @Post('maintenance')
+  @RequirePermissions('rental.manage')
+  @ApiOperation({ summary: 'Record maintenance cost (linked Expense row)' })
+  createMaintenance(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateRentalMaintenanceDto,
+  ) {
+    return this.rental.createMaintenance(user, dto);
+  }
+}
+
+@Module({
+  controllers: [RentalController],
+  providers: [RentalService, BranchAccessService],
+})
+export class RentalModule {}

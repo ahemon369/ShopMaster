@@ -2,7 +2,7 @@
  * i.e. two months free) — change via Super Admin plan management / seed.
  * -1 limit = unlimited. Trial tenants start on BUSINESS so every module
  * can be evaluated; paid plan features then intersect category features. */
-export const PLAN_CODES = ['STARTER', 'BASIC', 'BUSINESS', 'ENTERPRISE'] as const;
+export const PLAN_CODES = ['STARTER', 'BASIC', 'BUSINESS', 'ENTERPRISE', 'HOME_RENT'] as const;
 export type PlanCode = (typeof PLAN_CODES)[number];
 export interface PlanLimits {
   maxBranches: number;
@@ -85,6 +85,30 @@ export const DEFAULT_PLANS = [
       'restaurant.kitchen': true,
       'electronics.serialWarranty': true,
       reports: 'advanced',
+    },
+  },
+  {
+    // Home Rent (2026-12-29): ONLY home/flat rent management — no shop
+    // POS/catalog modules. Limit mapping (reuses the shared limit keys):
+    // maxBranches = buildings/properties (5), maxUsers = users (5),
+    // maxProducts = rental units (200), maxWarehouses unused (0).
+    code: 'HOME_RENT',
+    name: 'Home Rent',
+    description: 'For house/flat owners — rent, tenants, dues and receipts',
+    priceMonthly: '499',
+    priceYearly: '4990',
+    trialDays: 14,
+    sortOrder: 4,
+    limits: { maxBranches: 5, maxUsers: 5, maxProducts: 200, maxWarehouses: 0 },
+    features: {
+      homeRent: true,
+      'pharmacy.batchExpiry': false,
+      'clothing.variants': false,
+      'grocery.weightUnits': false,
+      'restaurant.tables': false,
+      'restaurant.kitchen': false,
+      'electronics.serialWarranty': false,
+      reports: 'standard',
     },
   },
 ] as const;

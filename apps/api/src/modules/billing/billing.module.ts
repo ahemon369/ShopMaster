@@ -188,7 +188,9 @@ export class BillingController {
   ) {}
 
   @Get('billing/plans')
-  @ApiOperation({ summary: 'Public subscription plans (Starter/Basic/Business/Enterprise)' })
+  @ApiOperation({
+    summary: 'Public subscription plans (Starter/Basic/Business/Enterprise/Home Rent)',
+  })
   plans() {
     return this.billing.listPlans();
   }

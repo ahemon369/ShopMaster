@@ -116,12 +116,14 @@ export function PricingSection() {
                   </p>
                 )}
                 <ul className="mt-5 flex-1 space-y-2 text-sm">
-                  {[...planLimitLines(plan.limits), ...featureLabels(plan.features)].map((line) => (
-                    <li key={line} className="flex gap-2">
-                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
-                      <span>{line}</span>
-                    </li>
-                  ))}
+                  {[...planLimitLines(plan.limits, plan.code), ...featureLabels(plan.features)].map(
+                    (line) => (
+                      <li key={line} className="flex gap-2">
+                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+                        <span>{line}</span>
+                      </li>
+                    ),
+                  )}
                 </ul>
                 <Button asChild className="mt-6 w-full" variant={popular ? 'default' : 'outline'}>
                   <Link href="/register">

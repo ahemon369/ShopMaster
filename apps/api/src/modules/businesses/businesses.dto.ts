@@ -29,6 +29,7 @@ export class BusinessFeaturesDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() 'restaurant.tables'?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() 'restaurant.kitchen'?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() 'electronics.serialWarranty'?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() homeRent?: boolean;
 }
 
 /** Category-wise loyalty earn rates: points per ৳1,000 purchase. */

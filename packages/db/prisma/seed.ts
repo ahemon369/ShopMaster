@@ -7,7 +7,7 @@ import { PrismaClient, ShopType } from '@prisma/client';
 
 const prisma = new PrismaClient();
 
-// Canonical 11 business categories (Phase 5) — mirror of
+// Canonical 12 business categories (Phase 5 + Home Rent) — mirror of
 // BUSINESS_CATEGORIES in @shopmaster/shared (seed runs standalone).
 const BUSINESS_TYPES: Array<{
   code: string;
@@ -75,6 +75,12 @@ const BUSINESS_TYPES: Array<{
     description: 'Books and stationery',
     featureFlags: { isbn: true },
   },
+  {
+    code: 'HOME_RENT',
+    name: 'Home Rent',
+    description: 'House/flat rent management for owners',
+    featureFlags: { homeRent: true },
+  },
   { code: 'OTHER', name: 'Other', description: 'Any other business type', featureFlags: {} },
 ];
 
@@ -91,18 +97,102 @@ const LEGACY_BACKFILL: Array<{ shopType: ShopType; code: string }> = [
 ];
 
 const PLANS = [
-  { code: 'STARTER', name: 'Starter', description: 'For a single small shop', priceMonthly: '299', priceYearly: '2990', trialDays: 14, sortOrder: 0,
+  {
+    code: 'STARTER',
+    name: 'Starter',
+    description: 'For a single small shop',
+    priceMonthly: '299',
+    priceYearly: '2990',
+    trialDays: 14,
+    sortOrder: 0,
     limits: { maxBranches: 1, maxUsers: 3, maxProducts: 1000, maxWarehouses: 0 },
-    features: { 'pharmacy.batchExpiry': false, 'clothing.variants': true, 'grocery.weightUnits': true, 'restaurant.tables': false, 'restaurant.kitchen': false, 'electronics.serialWarranty': false, reports: 'basic' } },
-  { code: 'BASIC', name: 'Basic', description: 'For growing shops', priceMonthly: '499', priceYearly: '4990', trialDays: 14, sortOrder: 1,
+    features: {
+      'pharmacy.batchExpiry': false,
+      'clothing.variants': true,
+      'grocery.weightUnits': true,
+      'restaurant.tables': false,
+      'restaurant.kitchen': false,
+      'electronics.serialWarranty': false,
+      reports: 'basic',
+    },
+  },
+  {
+    code: 'BASIC',
+    name: 'Basic',
+    description: 'For growing shops',
+    priceMonthly: '499',
+    priceYearly: '4990',
+    trialDays: 14,
+    sortOrder: 1,
     limits: { maxBranches: 2, maxUsers: 10, maxProducts: 5000, maxWarehouses: 1 },
-    features: { 'pharmacy.batchExpiry': true, 'clothing.variants': true, 'grocery.weightUnits': true, 'restaurant.tables': false, 'restaurant.kitchen': false, 'electronics.serialWarranty': false, reports: 'standard' } },
-  { code: 'BUSINESS', name: 'Business', description: 'Multi-branch with all specialized modules', priceMonthly: '999', priceYearly: '9990', trialDays: 14, sortOrder: 2,
+    features: {
+      'pharmacy.batchExpiry': true,
+      'clothing.variants': true,
+      'grocery.weightUnits': true,
+      'restaurant.tables': false,
+      'restaurant.kitchen': false,
+      'electronics.serialWarranty': false,
+      reports: 'standard',
+    },
+  },
+  {
+    code: 'BUSINESS',
+    name: 'Business',
+    description: 'Multi-branch with all specialized modules',
+    priceMonthly: '999',
+    priceYearly: '9990',
+    trialDays: 14,
+    sortOrder: 2,
     limits: { maxBranches: 10, maxUsers: 50, maxProducts: 50000, maxWarehouses: 5 },
-    features: { 'pharmacy.batchExpiry': true, 'clothing.variants': true, 'grocery.weightUnits': true, 'restaurant.tables': true, 'restaurant.kitchen': true, 'electronics.serialWarranty': true, reports: 'advanced' } },
-  { code: 'ENTERPRISE', name: 'Enterprise', description: 'Unlimited scale and priority support', priceMonthly: '2999', priceYearly: '29990', trialDays: 14, sortOrder: 3,
+    features: {
+      'pharmacy.batchExpiry': true,
+      'clothing.variants': true,
+      'grocery.weightUnits': true,
+      'restaurant.tables': true,
+      'restaurant.kitchen': true,
+      'electronics.serialWarranty': true,
+      reports: 'advanced',
+    },
+  },
+  {
+    code: 'ENTERPRISE',
+    name: 'Enterprise',
+    description: 'Unlimited scale and priority support',
+    priceMonthly: '2999',
+    priceYearly: '29990',
+    trialDays: 14,
+    sortOrder: 3,
     limits: { maxBranches: -1, maxUsers: -1, maxProducts: -1, maxWarehouses: -1 },
-    features: { 'pharmacy.batchExpiry': true, 'clothing.variants': true, 'grocery.weightUnits': true, 'restaurant.tables': true, 'restaurant.kitchen': true, 'electronics.serialWarranty': true, reports: 'advanced' } },
+    features: {
+      'pharmacy.batchExpiry': true,
+      'clothing.variants': true,
+      'grocery.weightUnits': true,
+      'restaurant.tables': true,
+      'restaurant.kitchen': true,
+      'electronics.serialWarranty': true,
+      reports: 'advanced',
+    },
+  },
+  {
+    code: 'HOME_RENT',
+    name: 'Home Rent',
+    description: 'For house/flat owners — rent, tenants, dues and receipts',
+    priceMonthly: '499',
+    priceYearly: '4990',
+    trialDays: 14,
+    sortOrder: 4,
+    limits: { maxBranches: 5, maxUsers: 5, maxProducts: 200, maxWarehouses: 0 },
+    features: {
+      homeRent: true,
+      'pharmacy.batchExpiry': false,
+      'clothing.variants': false,
+      'grocery.weightUnits': false,
+      'restaurant.tables': false,
+      'restaurant.kitchen': false,
+      'electronics.serialWarranty': false,
+      reports: 'standard',
+    },
+  },
 ];
 
 async function main(): Promise<void> {
@@ -143,7 +233,8 @@ async function main(): Promise<void> {
 
   // Retire Phase 3 placeholder plans (subscriptions remapped in migration).
   await prisma.subscriptionPlan.updateMany({
-    where: { code: { in: ['FREE', 'PRO'] } }, data: { isActive: false },
+    where: { code: { in: ['FREE', 'PRO'] } },
+    data: { isActive: false },
   });
   const [types, plans] = await Promise.all([
     prisma.businessType.count({ where: { isActive: true } }),

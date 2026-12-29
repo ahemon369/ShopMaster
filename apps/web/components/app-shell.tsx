@@ -17,6 +17,7 @@ import {
   FileText,
   FolderTree,
   HandCoins,
+  Home,
   Landmark,
   BellRing,
   CalendarClock,
@@ -79,9 +80,14 @@ type NavItem = {
   labelKey: I18nKey;
   icon: typeof LayoutDashboard;
   feature?: string;
+  /** Home Rent module item (category HOME_RENT or plan HOME_RENT). */
+  rental?: boolean;
+  /** Shown for both shop and Home Rent tenants. */
+  common?: boolean;
 };
 const NAV: NavItem[] = [
   { href: '/app', label: 'Dashboard', labelKey: 'nav.dashboard', icon: LayoutDashboard },
+  { href: '/app/rental', label: 'Home Rent', labelKey: 'nav.rental', icon: Home, rental: true },
   { href: '/app/pos', label: 'POS', labelKey: 'nav.pos', icon: ShoppingCart },
   { href: '/app/sales', label: 'Sales', labelKey: 'nav.sales', icon: ReceiptText },
   { href: '/app/quotations', label: 'Quotations', labelKey: 'nav.quotations', icon: FileText },
@@ -125,14 +131,33 @@ const NAV: NavItem[] = [
     labelKey: 'nav.supplierPayments',
     icon: CalendarClock,
   },
-  { href: '/app/accounting', label: 'Accounting', labelKey: 'nav.accounting', icon: Calculator },
-  { href: '/app/day-closing', label: 'Day closing', labelKey: 'nav.dayClosing', icon: Banknote },
-  { href: '/app/reports', label: 'Reports', labelKey: 'nav.reports', icon: ChartColumn },
+  {
+    href: '/app/accounting',
+    label: 'Accounting',
+    labelKey: 'nav.accounting',
+    icon: Calculator,
+    common: true,
+  },
+  {
+    href: '/app/day-closing',
+    label: 'Day closing',
+    labelKey: 'nav.dayClosing',
+    icon: Banknote,
+    common: true,
+  },
+  {
+    href: '/app/reports',
+    label: 'Reports',
+    labelKey: 'nav.reports',
+    icon: ChartColumn,
+    common: true,
+  },
   {
     href: '/app/notifications',
     label: 'Notifications',
     labelKey: 'nav.notifications',
     icon: BellRing,
+    common: true,
   },
   { href: '/app/products', label: 'Products', labelKey: 'nav.products', icon: Package },
   { href: '/app/inventory', label: 'Inventory', labelKey: 'nav.inventory', icon: Warehouse },
@@ -165,12 +190,42 @@ const NAV: NavItem[] = [
     icon: ScanBarcode,
     feature: 'electronics.serialWarranty',
   },
-  { href: '/app/branches', label: 'Branches', labelKey: 'nav.branches', icon: Building2 },
-  { href: '/app/employees', label: 'Employees', labelKey: 'nav.employees', icon: Briefcase },
-  { href: '/app/members', label: 'Members', labelKey: 'nav.members', icon: Users },
-  { href: '/app/settings', label: 'Settings', labelKey: 'nav.settings', icon: Settings },
-  { href: '/app/billing', label: 'Billing', labelKey: 'nav.billing', icon: CreditCard },
-  { href: '/app/sessions', label: 'Sessions', labelKey: 'nav.sessions', icon: MonitorSmartphone },
+  {
+    href: '/app/branches',
+    label: 'Branches',
+    labelKey: 'nav.branches',
+    icon: Building2,
+    common: true,
+  },
+  {
+    href: '/app/employees',
+    label: 'Employees',
+    labelKey: 'nav.employees',
+    icon: Briefcase,
+    common: true,
+  },
+  { href: '/app/members', label: 'Members', labelKey: 'nav.members', icon: Users, common: true },
+  {
+    href: '/app/settings',
+    label: 'Settings',
+    labelKey: 'nav.settings',
+    icon: Settings,
+    common: true,
+  },
+  {
+    href: '/app/billing',
+    label: 'Billing',
+    labelKey: 'nav.billing',
+    icon: CreditCard,
+    common: true,
+  },
+  {
+    href: '/app/sessions',
+    label: 'Sessions',
+    labelKey: 'nav.sessions',
+    icon: MonitorSmartphone,
+    common: true,
+  },
 ];
 
 function useTheme() {
@@ -437,28 +492,33 @@ export function AppShell({ children }: { children: ReactNode }) {
       </div>
 
       <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Main">
-        {NAV.filter((item) => !item.feature || features.data?.features[item.feature]).map(
-          (item) => {
-            const active =
-              item.href === '/app' ? pathname === '/app' : pathname.startsWith(item.href);
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                title={collapsed ? t(item.labelKey) : undefined}
-                className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${
-                  active
-                    ? 'bg-primary/10 font-medium text-primary'
-                    : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-                } ${collapsed ? 'justify-center px-0' : ''}`}
-              >
-                <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden />
-                {!collapsed && <span className="truncate">{t(item.labelKey)}</span>}
-              </Link>
-            );
-          },
-        )}
+        {NAV.filter((item) => {
+          const isHomeRent =
+            features.data?.businessType?.code === 'HOME_RENT' ||
+            features.data?.planCode === 'HOME_RENT';
+          if (isHomeRent) return Boolean(item.rental || item.common);
+          if (item.rental) return Boolean(features.data?.features.homeRent);
+          return !item.feature || features.data?.features[item.feature];
+        }).map((item) => {
+          const active =
+            item.href === '/app' ? pathname === '/app' : pathname.startsWith(item.href);
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              title={collapsed ? t(item.labelKey) : undefined}
+              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${
+                active
+                  ? 'bg-primary/10 font-medium text-primary'
+                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+              } ${collapsed ? 'justify-center px-0' : ''}`}
+            >
+              <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden />
+              {!collapsed && <span className="truncate">{t(item.labelKey)}</span>}
+            </Link>
+          );
+        })}
         {user.isSuperAdmin && (
           <Link
             href="/admin"

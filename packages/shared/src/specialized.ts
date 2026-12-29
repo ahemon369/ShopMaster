@@ -7,6 +7,7 @@ export const FEATURE_KEYS = [
   'restaurant.tables',
   'restaurant.kitchen',
   'electronics.serialWarranty',
+  'homeRent',
 ] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 export type FeatureMap = Record<FeatureKey, boolean>;
@@ -22,6 +23,7 @@ export const CATEGORY_FEATURES: Record<string, readonly FeatureKey[]> = {
   RESTAURANT: ['restaurant.tables', 'restaurant.kitchen'],
   ELECTRONICS: ['electronics.serialWarranty'],
   MOBILE_SHOP: ['electronics.serialWarranty'],
+  HOME_RENT: ['homeRent'],
 };
 
 /** Legacy BusinessType.featureFlags keys -> canonical feature keys. */
@@ -34,6 +36,7 @@ const FLAG_TO_FEATURE: Record<string, FeatureKey[]> = {
   serialTracking: ['electronics.serialWarranty'],
   warranty: ['electronics.serialWarranty'],
   imei: ['electronics.serialWarranty'],
+  homeRent: ['homeRent'],
 };
 
 /**
