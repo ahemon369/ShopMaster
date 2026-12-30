@@ -144,6 +144,8 @@ export async function runAutoRentInvoices(
   let skipped = 0;
   let tenantsChecked = 0;
   for (const tenant of tenants) {
+    // Late fees run even when auto-invoice is off.
+    await applyLateFeesForTenant(db, tenant.id, today).catch(() => undefined);
     if (!autoGenerateRentEnabled(tenant.settings)) continue;
     tenantsChecked += 1;
     const result = await generateRentInvoicesForTenant(db, tenant.id, year, month);
@@ -216,13 +218,15 @@ export async function applyRentIncreasesForTenant(
     if (!result) continue;
     applied += result.count;
     leases += 1;
-    const lease = await db.rentalLease.findFirst({
-      where: { id, tenantId },
-      select: {
-        unit: { select: { name: true, property: { select: { name: true } } } },
-        rentalTenant: { select: { name: true } },
-      },
-    }).catch(() => null);
+    const lease = await db.rentalLease
+      .findFirst({
+        where: { id, tenantId },
+        select: {
+          unit: { select: { name: true, property: { select: { name: true } } } },
+          rentalTenant: { select: { name: true } },
+        },
+      })
+      .catch(() => null);
     await createNotification(db, {
       tenantId,
       type: 'RENT_INCREASE',
@@ -236,4 +240,125 @@ export async function applyRentIncreasesForTenant(
     }).catch(() => undefined);
   }
   return { applied, leases };
+}
+
+/** Late-fee settings from tenant settings JSON; both amounts 0 = off. */
+export function lateFeeSettings(settings: unknown): {
+  percent: number;
+  flatPoisha: number;
+  graceDays: number;
+} {
+  const s = (settings && typeof settings === 'object' ? settings : {}) as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  return {
+    percent: Math.min(100, Math.max(0, num(s.lateFeePercent))),
+    flatPoisha: Math.round(Math.max(0, num(s.lateFeeFlatAmount)) * 100),
+    graceDays:
+      typeof s.lateFeeGraceDays === 'number' && Number.isFinite(s.lateFeeGraceDays)
+        ? Math.min(90, Math.max(0, Math.round(s.lateFeeGraceDays)))
+        : 5,
+  };
+}
+
+/**
+ * Step 8 late fee: one-time LATE_FEE charge on overdue UNPAID/PARTIAL
+ * invoices past the grace days. Flat amount wins over percent of
+ * rent. Idempotent: an existing LATE_FEE charge (even waived) blocks
+ * re-adding; the invoice row lock stops concurrent loads doubling.
+ * Runs on API summary/invoice-list load (worker paused) + worker
+ * daily job. Math duplicated from @shopmaster/shared lateFeePoisha /
+ * isLateFeeDue (db package keeps no shared import — keep in sync).
+ */
+export async function applyLateFeesForTenant(
+  db: PrismaClient,
+  tenantId: string,
+  today = dhakaDateOf(new Date()),
+): Promise<{ charged: number }> {
+  const tenant = await db.tenant.findUnique({
+    where: { id: tenantId },
+    select: { settings: true },
+  });
+  const cfg = lateFeeSettings(tenant?.settings);
+  if (cfg.flatPoisha <= 0 && cfg.percent <= 0) return { charged: 0 };
+  const cutoff = new Date(`${today}T00:00:00.000Z`);
+  cutoff.setUTCDate(cutoff.getUTCDate() - cfg.graceDays);
+  const candidates = await db.rentInvoice.findMany({
+    where: {
+      tenantId,
+      deletedAt: null,
+      status: { in: ['UNPAID', 'PARTIAL'] },
+      dueAmount: { gt: 0 },
+      dueDate: { lt: cutoff },
+      charges: { none: { type: 'LATE_FEE' } },
+    },
+    select: { id: true },
+    take: 500,
+  });
+  let charged = 0;
+  for (const { id } of candidates) {
+    const result = await db.$transaction(async (tx: Tx) => {
+      const locked = await tx.$queryRaw`
+        SELECT "id", "number", "status"::text AS "status",
+               "rentAmount"::text AS "rentAmount", "paidAmount"::text AS "paidAmount",
+               "dueDate"::text AS "dueDate"
+        FROM "RentInvoice"
+        WHERE "id" = ${id} AND "tenantId" = ${tenantId} AND "deletedAt" IS NULL
+        FOR UPDATE`;
+      const invoice = locked[0];
+      if (!invoice || !['UNPAID', 'PARTIAL'].includes(invoice.status)) return null;
+      const existing = await tx.rentCharge.findFirst({
+        where: { tenantId, rentInvoiceId: id, type: 'LATE_FEE' },
+        select: { id: true },
+      });
+      if (existing) return null;
+      const rentPoisha = Math.round(Number(invoice.rentAmount) * 100);
+      const feePoisha =
+        cfg.flatPoisha > 0 ? cfg.flatPoisha : Math.round((rentPoisha * cfg.percent) / 100);
+      if (feePoisha <= 0) return null;
+      await tx.rentCharge.create({
+        data: {
+          tenantId,
+          rentInvoiceId: id,
+          type: 'LATE_FEE',
+          label: 'Late fee',
+          amount: (feePoisha / 100).toFixed(2),
+        },
+      });
+      const charges = await tx.rentCharge.findMany({
+        where: { tenantId, rentInvoiceId: id, waivedAt: null },
+        select: { amount: true },
+      });
+      const chargesPoisha = charges.reduce(
+        (sum: number, c: Tx) => sum + Math.round(Number(c.amount) * 100),
+        0,
+      );
+      const totalPoisha = rentPoisha + chargesPoisha;
+      const paidPoisha = Math.min(totalPoisha, Math.round(Number(invoice.paidAmount) * 100));
+      const duePoisha = totalPoisha - paidPoisha;
+      await tx.rentInvoice.updateMany({
+        where: { id, tenantId },
+        data: {
+          utilityAmount: (chargesPoisha / 100).toFixed(2),
+          totalAmount: (totalPoisha / 100).toFixed(2),
+          dueAmount: (duePoisha / 100).toFixed(2),
+          status: duePoisha === 0 ? 'PAID' : paidPoisha > 0 ? 'PARTIAL' : 'UNPAID',
+        },
+      });
+      return { number: invoice.number as string, feePoisha };
+    });
+    if (!result) continue;
+    charged += 1;
+    await createNotification(db, {
+      tenantId,
+      type: 'LATE_FEE',
+      severity: 'WARNING',
+      title: `Late fee added: ${result.number}`,
+      body: `Overdue rent invoice ${result.number} charged a one-time late fee of ${(result.feePoisha / 100).toFixed(2)}. Waive it from the invoice if needed.`,
+      entityType: 'RentInvoice',
+      entityId: id,
+      dedupeKey: `late-fee:${id}`,
+      metadata: { feePoisha: result.feePoisha },
+    }).catch(() => undefined);
+  }
+  return { charged };
 }

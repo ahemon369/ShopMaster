@@ -21,6 +21,7 @@ import { FeatureGuard, RequireFeature } from '../../common/features';
 import {
   AddRentChargeDto,
   CollectRentDto,
+  WaiveLateFeeDto,
   CreateRentalDepositTransactionDto,
   CreateRentalLeaseDto,
   CreateRentalMaintenanceDto,
@@ -290,6 +291,17 @@ export class RentalController {
     @Body() dto: AddRentChargeDto,
   ) {
     return this.rental.addCharge(user, id, dto);
+  }
+
+  @Post('invoices/:id/late-fee/waive')
+  @RequirePermissions('rental.manage')
+  @ApiOperation({ summary: 'Waive the one-time late fee (never re-added)' })
+  waiveLateFee(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: WaiveLateFeeDto,
+  ) {
+    return this.rental.waiveLateFee(user, id, dto);
   }
 
   @Post('invoices/:id/payments')

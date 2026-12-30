@@ -13,6 +13,8 @@ import {
   parseRentPeriod,
   rentDueDate,
   rentInvoiceTotals,
+  lateFeePoisha,
+  isLateFeeDue,
 } from './rental';
 
 describe('rentInvoiceTotals', () => {
@@ -176,5 +178,19 @@ describe('rentalProfitTotals (Step 6 owner profit)', () => {
     expect(zero.collectionRatePercent).toBe(0);
     expect(zero.collectedPoisha).toBe(0);
     expect(zero.netPoisha).toBe(-20_000);
+  });
+});
+
+describe('late fee (Step 8)', () => {
+  it('flat wins over percent; percent of rent; zero = off', () => {
+    expect(lateFeePoisha({ rentPoisha: 350_000, percent: 5, flatPoisha: 10_000 })).toBe(10_000);
+    expect(lateFeePoisha({ rentPoisha: 350_000, percent: 5, flatPoisha: 0 })).toBe(17_500);
+    expect(lateFeePoisha({ rentPoisha: 350_000, percent: 0, flatPoisha: 0 })).toBe(0);
+  });
+  it('grace days: due on the last grace day is not late yet', () => {
+    expect(isLateFeeDue('2026-12-01', '2026-12-06', 5)).toBe(false);
+    expect(isLateFeeDue('2026-12-01', '2026-12-07', 5)).toBe(true);
+    expect(isLateFeeDue('2026-12-01', '2026-12-02', 0)).toBe(true);
+    expect(isLateFeeDue('2026-12-01', '2026-12-01', 0)).toBe(false);
   });
 });

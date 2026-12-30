@@ -206,7 +206,9 @@ export default function RentalPage() {
           ? t('rental.chargeElectricity')
           : type === 'KAHRAMAA'
             ? t('rental.chargeKahramaa')
-            : t('rental.chargeOther');
+            : type === 'LATE_FEE'
+              ? t('rental.chargeLateFee')
+              : t('rental.chargeOther');
 
   const depositTypeLabel = (type: string) =>
     type === 'REFUND'
@@ -486,6 +488,15 @@ export default function RentalPage() {
     onError: fail,
   });
   const voidInvoice = mutation((id: string) => api.voidRentInvoice(id));
+  const waiveLateFee = useMutation({
+    mutationFn: () => api.waiveRentLateFee(selected!.id),
+    onSuccess: (invoice) => {
+      setSelected(invoice);
+      setCollectForm({ amount: invoice.dueAmount, method: 'CASH' });
+      done(t('rental.saved'))();
+    },
+    onError: fail,
+  });
   const createMaintenance = mutation(() =>
     api.createRentalMaintenance({
       propertyId: maintenanceForm.propertyId || properties.data?.items[0]?.id || '',
@@ -592,9 +603,9 @@ export default function RentalPage() {
       `${t('rental.tenant')}: ${tenant?.name ?? ''} ${tenant?.phone ?? ''}`,
       `${t('rental.unit')}: ${unit?.property?.name ?? ''} · ${unit?.name ?? ''}`,
       `${t('rental.rent')}: ${money(invoice.rentAmount)}`,
-      ...(invoice.charges ?? []).map(
-        (c) => `${c.label || chargeTypeLabel(c.type)}: ${money(c.amount)}`,
-      ),
+      ...(invoice.charges ?? [])
+        .filter((c) => !c.waivedAt)
+        .map((c) => `${chargeTypeLabel(c.type)}: ${money(c.amount)}`),
       `${t('rental.total')}: ${money(invoice.totalAmount)}`,
       `${t('rental.paid')}: ${money(invoice.paidAmount)}`,
       `${t('rental.due')}: ${money(invoice.dueAmount)}`,
@@ -1483,7 +1494,14 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                         <td className="p-2">
                           {invoice.lease?.unit?.property?.name} · {invoice.lease?.unit?.name}
                         </td>
-                        <td className="p-2">{money(invoice.totalAmount)}</td>
+                        <td className="p-2">
+                          {money(invoice.totalAmount)}
+                          {Number(invoice.lateFeeAmount ?? 0) > 0 ? (
+                            <span className="block text-xs text-amber-600">
+                              {t('rental.chargeLateFee')} {money(invoice.lateFeeAmount ?? '0')}
+                            </span>
+                          ) : null}
+                        </td>
                         <td className="p-2">{money(invoice.paidAmount)}</td>
                         <td className="p-2 font-medium">{money(invoice.dueAmount)}</td>
                         <td className="p-2">{invoice.dueDate}</td>
@@ -2326,8 +2344,14 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                   <dd>{money(selected.rentAmount)}</dd>
                 </div>
                 {(selected.charges ?? []).map((charge) => (
-                  <div key={charge.id} className="flex justify-between">
-                    <dt>{charge.label || chargeTypeLabel(charge.type)}</dt>
+                  <div
+                    key={charge.id}
+                    className={`flex justify-between ${charge.waivedAt ? 'text-muted-foreground line-through' : ''}`}
+                  >
+                    <dt>
+                      {chargeTypeLabel(charge.type)}
+                      {charge.waivedAt ? ` (${t('rental.lateFeeWaived')})` : ''}
+                    </dt>
                     <dd>{money(charge.amount)}</dd>
                   </div>
                 ))}
@@ -2360,6 +2384,19 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                       </li>
                     ))}
                   </ul>
+                </div>
+              ) : null}
+
+              {Number(selected.lateFeeAmount ?? 0) > 0 &&
+              (selected.status === 'UNPAID' || selected.status === 'PARTIAL') ? (
+                <div className="mt-3">
+                  <Button
+                    variant="outline"
+                    onClick={() => waiveLateFee.mutate()}
+                    disabled={waiveLateFee.isPending}
+                  >
+                    {t('rental.waiveLateFee')} ({money(selected.lateFeeAmount ?? '0')})
+                  </Button>
                 </div>
               ) : null}
 

@@ -212,6 +212,33 @@ export function defaultNextIncreaseDate(startDate: string): string {
   return addYearsToDate(startDate, 1);
 }
 
+export interface LateFeeSettings {
+  /** % of rent amount; used when no flat amount is set. */
+  percent: number;
+  /** Flat fee in poisha; wins over percent when > 0. */
+  flatPoisha: number;
+  /** Days after dueDate before the fee lands. */
+  graceDays: number;
+}
+
+/** Late fee for one invoice (Step 8): flat amount if set, else
+ * percent of the rent amount. 0 = late fee off. Integer poisha. */
+export function lateFeePoisha(input: {
+  rentPoisha: number;
+  percent: number;
+  flatPoisha: number;
+}): number {
+  const flat = Math.max(0, Math.round(input.flatPoisha));
+  if (flat > 0) return flat;
+  if (!(input.percent > 0)) return 0;
+  return Math.round((Math.max(0, input.rentPoisha) * input.percent) / 100);
+}
+
+/** Overdue past grace: today strictly after dueDate + graceDays. */
+export function isLateFeeDue(dueDate: string, today: string, graceDays: number): boolean {
+  return daysBetweenDates(dueDate, today) > Math.max(0, Math.round(graceDays));
+}
+
 export interface RentalProfitTotals {
   billedPoisha: number;
   /** Cash actually received in the period (incl. old dues). */

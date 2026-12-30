@@ -3166,6 +3166,8 @@ enum RentChargeType {
   ELECTRICITY
   /// Qatar utilities (water+electricity) billed by Kahramaa.
   KAHRAMAA
+  /// Auto late fee on overdue rent (Step 8), once per invoice.
+  LATE_FEE
   OTHER
 }
 
@@ -3331,6 +3333,10 @@ model RentCharge {
   type          RentChargeType
   label         String?
   amount        Decimal        @db.Decimal(14, 2)
+  /// Waived charges stay as history (a waived LATE_FEE is never
+  /// re-added) but are excluded from invoice totals.
+  waivedAt      DateTime?
+  waivedNote    String?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 

@@ -441,6 +441,14 @@ export class AddRentChargeDto {
   amount!: number;
 }
 
+export class WaiveLateFeeDto {
+  @ApiPropertyOptional({ example: 'Tenant paid on time by bank' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
 export class CollectRentDto {
   @ApiProperty({ example: 15000, description: 'Amount collected in taka (partial allowed)' })
   @IsNumber({ maxDecimalPlaces: 2 })

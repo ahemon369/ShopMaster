@@ -258,6 +258,30 @@ export class BusinessSettingsDto {
   @IsBoolean()
   autoGenerateRent?: boolean;
 
+  @ApiPropertyOptional({ example: 5, description: 'Home Rent late fee % of rent (0 = off)' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  lateFeePercent?: number;
+
+  @ApiPropertyOptional({
+    example: 200,
+    description: 'Home Rent flat late fee amount; wins over percent when > 0',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100000000)
+  lateFeeFlatAmount?: number;
+
+  @ApiPropertyOptional({ example: 5, description: 'Days after due date before late fee' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(90)
+  lateFeeGraceDays?: number;
+
   @ApiPropertyOptional({ example: true, description: 'Bank/card EMI at POS (record-keeping only)' })
   @IsOptional()
   @IsBoolean()

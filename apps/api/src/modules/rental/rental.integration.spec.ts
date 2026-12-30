@@ -1160,4 +1160,118 @@ describeLocal('Home Rent plan (integration)', () => {
     expect(Number(oldDeposit.body.depositBalance)).toBe(0);
     expect(Number(oldDeposit.body.transferredAmount)).toBe(4000);
   });
+
+  it('late fee: auto once past grace, waive never re-adds, paid fee locked', async () => {
+    const past = new Date(`${period}-01T00:00:00.000Z`);
+    past.setUTCMonth(past.getUTCMonth() - 2);
+    const pastPeriod = past.toISOString().slice(0, 7);
+    const mkOverdue = async (name: string, rent: number, phone: string) => {
+      const unit = await http()
+        .post('/api/v1/rental/units')
+        .set(auth(tokenA))
+        .send({ propertyId, name, monthlyRent: rent })
+        .expect(201);
+      const tenant = await http()
+        .post('/api/v1/rental/tenants')
+        .set(auth(tokenA))
+        .send({ name: `${name} tenant`, phone })
+        .expect(201);
+      const lease = await http()
+        .post('/api/v1/rental/leases')
+        .set(auth(tokenA))
+        .send({
+          unitId: unit.body.id,
+          rentalTenantId: tenant.body.id,
+          startDate: `${pastPeriod}-01`,
+          monthlyRent: rent,
+          dueDay: 1,
+        })
+        .expect(201);
+      await http()
+        .post('/api/v1/rental/invoices/generate')
+        .set(auth(tokenA))
+        .send({ period: pastPeriod })
+        .expect(201);
+      const list = await http()
+        .get(`/api/v1/rental/invoices?period=${pastPeriod}&pageSize=50`)
+        .set(auth(tokenA))
+        .expect(200);
+      return list.body.items.find((i: { leaseId: string }) => i.leaseId === lease.body.id);
+    };
+
+    // Fee off by default: overdue invoice carries no late fee yet.
+    const inv1 = await mkOverdue('LF-1', 10000, '01755555551');
+    expect(Number(inv1.lateFeeAmount)).toBe(0);
+    expect(inv1.totalAmount).toBe('10000.00');
+
+    // 10% after 5 grace days: list load charges 1000 once.
+    await http()
+      .patch('/api/v1/businesses/current')
+      .set(auth(tokenA))
+      .send({ settings: { lateFeePercent: 10, lateFeeFlatAmount: 0, lateFeeGraceDays: 5 } })
+      .expect(200);
+    let got = await http().get('/api/v1/rental/invoices?pageSize=50').set(auth(tokenA)).expect(200);
+    let row = got.body.items.find((i: { id: string }) => i.id === inv1.id);
+    expect(row.lateFeeAmount).toBe('1000.00');
+    expect(row.totalAmount).toBe('11000.00');
+    expect(row.dueAmount).toBe('11000.00');
+    // Idempotent on reload.
+    got = await http().get('/api/v1/rental/invoices?pageSize=50').set(auth(tokenA)).expect(200);
+    row = got.body.items.find((i: { id: string }) => i.id === inv1.id);
+    expect(row.charges.filter((c: { type: string }) => c.type === 'LATE_FEE')).toHaveLength(1);
+    expect(row.totalAmount).toBe('11000.00');
+
+    // Cross-tenant waive blocked; waive drops totals, never re-added.
+    await http()
+      .post(`/api/v1/rental/invoices/${inv1.id}/late-fee/waive`)
+      .set(auth(tokenB))
+      .send({})
+      .expect(404);
+    const waived = await http()
+      .post(`/api/v1/rental/invoices/${inv1.id}/late-fee/waive`)
+      .set(auth(tokenA))
+      .send({ note: 'Good tenant' })
+      .expect(201);
+    expect(waived.body.totalAmount).toBe('10000.00');
+    expect(Number(waived.body.lateFeeAmount)).toBe(0);
+    expect(waived.body.lateFeeWaived).toBe(true);
+    await http()
+      .post(`/api/v1/rental/invoices/${inv1.id}/late-fee/waive`)
+      .set(auth(tokenA))
+      .send({})
+      .expect(409);
+    got = await http().get('/api/v1/rental/invoices?pageSize=50').set(auth(tokenA)).expect(200);
+    row = got.body.items.find((i: { id: string }) => i.id === inv1.id);
+    expect(row.totalAmount).toBe('10000.00');
+    expect(row.charges.filter((c: { type: string }) => c.type === 'LATE_FEE')).toHaveLength(1);
+
+    // Flat wins over percent; fee paid in full cannot be waived.
+    await http()
+      .patch('/api/v1/businesses/current')
+      .set(auth(tokenA))
+      .send({ settings: { lateFeeFlatAmount: 250 } })
+      .expect(200);
+    const inv2 = await mkOverdue('LF-2', 8000, '01755555552');
+    got = await http().get('/api/v1/rental/invoices?pageSize=50').set(auth(tokenA)).expect(200);
+    row = got.body.items.find((i: { id: string }) => i.id === inv2.id);
+    expect(row.lateFeeAmount).toBe('250.00');
+    expect(row.totalAmount).toBe('8250.00');
+    await http()
+      .post(`/api/v1/rental/invoices/${inv2.id}/payments`)
+      .set(auth(tokenA))
+      .send({ amount: 8250, method: 'CASH' })
+      .expect(201);
+    await http()
+      .post(`/api/v1/rental/invoices/${inv2.id}/late-fee/waive`)
+      .set(auth(tokenA))
+      .send({})
+      .expect(409);
+
+    // Reset so later runs/other tests see the default (off).
+    await http()
+      .patch('/api/v1/businesses/current')
+      .set(auth(tokenA))
+      .send({ settings: { lateFeePercent: 0, lateFeeFlatAmount: 0, lateFeeGraceDays: 5 } })
+      .expect(200);
+  });
 });

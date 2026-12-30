@@ -34,6 +34,7 @@ import { dec, poishaOf } from '../../common/money';
 import { currentSubscription } from '../../common/plan-limits';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  applyLateFeesForTenant,
   applyRentIncreasesForTenant,
   autoGenerateRentEnabled,
   createNotification,
@@ -64,6 +65,7 @@ import type {
   UpdateRentalPropertyDto,
   UpdateRentalTenantDto,
   UpdateRentalUnitDto,
+  WaiveLateFeeDto,
 } from './rental.dto';
 
 // Prisma transaction client, loosely typed like provisioning/emi-plan.
@@ -296,11 +298,19 @@ export class RentalService {
       dueAmount: dec(poishaOf(row.dueAmount)),
       status: row.status,
       note: row.note,
+      lateFeeAmount: dec(
+        (row.charges ?? [])
+          .filter((c: Row) => c.type === 'LATE_FEE' && !c.waivedAt)
+          .reduce((sum: number, c: Row) => sum + poishaOf(c.amount), 0),
+      ),
+      lateFeeWaived: (row.charges ?? []).some((c: Row) => c.type === 'LATE_FEE' && c.waivedAt),
       charges: row.charges?.map((c: Row) => ({
         id: c.id,
         type: c.type,
         label: c.label,
         amount: dec(poishaOf(c.amount)),
+        waivedAt: c.waivedAt ?? null,
+        waivedNote: c.waivedNote ?? null,
         createdAt: c.createdAt,
       })),
       payments: row.payments?.map((p: Row) => ({
@@ -607,6 +617,7 @@ export class RentalService {
   async summary(user: AuthenticatedUser, periodInput?: string) {
     await applyRentIncreasesForTenant(this.prisma.db, user.tenantId);
     await this.ensureCurrentMonthInvoices(user);
+    await applyLateFeesForTenant(this.prisma.db, user.tenantId);
     const db = this.tenant(user);
     const today = dhakaToday();
     const period = periodInput ? parseRentPeriod(periodInput) : parseRentPeriod(today.slice(0, 7));
@@ -1652,6 +1663,7 @@ export class RentalService {
 
   async listInvoices(user: AuthenticatedUser, query: ListRentInvoicesQueryDto) {
     await this.ensureCurrentMonthInvoices(user);
+    await applyLateFeesForTenant(this.prisma.db, user.tenantId);
     const db = this.tenant(user);
     const period = query.period ? parseRentPeriod(query.period) : null;
     if (query.period && !period) throw new BadRequestException('period must be YYYY-MM');
@@ -1730,7 +1742,55 @@ export class RentalService {
         },
       });
       const charges = await tx.rentCharge.findMany({
-        where: { tenantId: user.tenantId, rentInvoiceId: id },
+        where: { tenantId: user.tenantId, rentInvoiceId: id, waivedAt: null },
+        select: { amount: true },
+      });
+      const totals = rentInvoiceTotals({
+        rentPoisha: poishaOf(invoice.rentAmount),
+        chargePoishaList: charges.map((c: Row) => poishaOf(c.amount)),
+        paidPoisha: poishaOf(invoice.paidAmount),
+      });
+      await tx.rentInvoice.updateMany({
+        where: { id, tenantId: user.tenantId },
+        data: {
+          utilityAmount: dec(totals.chargesPoisha),
+          totalAmount: dec(totals.totalPoisha),
+          dueAmount: dec(totals.duePoisha),
+          status: totals.status,
+        },
+      });
+    });
+    return this.getInvoice(user, id);
+  }
+
+  /** Waive the one-time late fee: charge row stays (never re-added),
+   * totals drop by the fee. Blocked once the fee itself is paid. */
+  async waiveLateFee(user: AuthenticatedUser, id: string, dto: WaiveLateFeeDto) {
+    await this.prisma.db.$transaction(async (tx: Tx) => {
+      const locked = await tx.$queryRaw<Row[]>`
+        SELECT "id", "status"::text AS "status", "rentAmount"::text AS "rentAmount",
+               "totalAmount"::text AS "totalAmount", "paidAmount"::text AS "paidAmount"
+        FROM "RentInvoice"
+        WHERE "id" = ${id} AND "tenantId" = ${user.tenantId} AND "deletedAt" IS NULL
+        FOR UPDATE`;
+      const invoice = locked[0];
+      if (!invoice) throw new NotFoundException('Rent invoice not found');
+      if (invoice.status === 'VOID') throw new ConflictException('Invoice is void');
+      const fee = await tx.rentCharge.findFirst({
+        where: { tenantId: user.tenantId, rentInvoiceId: id, type: 'LATE_FEE' },
+      });
+      if (!fee) throw new NotFoundException('No late fee on this invoice');
+      if (fee.waivedAt) throw new ConflictException('Late fee is already waived');
+      const feePoisha = poishaOf(fee.amount);
+      if (poishaOf(invoice.paidAmount) > poishaOf(invoice.totalAmount) - feePoisha) {
+        throw new ConflictException('Late fee is already paid; it cannot be waived');
+      }
+      await tx.rentCharge.updateMany({
+        where: { id: fee.id, tenantId: user.tenantId },
+        data: { waivedAt: new Date(), waivedNote: dto.note?.trim() || null },
+      });
+      const charges = await tx.rentCharge.findMany({
+        where: { tenantId: user.tenantId, rentInvoiceId: id, waivedAt: null },
         select: { amount: true },
       });
       const totals = rentInvoiceTotals({

@@ -51,6 +51,9 @@ const schema = z.object({
   loyaltyPointValuePoisha: z.coerce.number().int().min(1).max(100000),
   dailySummaryEmail: z.boolean(),
   autoGenerateRent: z.boolean(),
+  lateFeePercent: z.coerce.number().min(0).max(100),
+  lateFeeFlatAmount: z.coerce.number().min(0).max(100000000),
+  lateFeeGraceDays: z.coerce.number().int().min(0).max(90),
   emiEnabled: z.boolean(),
   emiMinAmount: z.coerce.number().min(0).max(100000000),
   emiBanks: z.array(
@@ -111,6 +114,9 @@ function toForm(profile: BusinessProfile): FormState {
     loyaltyPointValuePoisha: profile.settings.loyaltyPointValuePoisha ?? 100,
     dailySummaryEmail: profile.settings.dailySummaryEmail ?? true,
     autoGenerateRent: profile.settings.autoGenerateRent ?? true,
+    lateFeePercent: profile.settings.lateFeePercent ?? 0,
+    lateFeeFlatAmount: profile.settings.lateFeeFlatAmount ?? 0,
+    lateFeeGraceDays: profile.settings.lateFeeGraceDays ?? 5,
     emiEnabled: profile.settings.emiEnabled ?? true,
     emiMinAmount: profile.settings.emiMinAmount ?? 5000,
     emiBanks: (profile.settings.emiBanks ?? []).map((b) => ({ ...b, tenures: [...b.tenures] })),
@@ -196,6 +202,9 @@ export default function SettingsPage() {
           loyaltyPointValuePoisha: input.loyaltyPointValuePoisha,
           dailySummaryEmail: input.dailySummaryEmail,
           autoGenerateRent: input.autoGenerateRent,
+          lateFeePercent: input.lateFeePercent,
+          lateFeeFlatAmount: input.lateFeeFlatAmount,
+          lateFeeGraceDays: input.lateFeeGraceDays,
           emiEnabled: input.emiEnabled,
           emiMinAmount: input.emiMinAmount,
           emiBanks: input.emiBanks,
@@ -508,6 +517,46 @@ export default function SettingsPage() {
                 <p className="mt-1 pl-6 text-sm text-muted-foreground">
                   {t('settings.autoGenerateRentDesc')}
                 </p>
+                <p className="mt-3 pl-6 text-sm font-medium">{t('settings.lateFee')}</p>
+                <p className="mt-1 pl-6 text-sm text-muted-foreground">
+                  {t('settings.lateFeeDesc')}
+                </p>
+                <div className="mt-2 grid gap-3 pl-6 sm:grid-cols-3">
+                  <div>
+                    <Label htmlFor="lateFeePercent">{t('settings.lateFeePercent')}</Label>
+                    <Input
+                      id="lateFeePercent"
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.01"
+                      value={form.lateFeePercent}
+                      onChange={(e) => update('lateFeePercent', Number(e.target.value))}
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="lateFeeFlatAmount">{t('settings.lateFeeFlat')}</Label>
+                    <Input
+                      id="lateFeeFlatAmount"
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={form.lateFeeFlatAmount}
+                      onChange={(e) => update('lateFeeFlatAmount', Number(e.target.value))}
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="lateFeeGraceDays">{t('settings.lateFeeGrace')}</Label>
+                    <Input
+                      id="lateFeeGraceDays"
+                      type="number"
+                      min={0}
+                      max={90}
+                      value={form.lateFeeGraceDays}
+                      onChange={(e) => update('lateFeeGraceDays', Number(e.target.value))}
+                    />
+                  </div>
+                </div>
                 <div className="mt-3 flex items-center gap-3 pl-6">
                   <Button
                     type="button"

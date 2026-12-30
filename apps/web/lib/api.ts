@@ -1216,6 +1216,12 @@ export const api = {
       { method: 'POST', body: JSON.stringify(input) },
       true,
     ),
+  waiveRentLateFee: (id: string, note?: string) =>
+    request<RentInvoice>(
+      `/rental/invoices/${id}/late-fee/waive`,
+      { method: 'POST', body: JSON.stringify(note ? { note } : {}) },
+      true,
+    ),
   collectRent: (id: string, input: { amount: number; method?: string; reference?: string }) =>
     request<RentInvoice>(
       `/rental/invoices/${id}/payments`,
@@ -2620,6 +2626,9 @@ export interface BusinessSettings {
   /** Owner daily summary email 08:00 Asia/Dhaka (default true). */
   dailySummaryEmail?: boolean;
   autoGenerateRent?: boolean;
+  lateFeePercent?: number;
+  lateFeeFlatAmount?: number;
+  lateFeeGraceDays?: number;
   /** Bank/card EMI at POS (Step 10, record-keeping only). */
   emiEnabled?: boolean;
   emiMinAmount?: number;
@@ -3256,7 +3265,16 @@ export interface RentInvoice {
   paidAmount: string;
   dueAmount: string;
   status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'VOID';
-  charges?: { id: string; type: string; label: string | null; amount: string }[];
+  lateFeeAmount?: string;
+  lateFeeWaived?: boolean;
+  charges?: {
+    id: string;
+    type: string;
+    label: string | null;
+    amount: string;
+    waivedAt?: string | null;
+    waivedNote?: string | null;
+  }[];
   payments?: {
     id: string;
     direction: string;

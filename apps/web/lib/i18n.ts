@@ -386,6 +386,9 @@ export const DICTIONARY = {
     'rental.chargeWater': 'Water',
     'rental.chargeElectricity': 'Electricity',
     'rental.chargeOther': 'Other',
+    'rental.chargeLateFee': 'Late fee',
+    'rental.lateFeeWaived': 'Late fee waived',
+    'rental.waiveLateFee': 'Waive late fee',
     'rental.receipt': 'Receipt',
     'rental.print': 'Print',
     'rental.whatsapp': 'WhatsApp reminder',
@@ -1776,6 +1779,12 @@ export const DICTIONARY = {
     'settings.autoGenerateRent': 'Auto monthly rent invoice',
     'settings.autoGenerateRentDesc':
       'Home Rent: current month rent invoices are created automatically for active leases.',
+    'settings.lateFee': 'Late fee (Home Rent)',
+    'settings.lateFeeDesc':
+      'One-time fee on overdue rent after the grace days. Flat amount wins over percent; both 0 = off.',
+    'settings.lateFeePercent': 'Late fee % of rent',
+    'settings.lateFeeFlat': 'Flat late fee amount',
+    'settings.lateFeeGrace': 'Grace days',
     'settings.dailySummaryEmailDesc':
       "Every morning at 8:00 (Asia/Dhaka) the owner gets yesterday's sales, profit, collected amount, customer due and low-stock count by email.",
     'settings.sendTestSummary': 'Send test summary',
@@ -2917,6 +2926,9 @@ export const DICTIONARY = {
     'rental.chargeWater': 'পানি',
     'rental.chargeElectricity': 'বিদ্যুৎ',
     'rental.chargeOther': 'অন্যান্য',
+    'rental.chargeLateFee': 'বিলম্ব ফি',
+    'rental.lateFeeWaived': 'বিলম্ব ফি মওকুফ হয়েছে',
+    'rental.waiveLateFee': 'বিলম্ব ফি মওকুফ করুন',
     'rental.receipt': 'রসিদ',
     'rental.print': 'প্রিন্ট',
     'rental.whatsapp': 'WhatsApp মনে করিয়ে দিন',
@@ -4297,6 +4309,12 @@ export const DICTIONARY = {
     'settings.autoGenerateRent': 'অটো মাসিক ভাড়ার ইনভয়েস',
     'settings.autoGenerateRentDesc':
       'হোম রেন্ট: সক্রিয় লিজের জন্য চলতি মাসের ভাড়ার ইনভয়েস নিজে নিজে তৈরি হবে।',
+    'settings.lateFee': 'বিলম্ব ফি (হোম রেন্ট)',
+    'settings.lateFeeDesc':
+      'গ্রেস দিন পার হলে বকেয়া ভাড়ায় একবারের ফি। ফ্ল্যাট পরিমাণ থাকলে শতাংশের বদলে সেটাই বসবে; দুটোই ০ = বন্ধ।',
+    'settings.lateFeePercent': 'ভাড়ার শতাংশ (%)',
+    'settings.lateFeeFlat': 'ফ্ল্যাট বিলম্ব ফি',
+    'settings.lateFeeGrace': 'গ্রেস দিন',
     'settings.dailySummaryEmailDesc':
       'প্রতিদিন সকাল ৮টায় (Asia/Dhaka) মালিক গতকালের বিক্রি, লাভ, আদায়, ক্রেতার বাকি ও কম মজুদের হিসাব ইমেইলে পাবেন।',
     'settings.sendTestSummary': 'টেস্ট সারসংক্ষেপ পাঠান',

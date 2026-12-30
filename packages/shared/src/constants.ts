@@ -459,6 +459,12 @@ export const DEFAULT_BUSINESS_SETTINGS = {
   dailySummaryEmail: true,
   // Home Rent: auto-create current month rent invoices (default on).
   autoGenerateRent: true,
+  // Home Rent late fee (Step 8): flat amount wins over percent;
+  // both 0 = off (default, no surprise charges). Grace days after
+  // the due date before the one-time fee lands.
+  lateFeePercent: 0,
+  lateFeeFlatAmount: 0,
+  lateFeeGraceDays: 5,
   // Bank/card EMI (Step 10): record-keeping only, no bank API. Banks are
   // owner-configured (name/tenures/rate/fee/MDR); empty = POS shows a
   // configure hint. emiMinAmount is the eligibility floor in taka.
@@ -485,6 +491,9 @@ export interface BusinessSettings {
   loyaltyCategoryRates: Record<LoyaltyCategoryKey, number>;
   dailySummaryEmail: boolean;
   autoGenerateRent: boolean;
+  lateFeePercent: number;
+  lateFeeFlatAmount: number;
+  lateFeeGraceDays: number;
   emiEnabled: boolean;
   emiMinAmount: number;
   emiBanks: EmiBankConfig[];
