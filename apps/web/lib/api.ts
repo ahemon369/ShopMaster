@@ -921,6 +921,22 @@ export const api = {
       { method: 'GET' },
       true,
     ),
+  rentalProfitReport: (params: { from?: string; to?: string; propertyId?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.from) qs.set('from', params.from);
+    if (params.to) qs.set('to', params.to);
+    if (params.propertyId) qs.set('propertyId', params.propertyId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<RentalProfitReport>(`/rental/profit-report${suffix}`, { method: 'GET' }, true);
+  },
+  exportRentalProfitCsv: (params: { from?: string; to?: string; propertyId?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.from) qs.set('from', params.from);
+    if (params.to) qs.set('to', params.to);
+    if (params.propertyId) qs.set('propertyId', params.propertyId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return downloadCsv(`/rental/profit-report/export.csv${suffix}`, 'home-rent-profit.csv');
+  },
   rentalProperties: () =>
     request<{ items: RentalProperty[] }>('/rental/properties', { method: 'GET' }, true),
   createRentalProperty: (input: {
@@ -1051,14 +1067,20 @@ export const api = {
     request<RentCheque>('/rental/cheques', { method: 'POST', body: JSON.stringify(input) }, true),
   updateRentCheque: (
     id: string,
-    input: { bankName?: string; chequeNo?: string; amount?: number; dueDate?: string; note?: string },
+    input: {
+      bankName?: string;
+      chequeNo?: string;
+      amount?: number;
+      dueDate?: string;
+      note?: string;
+    },
   ) =>
-    request<RentCheque>(`/rental/cheques/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
-  setRentChequeStatus: (
-    id: string,
-    status: RentChequeStatus,
-    collectInvoice?: boolean,
-  ) =>
+    request<RentCheque>(
+      `/rental/cheques/${id}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
+  setRentChequeStatus: (id: string, status: RentChequeStatus, collectInvoice?: boolean) =>
     request<RentCheque>(
       `/rental/cheques/${id}/status`,
       { method: 'POST', body: JSON.stringify({ status, collectInvoice }) },
@@ -3015,6 +3037,37 @@ export interface ExpiringLease {
   daysLeft: number;
   bucket: 0 | 30 | 60 | 90;
   monthlyRent: string;
+}
+export interface RentalProfitRow {
+  billed: string;
+  collected: string;
+  due: string;
+  maintenance: string;
+  net: string;
+  collectionRatePercent: number;
+  invoiceCount: number;
+  paymentCount: number;
+  maintenanceCount: number;
+}
+export interface RentalProfitUnit extends RentalProfitRow {
+  unitId: string;
+  unitName: string;
+  status: 'VACANT' | 'OCCUPIED' | 'MAINTENANCE';
+  monthlyRent: string;
+}
+export interface RentalProfitProperty extends RentalProfitRow {
+  propertyId: string;
+  propertyName: string;
+  area: string | null;
+  units: RentalProfitUnit[];
+}
+export interface RentalProfitReport {
+  currency?: string;
+  company?: RentalCompany;
+  from: string;
+  to: string;
+  totals: RentalProfitRow;
+  properties: RentalProfitProperty[];
 }
 export interface RentalProperty {
   id: string;

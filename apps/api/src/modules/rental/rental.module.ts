@@ -8,9 +8,11 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { CurrentUser, RequirePermissions } from '../../common/auth/decorators';
@@ -33,6 +35,7 @@ import {
   ListRentalDocumentsQueryDto,
   RentChequeStatusDto,
   RenewRentalLeaseDto,
+  RentalProfitReportQueryDto,
   UpdateRentChequeDto,
   UpdateRentalDocumentDto,
   UpdateRentalLeaseDto,
@@ -61,6 +64,32 @@ export class RentalController {
   @ApiOperation({ summary: 'Owner dashboard: collected/due/vacant/occupancy' })
   summary(@CurrentUser() user: AuthenticatedUser, @Query('period') period?: string) {
     return this.rental.summary(user, period || undefined);
+  }
+
+  @Get('profit-report')
+  @RequirePermissions('rental.view')
+  @ApiOperation({
+    summary:
+      'Owner/property profit: billed/collected/due/maintenance/net per property + unit (?from=&to=&propertyId=)',
+  })
+  profitReport(@CurrentUser() user: AuthenticatedUser, @Query() query: RentalProfitReportQueryDto) {
+    return this.rental.profitReport(user, query);
+  }
+
+  @Get('profit-report/export.csv')
+  @RequirePermissions('rental.view')
+  @ApiOperation({ summary: 'Profit report CSV (same filters as profit-report)' })
+  async profitReportCsv(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: RentalProfitReportQueryDto,
+    @Res() res: Response,
+  ) {
+    const { filename, csv } = await this.rental.profitReportCsv(user, query);
+    res
+      .status(200)
+      .setHeader('Content-Type', 'text/csv; charset=utf-8')
+      .setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+      .send(csv);
   }
 
   // ---------------------------------------------------------- properties

@@ -16,6 +16,7 @@ import {
   parseRentPeriod,
   rentDueDate,
   rentInvoiceTotals,
+  rentalProfitTotals,
   rentPeriodKey,
 } from '@shopmaster/shared';
 import { BranchAccessService } from '../../common/auth/branch-access.service';
@@ -28,6 +29,7 @@ import {
   dhakaDayStartUtc,
   dhakaToday,
 } from '../../common/dhaka-date';
+import { toCsv } from '../../common/csv';
 import { dec, poishaOf } from '../../common/money';
 import { currentSubscription } from '../../common/plan-limits';
 import { PrismaService } from '../prisma/prisma.service';
@@ -54,6 +56,7 @@ import type {
   ListRentalDocumentsQueryDto,
   RentChequeStatusDto,
   RenewRentalLeaseDto,
+  RentalProfitReportQueryDto,
   UpdateRentChequeDto,
   UpdateRentalDocumentDto,
   UpdateRentalLeaseDto,
@@ -1540,6 +1543,273 @@ export class RentalService {
     return this.getInvoice(user, id);
   }
 
+  // ------------------------------------------------- owner profit report
+  /**
+   * Owner/property profit (Step 6), cash-basis net:
+   * - billed/due: non-VOID invoices whose dueDate falls in [from,to]
+   *   (due = still unpaid on those invoices today)
+   * - collected: rent Payments actually received in [from,to]
+   *   (includes old dues collected in the period)
+   * - maintenance: RentalMaintenance expenseDate in [from,to]
+   * - net = collected - maintenance, per unit, per property, total.
+   * Property-level maintenance (no unit) counts in the property row
+   * only. All properties/units appear, even with zero activity.
+   */
+  async profitReport(user: AuthenticatedUser, query: RentalProfitReportQueryDto) {
+    const today = dhakaToday();
+    const [ty, tm] = today.split('-').map(Number);
+    const from = query.from ?? `${rentPeriodKey(ty!, tm!)}-01`;
+    const to = query.to ?? rentDueDate(ty!, tm!, 31);
+    assertValidDhakaDate(from, 'from');
+    assertValidDhakaDate(to, 'to');
+    if (from > to) throw new BadRequestException('from must be on or before to');
+    if (daysBetweenDates(from, to) > 1830) {
+      throw new BadRequestException('Date range must not exceed 5 years');
+    }
+    const db = this.tenant(user);
+    if (query.propertyId) {
+      const exists = await db.rentalProperty.findFirst({
+        where: { id: query.propertyId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!exists) throw new NotFoundException('Property not found');
+    }
+    const propertyWhere = {
+      deletedAt: null,
+      ...(query.propertyId ? { id: query.propertyId } : {}),
+    };
+    const start = dhakaDayStartUtc(from);
+    const end = new Date(dhakaDayStartUtc(to).getTime() + 86_400_000);
+    const [properties, invoices, payments, maintenance] = await Promise.all([
+      db.rentalProperty.findMany({
+        where: propertyWhere,
+        include: {
+          units: {
+            where: { deletedAt: null },
+            select: { id: true, name: true, status: true, monthlyRent: true },
+            orderBy: { name: 'asc' },
+          },
+        },
+        orderBy: { name: 'asc' },
+      }),
+      db.rentInvoice.findMany({
+        where: {
+          deletedAt: null,
+          status: { not: 'VOID' },
+          dueDate: { gte: dhakaDateOnly(from), lte: dhakaDateOnly(to) },
+          ...(query.propertyId ? { lease: { unit: { propertyId: query.propertyId } } } : {}),
+        },
+        select: {
+          totalAmount: true,
+          paidAmount: true,
+          dueAmount: true,
+          lease: { select: { unitId: true, unit: { select: { propertyId: true } } } },
+        },
+      }),
+      db.payment.findMany({
+        where: {
+          direction: 'IN',
+          rentInvoiceId: { not: null },
+          paidAt: { gte: start, lt: end },
+          ...(query.propertyId
+            ? { rentInvoice: { lease: { unit: { propertyId: query.propertyId } } } }
+            : {}),
+        },
+        select: {
+          amount: true,
+          rentInvoice: {
+            select: { lease: { select: { unitId: true, unit: { select: { propertyId: true } } } } },
+          },
+        },
+      }),
+      db.rentalMaintenance.findMany({
+        where: {
+          deletedAt: null,
+          expenseDate: { gte: start, lt: end },
+          ...(query.propertyId ? { propertyId: query.propertyId } : {}),
+        },
+        select: { propertyId: true, unitId: true, amount: true },
+      }),
+    ]);
+
+    type Bucket = {
+      billed: number;
+      collected: number;
+      due: number;
+      maintenance: number;
+      invoices: number;
+      payments: number;
+      maintenanceCount: number;
+    };
+    const empty = (): Bucket => ({
+      billed: 0,
+      collected: 0,
+      due: 0,
+      maintenance: 0,
+      invoices: 0,
+      payments: 0,
+      maintenanceCount: 0,
+    });
+    const unitBuckets = new Map<string, Bucket>();
+    const propertyBuckets = new Map<string, Bucket>();
+    const bucketFor = (map: Map<string, Bucket>, id: string) => {
+      let bucket = map.get(id);
+      if (!bucket) {
+        bucket = empty();
+        map.set(id, bucket);
+      }
+      return bucket;
+    };
+    for (const inv of invoices) {
+      for (const bucket of [
+        bucketFor(unitBuckets, inv.lease.unitId),
+        bucketFor(propertyBuckets, inv.lease.unit.propertyId),
+      ]) {
+        bucket.billed += poishaOf(inv.totalAmount);
+        bucket.due += poishaOf(inv.dueAmount);
+        bucket.invoices += 1;
+      }
+    }
+    for (const payment of payments) {
+      const lease = payment.rentInvoice?.lease;
+      if (!lease) continue;
+      for (const bucket of [
+        bucketFor(unitBuckets, lease.unitId),
+        bucketFor(propertyBuckets, lease.unit.propertyId),
+      ]) {
+        bucket.collected += poishaOf(payment.amount);
+        bucket.payments += 1;
+      }
+    }
+    for (const row of maintenance) {
+      const propertyBucket = bucketFor(propertyBuckets, row.propertyId);
+      propertyBucket.maintenance += poishaOf(row.amount);
+      propertyBucket.maintenanceCount += 1;
+      if (row.unitId) {
+        const unitBucket = bucketFor(unitBuckets, row.unitId);
+        unitBucket.maintenance += poishaOf(row.amount);
+        unitBucket.maintenanceCount += 1;
+      }
+    }
+    const serialize = (bucket: Bucket) => {
+      const totals = rentalProfitTotals({
+        billedPoisha: bucket.billed,
+        collectedPoisha: bucket.collected,
+        duePoisha: bucket.due,
+        maintenancePoisha: bucket.maintenance,
+      });
+      return {
+        billed: dec(totals.billedPoisha),
+        collected: dec(totals.collectedPoisha),
+        due: dec(totals.duePoisha),
+        maintenance: dec(totals.maintenancePoisha),
+        net: dec(totals.netPoisha),
+        collectionRatePercent: totals.collectionRatePercent,
+        invoiceCount: bucket.invoices,
+        paymentCount: bucket.payments,
+        maintenanceCount: bucket.maintenanceCount,
+      };
+    };
+    const totalBucket = empty();
+    for (const property of properties) {
+      const bucket = propertyBuckets.get(property.id) ?? empty();
+      totalBucket.billed += bucket.billed;
+      totalBucket.collected += bucket.collected;
+      totalBucket.due += bucket.due;
+      totalBucket.maintenance += bucket.maintenance;
+      totalBucket.invoices += bucket.invoices;
+      totalBucket.payments += bucket.payments;
+      totalBucket.maintenanceCount += bucket.maintenanceCount;
+    }
+    const { currency, company } = await this.companyInfo(user);
+    return {
+      currency,
+      company,
+      from,
+      to,
+      totals: serialize(totalBucket),
+      properties: properties.map((property: Row) => ({
+        propertyId: property.id,
+        propertyName: property.name,
+        area: property.area ?? null,
+        ...serialize(propertyBuckets.get(property.id) ?? empty()),
+        units: (property.units ?? []).map((unit: Row) => ({
+          unitId: unit.id,
+          unitName: unit.name,
+          status: unit.status,
+          monthlyRent: dec(poishaOf(unit.monthlyRent)),
+          ...serialize(unitBuckets.get(unit.id) ?? empty()),
+        })),
+      })),
+    };
+  }
+
+  /** CSV of the profit report: one row per unit + property subtotal
+   * + grand total. Amounts are plain decimals (currency in header). */
+  async profitReportCsv(user: AuthenticatedUser, query: RentalProfitReportQueryDto) {
+    const report = await this.profitReport(user, query);
+    const rows: unknown[][] = [];
+    for (const property of report.properties) {
+      for (const unit of property.units) {
+        rows.push([
+          property.propertyName,
+          unit.unitName,
+          unit.status,
+          unit.billed,
+          unit.collected,
+          unit.due,
+          unit.maintenance,
+          unit.net,
+          unit.collectionRatePercent,
+          unit.invoiceCount,
+        ]);
+      }
+      rows.push([
+        property.propertyName,
+        '(property total)',
+        '',
+        property.billed,
+        property.collected,
+        property.due,
+        property.maintenance,
+        property.net,
+        property.collectionRatePercent,
+        property.invoiceCount,
+      ]);
+    }
+    rows.push([
+      '(all properties)',
+      '(total)',
+      '',
+      report.totals.billed,
+      report.totals.collected,
+      report.totals.due,
+      report.totals.maintenance,
+      report.totals.net,
+      report.totals.collectionRatePercent,
+      report.totals.invoiceCount,
+    ]);
+    const cur = report.currency;
+    return {
+      filename: `home-rent-profit-${report.from}-to-${report.to}.csv`,
+      csv: toCsv(
+        [
+          'Property',
+          'Unit',
+          'Status',
+          `Billed (${cur})`,
+          `Collected (${cur})`,
+          `Due (${cur})`,
+          `Maintenance (${cur})`,
+          `Net profit (${cur})`,
+          'Collection %',
+          'Invoices',
+        ],
+        rows,
+      ),
+    };
+  }
+
   // ---------------------------------------------------------- maintenance
   async listMaintenance(user: AuthenticatedUser, propertyId?: string) {
     const rows = await this.tenant(user).rentalMaintenance.findMany({
@@ -1948,7 +2218,9 @@ export class RentalService {
         ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
       },
     });
-    return this.cheque(await db.rentCheque.findFirst({ where: { id }, include: this.chequeInclude }));
+    return this.cheque(
+      await db.rentCheque.findFirst({ where: { id }, include: this.chequeInclude }),
+    );
   }
 
   /** Lifecycle: PENDING -> DEPOSITED -> CLEARED/BOUNCED; BOUNCED can
@@ -1973,9 +2245,7 @@ export class RentalService {
       const cheque = locked[0];
       if (!cheque) throw new NotFoundException('Cheque not found');
       if (!(allowed[cheque.status] ?? []).includes(dto.status)) {
-        throw new ConflictException(
-          `Cheque cannot go from ${cheque.status} to ${dto.status}`,
-        );
+        throw new ConflictException(`Cheque cannot go from ${cheque.status} to ${dto.status}`);
       }
       const now = new Date();
       const data: Row = { status: dto.status };
@@ -2033,7 +2303,9 @@ export class RentalService {
       await tx.rentCheque.updateMany({ where: { id, tenantId: user.tenantId }, data });
     });
     const db = this.tenant(user);
-    return this.cheque(await db.rentCheque.findFirst({ where: { id }, include: this.chequeInclude }));
+    return this.cheque(
+      await db.rentCheque.findFirst({ where: { id }, include: this.chequeInclude }),
+    );
   }
 
   async deleteCheque(user: AuthenticatedUser, id: string) {

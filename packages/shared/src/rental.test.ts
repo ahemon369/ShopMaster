@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatContractDate,
-  formatContractPeriod, leaseExpiryBucket, leaseRenewalPeriod, daysBetweenDates, addDaysToDate,
+  formatContractPeriod,
+  leaseExpiryBucket,
+  leaseRenewalPeriod,
+  daysBetweenDates,
+  addDaysToDate,
   leaseCoversMonth,
   applyRentIncrease,
   addYearsToDate,
@@ -102,15 +106,75 @@ describe('rent increase schedule (Step 5)', () => {
     expect(addYearsToDate('2024-02-29', 1)).toBe('2025-02-28');
     expect(defaultNextIncreaseDate('2026-12-01')).toBe('2027-12-01');
     // Not yet due
-    expect(applyRentIncrease({ rentPoisha: 350_000, annualIncreasePercent: 5, nextIncreaseDate: '2027-12-01', today: '2026-12-30' }))
-      .toEqual({ applied: 0, rentPoisha: 350_000, nextIncreaseDate: '2027-12-01' });
+    expect(
+      applyRentIncrease({
+        rentPoisha: 350_000,
+        annualIncreasePercent: 5,
+        nextIncreaseDate: '2027-12-01',
+        today: '2026-12-30',
+      }),
+    ).toEqual({ applied: 0, rentPoisha: 350_000, nextIncreaseDate: '2027-12-01' });
     // Due today: 3500 -> 3675
-    expect(applyRentIncrease({ rentPoisha: 350_000, annualIncreasePercent: 5, nextIncreaseDate: '2026-12-30', today: '2026-12-30' }))
-      .toEqual({ applied: 1, rentPoisha: 367_500, nextIncreaseDate: '2027-12-30' });
+    expect(
+      applyRentIncrease({
+        rentPoisha: 350_000,
+        annualIncreasePercent: 5,
+        nextIncreaseDate: '2026-12-30',
+        today: '2026-12-30',
+      }),
+    ).toEqual({ applied: 1, rentPoisha: 367_500, nextIncreaseDate: '2027-12-30' });
     // Two missed years compound: 10000 -> 11000 -> 12100
-    expect(applyRentIncrease({ rentPoisha: 1_000_000, annualIncreasePercent: 10, nextIncreaseDate: '2024-06-01', today: '2026-12-30' }))
-      .toEqual({ applied: 3, rentPoisha: 1_331_000, nextIncreaseDate: '2027-06-01' });
+    expect(
+      applyRentIncrease({
+        rentPoisha: 1_000_000,
+        annualIncreasePercent: 10,
+        nextIncreaseDate: '2024-06-01',
+        today: '2026-12-30',
+      }),
+    ).toEqual({ applied: 3, rentPoisha: 1_331_000, nextIncreaseDate: '2027-06-01' });
     // No schedule
-    expect(applyRentIncrease({ rentPoisha: 100, annualIncreasePercent: 0, nextIncreaseDate: '2020-01-01', today: '2026-12-30' }).applied).toBe(0);
+    expect(
+      applyRentIncrease({
+        rentPoisha: 100,
+        annualIncreasePercent: 0,
+        nextIncreaseDate: '2020-01-01',
+        today: '2026-12-30',
+      }).applied,
+    ).toBe(0);
+  });
+});
+
+describe('rentalProfitTotals (Step 6 owner profit)', () => {
+  it('net = collected - maintenance, collection rate 1dp', async () => {
+    const { rentalProfitTotals } = await import('./rental');
+    const row = rentalProfitTotals({
+      billedPoisha: 700_000, // 7,000
+      collectedPoisha: 350_000,
+      duePoisha: 350_000,
+      maintenancePoisha: 50_000,
+    });
+    expect(row.netPoisha).toBe(300_000);
+    expect(row.collectionRatePercent).toBe(50);
+  });
+
+  it('old-dues collection can exceed 100%; zero billed is safe; negatives clamp', async () => {
+    const { rentalProfitTotals } = await import('./rental');
+    expect(
+      rentalProfitTotals({
+        billedPoisha: 100_000,
+        collectedPoisha: 150_000,
+        duePoisha: 0,
+        maintenancePoisha: 0,
+      }).collectionRatePercent,
+    ).toBe(150);
+    const zero = rentalProfitTotals({
+      billedPoisha: 0,
+      collectedPoisha: -5,
+      duePoisha: -1,
+      maintenancePoisha: 20_000,
+    });
+    expect(zero.collectionRatePercent).toBe(0);
+    expect(zero.collectedPoisha).toBe(0);
+    expect(zero.netPoisha).toBe(-20_000);
   });
 });

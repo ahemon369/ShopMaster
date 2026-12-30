@@ -211,3 +211,39 @@ export function applyRentIncrease(input: {
 export function defaultNextIncreaseDate(startDate: string): string {
   return addYearsToDate(startDate, 1);
 }
+
+export interface RentalProfitTotals {
+  billedPoisha: number;
+  /** Cash actually received in the period (incl. old dues). */
+  collectedPoisha: number;
+  /** Still unpaid on invoices billed (due) in the period. */
+  duePoisha: number;
+  maintenancePoisha: number;
+  /** collected - maintenance (cash-basis owner profit). */
+  netPoisha: number;
+  /** collected / billed * 100, 1dp; can exceed 100 when old dues
+   * are collected in the period. 0 when nothing was billed. */
+  collectionRatePercent: number;
+}
+
+/** Owner/property profit row math (Step 6). All integer poisha. */
+export function rentalProfitTotals(input: {
+  billedPoisha: number;
+  collectedPoisha: number;
+  duePoisha: number;
+  maintenancePoisha: number;
+}): RentalProfitTotals {
+  const billedPoisha = Math.max(0, Math.round(input.billedPoisha));
+  const collectedPoisha = Math.max(0, Math.round(input.collectedPoisha));
+  const duePoisha = Math.max(0, Math.round(input.duePoisha));
+  const maintenancePoisha = Math.max(0, Math.round(input.maintenancePoisha));
+  return {
+    billedPoisha,
+    collectedPoisha,
+    duePoisha,
+    maintenancePoisha,
+    netPoisha: collectedPoisha - maintenancePoisha,
+    collectionRatePercent:
+      billedPoisha > 0 ? Math.round((collectedPoisha / billedPoisha) * 1000) / 10 : 0,
+  };
+}

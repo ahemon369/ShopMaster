@@ -220,7 +220,10 @@ export class CreateRentalLeaseDto {
   @Max(100)
   annualIncreasePercent?: number;
 
-  @ApiPropertyOptional({ example: '2027-12-01', description: 'Defaults to startDate + 1 year when percent > 0' })
+  @ApiPropertyOptional({
+    example: '2027-12-01',
+    description: 'Defaults to startDate + 1 year when percent > 0',
+  })
   @IsOptional()
   @IsString()
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
@@ -288,7 +291,10 @@ export class UpdateRentalLeaseDto {
   @Max(100)
   annualIncreasePercent?: number;
 
-  @ApiPropertyOptional({ example: '2027-12-01', description: 'Defaults to startDate + 1 year when percent > 0' })
+  @ApiPropertyOptional({
+    example: '2027-12-01',
+    description: 'Defaults to startDate + 1 year when percent > 0',
+  })
   @IsOptional()
   @IsString()
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
@@ -361,7 +367,10 @@ export class RenewRentalLeaseDto {
   @Max(100)
   annualIncreasePercent?: number;
 
-  @ApiPropertyOptional({ example: '2027-12-01', description: 'Defaults to startDate + 1 year when percent > 0' })
+  @ApiPropertyOptional({
+    example: '2027-12-01',
+    description: 'Defaults to startDate + 1 year when percent > 0',
+  })
   @IsOptional()
   @IsString()
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
@@ -750,4 +759,25 @@ export class ListRentChequesQueryDto {
   @IsOptional()
   @IsString()
   leaseId?: string;
+}
+
+/** Owner/property profit report period (Step 6). Defaults to the
+ * current Dhaka month when neither bound is sent. */
+export class RentalProfitReportQueryDto {
+  @ApiPropertyOptional({ example: '2026-12-01', description: 'From date YYYY-MM-DD (inclusive)' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  from?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-31', description: 'To date YYYY-MM-DD (inclusive)' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  to?: string;
+
+  @ApiPropertyOptional({ description: 'Only this property (omit = all properties)' })
+  @IsOptional()
+  @IsString()
+  propertyId?: string;
 }

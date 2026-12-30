@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Download,
   ExternalLink,
   FileText,
   MessageCircle,
@@ -38,7 +39,7 @@ const selectClass =
   'flex h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const cardClass = 'rounded-xl border p-3';
 
-type Tab = 'overview' | 'properties' | 'tenants' | 'rent' | 'cheques';
+type Tab = 'overview' | 'properties' | 'tenants' | 'rent' | 'cheques' | 'profit';
 
 function statusClass(status: string): string {
   switch (status) {
@@ -72,6 +73,16 @@ function dhakaPeriod(): string {
 function dhakaToday(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
 }
+function dhakaMonthRange(monthOffset = 0): { from: string; to: string } {
+  const [y, m] = dhakaPeriod().split('-').map(Number);
+  const first = new Date(Date.UTC(y!, m! - 1 + monthOffset, 1));
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0));
+  return { from: first.toISOString().slice(0, 10), to: last.toISOString().slice(0, 10) };
+}
+function dhakaYearRange(): { from: string; to: string } {
+  const year = dhakaToday().slice(0, 4);
+  return { from: `${year}-01-01`, to: `${year}-12-31` };
+}
 function esc(value: string | null | undefined): string {
   return (value ?? '')
     .replaceAll('&', '&amp;')
@@ -88,6 +99,8 @@ export default function RentalPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [period, setPeriod] = useState(dhakaPeriod());
+  const [profitRange, setProfitRange] = useState(() => dhakaMonthRange());
+  const [profitPropertyId, setProfitPropertyId] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [dueOnly, setDueOnly] = useState(false);
   const [search, setSearch] = useState('');
@@ -157,6 +170,16 @@ export default function RentalPage() {
     queryFn: () => api.rentalMaintenance(),
     enabled: ready,
   });
+  const profit = useQuery({
+    queryKey: ['rental-profit', profitRange.from, profitRange.to, profitPropertyId],
+    queryFn: () =>
+      api.rentalProfitReport({
+        from: profitRange.from,
+        to: profitRange.to,
+        ...(profitPropertyId ? { propertyId: profitPropertyId } : {}),
+      }),
+    enabled: ready && tab === 'profit',
+  });
 
   // Business currency (Settings): BDT default, QAR for Qatar re-rent.
   // Display only — amounts are stored as-is, never converted.
@@ -186,6 +209,7 @@ export default function RentalPage() {
       'rent-invoices',
       'rent-cheques',
       'rental-maintenance',
+      'rental-profit',
     ]) {
       queryClient.invalidateQueries({ queryKey: [key] });
     }
@@ -610,6 +634,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
     { id: 'tenants', labelKey: 'rental.tabTenants' },
     { id: 'rent', labelKey: 'rental.tabRent' },
     { id: 'cheques', labelKey: 'rental.tabCheques' },
+    { id: 'profit', labelKey: 'rental.tabProfit' },
   ];
   const vacantUnits = (units.data?.items ?? []).filter((u) => u.status === 'VACANT');
 
@@ -1580,7 +1605,9 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                     const open = cheque.status === 'PENDING' || cheque.status === 'DEPOSITED';
                     const overdue = open && (cheque.dueDate ?? '') < today;
                     const dueSoon =
-                      open && !overdue && (cheque.dueDate ?? '') <= soonDate.toISOString().slice(0, 10);
+                      open &&
+                      !overdue &&
+                      (cheque.dueDate ?? '') <= soonDate.toISOString().slice(0, 10);
                     return (
                       <tr
                         key={cheque.id}
@@ -1687,6 +1714,174 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
               </table>
               {(cheques.data?.items ?? []).length === 0 ? (
                 <p className="p-3 text-sm text-muted-foreground">{t('rental.noCheques')}</p>
+              ) : null}
+            </div>
+          </div>
+        )}
+
+        {tab === 'profit' && (
+          <div className="space-y-4">
+            <div className={cardClass}>
+              <h2 className="text-sm font-semibold">{t('rental.profitTitle')}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">{t('rental.profitHint')}</p>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                <div>
+                  <Label htmlFor="profit-from">{t('rental.profitFrom')}</Label>
+                  <Input
+                    id="profit-from"
+                    type="date"
+                    value={profitRange.from}
+                    onChange={(e) => setProfitRange({ ...profitRange, from: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="profit-to">{t('rental.profitTo')}</Label>
+                  <Input
+                    id="profit-to"
+                    type="date"
+                    value={profitRange.to}
+                    onChange={(e) => setProfitRange({ ...profitRange, to: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="profit-property">{t('rental.properties')}</Label>
+                  <select
+                    id="profit-property"
+                    className={selectClass}
+                    value={profitPropertyId}
+                    onChange={(e) => setProfitPropertyId(e.target.value)}
+                  >
+                    <option value="">{t('rental.profitAllProperties')}</option>
+                    {(properties.data?.items ?? []).map((property) => (
+                      <option key={property.id} value={property.id}>
+                        {property.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex flex-wrap items-end gap-2 lg:col-span-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setProfitRange(dhakaMonthRange())}
+                  >
+                    {t('rental.profitThisMonth')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setProfitRange(dhakaMonthRange(-1))}
+                  >
+                    {t('rental.profitLastMonth')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setProfitRange(dhakaYearRange())}
+                  >
+                    {t('rental.profitThisYear')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      api
+                        .exportRentalProfitCsv({
+                          from: profitRange.from,
+                          to: profitRange.to,
+                          ...(profitPropertyId ? { propertyId: profitPropertyId } : {}),
+                        })
+                        .catch(fail)
+                    }
+                  >
+                    <Download className="mr-1 h-4 w-4" aria-hidden />
+                    {t('rental.profitExportCsv')}
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+              {[
+                [t('rental.profitBilled'), money(profit.data?.totals.billed ?? 0)],
+                [t('rental.profitCollected'), money(profit.data?.totals.collected ?? 0)],
+                [t('rental.profitDue'), money(profit.data?.totals.due ?? 0)],
+                [t('rental.profitMaintenance'), money(profit.data?.totals.maintenance ?? 0)],
+                [t('rental.profitNet'), money(profit.data?.totals.net ?? 0)],
+              ].map(([label, value]) => (
+                <div key={label} className={cardClass}>
+                  <p className="text-xs text-muted-foreground">{label}</p>
+                  <p className="text-lg font-semibold">{value}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border">
+              <table className="w-full min-w-[760px] text-sm">
+                <thead>
+                  <tr className="border-b bg-muted/50 text-left">
+                    <th className="p-2">
+                      {t('rental.properties')} / {t('rental.unit')}
+                    </th>
+                    <th className="p-2 text-right">{t('rental.profitBilled')}</th>
+                    <th className="p-2 text-right">{t('rental.profitCollected')}</th>
+                    <th className="p-2 text-right">{t('rental.profitDue')}</th>
+                    <th className="p-2 text-right">{t('rental.profitMaintenance')}</th>
+                    <th className="p-2 text-right">{t('rental.profitNet')}</th>
+                    <th className="p-2 text-right">{t('rental.profitCollectionRate')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(profit.data?.properties ?? []).flatMap((property) => [
+                    ...property.units.map((unit) => (
+                      <tr key={unit.unitId} className="border-b">
+                        <td className="p-2">
+                          {property.propertyName} · {unit.unitName}
+                          <span className="ml-2 text-xs text-muted-foreground">
+                            {t(
+                              `rental.status${unit.status.charAt(0)}${unit.status.slice(1).toLowerCase()}` as I18nKey,
+                            )}
+                          </span>
+                        </td>
+                        <td className="p-2 text-right">{money(unit.billed)}</td>
+                        <td className="p-2 text-right">{money(unit.collected)}</td>
+                        <td className="p-2 text-right">{money(unit.due)}</td>
+                        <td className="p-2 text-right">{money(unit.maintenance)}</td>
+                        <td className="p-2 text-right font-medium">{money(unit.net)}</td>
+                        <td className="p-2 text-right">{unit.collectionRatePercent}%</td>
+                      </tr>
+                    )),
+                    <tr
+                      key={`${property.propertyId}-total`}
+                      className="border-b bg-muted/30 font-semibold"
+                    >
+                      <td className="p-2">
+                        {property.propertyName} · {t('rental.profitPropertyTotal')}
+                      </td>
+                      <td className="p-2 text-right">{money(property.billed)}</td>
+                      <td className="p-2 text-right">{money(property.collected)}</td>
+                      <td className="p-2 text-right">{money(property.due)}</td>
+                      <td className="p-2 text-right">{money(property.maintenance)}</td>
+                      <td className="p-2 text-right">{money(property.net)}</td>
+                      <td className="p-2 text-right">{property.collectionRatePercent}%</td>
+                    </tr>,
+                  ])}
+                  <tr className="bg-muted/60 font-bold">
+                    <td className="p-2">{t('rental.profitGrandTotal')}</td>
+                    <td className="p-2 text-right">{money(profit.data?.totals.billed ?? 0)}</td>
+                    <td className="p-2 text-right">{money(profit.data?.totals.collected ?? 0)}</td>
+                    <td className="p-2 text-right">{money(profit.data?.totals.due ?? 0)}</td>
+                    <td className="p-2 text-right">
+                      {money(profit.data?.totals.maintenance ?? 0)}
+                    </td>
+                    <td className="p-2 text-right">{money(profit.data?.totals.net ?? 0)}</td>
+                    <td className="p-2 text-right">
+                      {profit.data?.totals.collectionRatePercent ?? 0}%
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+              {profit.data && profit.data.properties.length === 0 ? (
+                <p className="p-3 text-sm text-muted-foreground">{t('rental.profitNoData')}</p>
               ) : null}
             </div>
           </div>

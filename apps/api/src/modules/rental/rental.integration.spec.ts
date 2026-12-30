@@ -853,7 +853,9 @@ describeLocal('Home Rent plan (integration)', () => {
     // Notification created once; second summary does not re-apply.
     await http().get('/api/v1/rental/summary').set(auth(tokenA)).expect(200);
     const leases2 = await http().get('/api/v1/rental/leases').set(auth(tokenA)).expect(200);
-    expect(Number(leases2.body.items.find((l: { id: string }) => l.id === lease.body.id).monthlyRent)).toBe(11000);
+    expect(
+      Number(leases2.body.items.find((l: { id: string }) => l.id === lease.body.id).monthlyRent),
+    ).toBe(11000);
     const { prisma } = await import('@shopmaster/db');
     const notes = await prisma.notification.findMany({
       where: { tenantId: tenantIds[0], type: 'RENT_INCREASE', entityId: lease.body.id },
@@ -883,5 +885,126 @@ describeLocal('Home Rent plan (integration)', () => {
       .expect(200);
     expect(patched.body.annualIncreasePercent).toBe(5);
     expect(patched.body.nextIncreaseDate).toBe(expectedNext);
+  });
+  it('owner profit report: per property/unit billed/collected/due/maintenance/net + CSV', async () => {
+    const property = await http()
+      .post('/api/v1/rental/properties')
+      .set(auth(tokenA))
+      .send({ name: `Profit House ${stamp}` })
+      .expect(201);
+    const mkUnitLease = async (name: string, rent: number, phone: string) => {
+      const unit = await http()
+        .post('/api/v1/rental/units')
+        .set(auth(tokenA))
+        .send({ propertyId: property.body.id, name, monthlyRent: rent })
+        .expect(201);
+      const tenant = await http()
+        .post('/api/v1/rental/tenants')
+        .set(auth(tokenA))
+        .send({ name: `Profit Tenant ${name}`, phone })
+        .expect(201);
+      const lease = await http()
+        .post('/api/v1/rental/leases')
+        .set(auth(tokenA))
+        .send({
+          unitId: unit.body.id,
+          rentalTenantId: tenant.body.id,
+          startDate: dhakaToday,
+          monthlyRent: rent,
+          dueDay: 1,
+        })
+        .expect(201);
+      return {
+        unitId: unit.body.id as string,
+        invoiceId: lease.body.currentMonthInvoice.id as string,
+      };
+    };
+    const first = await mkUnitLease('P-1', 10000, '01711111111');
+    const second = await mkUnitLease('P-2', 5000, '01722222222');
+    await http()
+      .post(`/api/v1/rental/invoices/${first.invoiceId}/payments`)
+      .set(auth(tokenA))
+      .send({ amount: 10000, method: 'CASH' })
+      .expect(201);
+    await http()
+      .post(`/api/v1/rental/invoices/${second.invoiceId}/payments`)
+      .set(auth(tokenA))
+      .send({ amount: 2000, method: 'CASH' })
+      .expect(201);
+    // Unit maintenance 500 + property-level maintenance 1000.
+    await http()
+      .post('/api/v1/rental/maintenance')
+      .set(auth(tokenA))
+      .send({
+        propertyId: property.body.id,
+        unitId: first.unitId,
+        title: 'Tap repair',
+        amount: 500,
+        expenseDate: dhakaToday,
+      })
+      .expect(201);
+    await http()
+      .post('/api/v1/rental/maintenance')
+      .set(auth(tokenA))
+      .send({
+        propertyId: property.body.id,
+        title: 'Gate repair',
+        amount: 1000,
+        expenseDate: dhakaToday,
+      })
+      .expect(201);
+
+    const [y, m] = period.split('-').map(Number);
+    const from = `${period}-01`;
+    const to = new Date(Date.UTC(y!, m!, 0)).toISOString().slice(0, 10);
+    const report = await http()
+      .get(`/api/v1/rental/profit-report?from=${from}&to=${to}&propertyId=${property.body.id}`)
+      .set(auth(tokenA))
+      .expect(200);
+    expect(report.body.from).toBe(from);
+    expect(report.body.to).toBe(to);
+    expect(report.body.properties).toHaveLength(1);
+    const row = report.body.properties[0];
+    expect(Number(row.billed)).toBe(15000);
+    expect(Number(row.collected)).toBe(12000);
+    expect(Number(row.due)).toBe(3000);
+    expect(Number(row.maintenance)).toBe(1500);
+    expect(Number(row.net)).toBe(10500);
+    expect(row.collectionRatePercent).toBe(80);
+    expect(Number(report.body.totals.net)).toBe(10500);
+    const unit1 = row.units.find((u: { unitId: string }) => u.unitId === first.unitId);
+    expect(Number(unit1.billed)).toBe(10000);
+    expect(Number(unit1.collected)).toBe(10000);
+    expect(Number(unit1.due)).toBe(0);
+    expect(Number(unit1.maintenance)).toBe(500);
+    expect(Number(unit1.net)).toBe(9500);
+    const unit2 = row.units.find((u: { unitId: string }) => u.unitId === second.unitId);
+    expect(Number(unit2.due)).toBe(3000);
+    expect(Number(unit2.net)).toBe(2000);
+
+    const csv = await http()
+      .get(
+        `/api/v1/rental/profit-report/export.csv?from=${from}&to=${to}&propertyId=${property.body.id}`,
+      )
+      .set(auth(tokenA))
+      .expect(200);
+    expect(csv.headers['content-type']).toContain('text/csv');
+    expect(csv.text).toContain('Net profit');
+    expect(csv.text).toContain(`Profit House ${stamp}`);
+    expect(csv.text).toContain('10500.00');
+
+    // Invalid range + cross-tenant property filter.
+    await http()
+      .get(`/api/v1/rental/profit-report?from=${to}&to=${from}`)
+      .set(auth(tokenA))
+      .expect(400);
+    await http()
+      .get(`/api/v1/rental/profit-report?propertyId=${property.body.id}`)
+      .set(auth(tokenB))
+      .expect(404);
+    const reportB = await http().get('/api/v1/rental/profit-report').set(auth(tokenB)).expect(200);
+    expect(reportB.body.properties.map((p: { propertyId: string }) => p.propertyId)).not.toContain(
+      property.body.id,
+    );
   });
 });
