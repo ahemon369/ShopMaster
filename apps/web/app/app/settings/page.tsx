@@ -266,7 +266,7 @@ export default function SettingsPage() {
 
   return (
     <AppShell>
-      <section className="rounded-lg border bg-card p-5">
+      <section className="mx-auto w-full max-w-5xl rounded-lg border bg-card p-5">
         <h1 className="text-lg font-semibold">{t('settings.title')}</h1>
         <p className="mt-1 text-sm text-muted-foreground">{t('settings.subtitle')}</p>
 
@@ -880,13 +880,19 @@ export default function SettingsPage() {
                 {t('settings.saved')}
               </p>
             )}
-            <Button type="submit" disabled={save.isPending}>
-              {save.isPending ? t('settings.saving') : t('settings.save')}
-            </Button>
+            <div className="sticky bottom-0 z-10 -mx-5 flex items-center justify-end gap-3 border-t bg-card/95 px-5 py-3 backdrop-blur">
+              <Button type="submit" disabled={save.isPending}>
+                {save.isPending ? t('settings.saving') : t('settings.save')}
+              </Button>
+            </div>
           </form>
         )}
       </section>
-      {form && !isHomeRent ? <CouponsSettings /> : null}
+      {form && !isHomeRent ? (
+        <div className="mx-auto w-full max-w-5xl">
+          <CouponsSettings />
+        </div>
+      ) : null}
     </AppShell>
   );
 }

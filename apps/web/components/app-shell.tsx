@@ -72,7 +72,7 @@ import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
 const selectClass =
-  'flex h-10 w-full min-w-0 max-w-[7.5rem] truncate rounded-md border border-input bg-background px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-[12rem] lg:max-w-none';
+  'h-9 w-auto min-w-0 max-w-[8.5rem] shrink truncate rounded-md border border-input bg-background px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-[11rem] xl:max-w-[14rem]';
 
 type NavItem = {
   href: string;
@@ -466,7 +466,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const sidebar = (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-16 items-center gap-3 border-b px-4">
+      <div className="flex min-h-14 items-center gap-3 border-b px-4 py-2">
         {tenant.logoUrl ? (
           <img src={tenant.logoUrl} alt="" className="h-9 w-9 shrink-0 rounded-lg object-contain" />
         ) : (
@@ -476,7 +476,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
         {!collapsed && (
           <div className="min-w-0 leading-tight">
-            <p className="truncate font-semibold">{tenant.name}</p>
+            <p className="line-clamp-2 break-words font-semibold leading-snug">{tenant.name}</p>
             <p className="truncate text-xs text-muted-foreground">
               {tenant.businessType?.name ?? tenant.shopType}
             </p>
@@ -492,7 +492,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </button>
       </div>
 
-      <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-3 pb-6 [scrollbar-gutter:stable]" aria-label="Main">
+      <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-3 pb-6 [scrollbar-color:hsl(var(--border))_transparent] [scrollbar-gutter:stable] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border [&::-webkit-scrollbar-track]:bg-transparent" aria-label="Main">
         {NAV.filter((item) => {
           const isHomeRent =
             features.data?.businessType?.code === 'HOME_RENT' ||
@@ -500,9 +500,13 @@ export function AppShell({ children }: { children: ReactNode }) {
           if (isHomeRent) return Boolean(item.rental || item.common);
           if (item.rental) return Boolean(features.data?.features.homeRent);
           return !item.feature || features.data?.features[item.feature];
-        }).map((item) => {
+        }).map((item, _idx, items) => {
+          const matches = items.filter((i) =>
+            i.href === '/app' ? pathname === '/app' : pathname.startsWith(i.href),
+          );
           const active =
-            item.href === '/app' ? pathname === '/app' : pathname.startsWith(item.href);
+            matches.length > 0 &&
+            item.href === matches.reduce((a, b) => (b.href.length > a.href.length ? b : a)).href;
           const Icon = item.icon;
           return (
             <Link
@@ -587,8 +591,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       )}
 
       <div className={collapsed ? 'lg:pl-[4.5rem]' : 'lg:pl-64'}>
-        <header className="sticky top-0 z-30 border-b bg-background/85 backdrop-blur">
-          <div className="flex min-h-16 flex-wrap items-center gap-2 px-4 py-2 sm:px-6">
+        <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur">
+          <div className="flex h-14 flex-nowrap items-center gap-1.5 px-3 sm:gap-2 sm:px-6">
             <button
               type="button"
               aria-label="Open menu"
@@ -597,12 +601,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <Menu className="h-5 w-5" aria-hidden />
             </button>
-            <div className="min-w-0 max-w-[7rem] shrink leading-tight sm:max-w-[9rem] lg:hidden">
+            <div className="hidden min-w-0 max-w-[7rem] shrink leading-tight min-[420px]:block sm:max-w-[9rem] lg:hidden">
               <p className="truncate font-semibold">{tenant.name}</p>
               <p className="truncate text-xs text-muted-foreground">{roleLabel}</p>
             </div>
 
-            <div className="ml-auto flex flex-wrap items-center gap-2">
+            <div className="ml-auto flex min-w-0 flex-nowrap items-center gap-1.5 sm:gap-2">
               <label className="sr-only" htmlFor="business-switcher">
                 Switch business
               </label>
@@ -918,8 +922,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             );
           })()}
           {!cachedSession && !user.emailVerified && (
-            <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40">
-              <p className="text-sm">
+            <section className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 dark:border-amber-900 dark:bg-amber-950/40">
+              <p className="min-w-0 flex-1 break-words text-sm leading-relaxed">
                 <span className="font-medium">Verify your email.</span> We sent a link to{' '}
                 {user.email}. Verification keeps account recovery secure.
               </p>

@@ -315,7 +315,7 @@ export default function ContractGeneratorPage() {
             {slider('Row Spacing', rowSpacing, 4, 40, 1, setRowSpacing)}
             {slider('Preview Scale', scale, 0.5, 1.2, 0.05, setScale)}
           </fieldset>
-          <div className="flex flex-wrap gap-2 pb-4">
+          <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap gap-2 border-t bg-background/95 px-1 py-3 backdrop-blur">
             <Button style={{ background: '#14213d' }} onClick={downloadPdf}>{t('contractGen.printPdf')}</Button>
             <Button style={{ background: '#0a9b3c' }} onClick={downloadPng}>{t('contractGen.downloadPng')}</Button>
             <Button style={{ background: '#c8102e' }} onClick={() => window.print()}>{t('contractGen.print')}</Button>
@@ -384,9 +384,9 @@ export default function ContractGeneratorPage() {
                 <div style={{ fontWeight: 400, marginTop: 4 }}>{f.tenant}</div>
               </div>
             </div>
-            <div style={{ marginTop: 26, background: '#14213d', color: '#fff', borderRadius: 999, padding: '16px 28px', display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15, fontWeight: 600 }}>
+            <div style={{ marginTop: 26, background: '#14213d', color: '#fff', borderRadius: 999, padding: '16px 28px', display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'space-between', gap: 16, fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden' }}>
               <span>☎ {f.footerPhone}</span>
-              <span style={{ textAlign: 'center' }}>{f.footerCr}<br />Doha - Qatar</span>
+              <span style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>{f.footerCr} · Doha - Qatar</span>
               <span>✉ {f.footerEmail}</span>
             </div>
           </div>

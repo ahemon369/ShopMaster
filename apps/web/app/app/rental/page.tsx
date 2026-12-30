@@ -1663,7 +1663,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
               </div>
               <div className={cardClass}>
                 <p className="text-xs text-muted-foreground">{t('rental.chequeDueSoon')}</p>
-                <p className="text-lg font-semibold text-amber-600">
+                <p className={`text-lg font-semibold ${Number(cheques.data?.summary.dueSoonAmount ?? 0) > 0 ? 'text-amber-600' : 'text-foreground'}`}>
                   {money(cheques.data?.summary.dueSoonAmount ?? '0')}{' '}
                   <span className="text-sm">({cheques.data?.summary.dueSoonCount ?? 0})</span>
                 </p>
@@ -1676,7 +1676,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
               </div>
               <div className={cardClass}>
                 <p className="text-xs text-muted-foreground">{t('rental.chequeBounced')}</p>
-                <p className="text-lg font-semibold text-red-600">
+                <p className={`text-lg font-semibold ${Number(cheques.data?.summary.bouncedAmount ?? 0) > 0 ? 'text-red-600' : 'text-foreground'}`}>
                   {money(cheques.data?.summary.bouncedAmount ?? '0')}{' '}
                   <span className="text-sm">({cheques.data?.summary.bouncedCount ?? 0})</span>
                 </p>
