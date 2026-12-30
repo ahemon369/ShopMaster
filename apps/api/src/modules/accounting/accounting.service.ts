@@ -1121,6 +1121,15 @@ export class AccountingService {
         group: { select: { id: true, name: true } },
       },
     });
+    const rentDue = await db.rentInvoice.findMany({
+      where: { deletedAt: null, status: { in: ['UNPAID', 'PARTIAL'] }, dueAmount: { gt: 0 } },
+      orderBy: { dueDate: 'asc' },
+      select: {
+        id: true, number: true, dueDate: true, dueAmount: true,
+        lease: { select: { rentalTenant: { select: { name: true, phone: true } },
+          unit: { select: { name: true, property: { select: { name: true } } } } } },
+      },
+    });
     const dueSales = await db.sale.findMany({
       where: {
         customerId: { in: customers.map((c) => c.id) },
@@ -1159,6 +1168,25 @@ export class AccountingService {
         bucket: bucket.bucket,
       };
     });
+    for (const inv of rentDue) {
+      const balance = poishaOf(inv.dueAmount);
+      total += balance;
+      const ageDays = Math.max(0, dhakaAgeDays(inv.dueDate));
+      const bucket = buckets[agingBucketIndex(ageDays)]!;
+      bucket.amountPoisha += balance;
+      bucket.count += 1;
+      items.push({
+        customerId: inv.id,
+        name: `${inv.lease.rentalTenant.name} (${inv.number} · ${inv.lease.unit.property.name} ${inv.lease.unit.name})`,
+        phone: inv.lease.rentalTenant.phone,
+        group: null,
+        dueAmount: dec(balance),
+        creditLimit: dec(0),
+        oldestDueAt: inv.dueDate.toISOString(),
+        ageDays,
+        bucket: bucket.bucket,
+      } as (typeof items)[number]);
+    }
     return {
       totalReceivable: dec(total),
       customerCount: items.length,
@@ -1463,6 +1491,7 @@ export class AccountingService {
       warehouseStocks,
       giftCardAgg,
       walletAgg,
+      rentReceivableAgg,
     ] = await Promise.all([
       this.cashEntries(user, { kind: 'all' }, null, null),
       db.bankAccount.aggregate({
@@ -1516,6 +1545,11 @@ export class AccountingService {
         _sum: { walletBalance: true },
         _count: { _all: true },
       }),
+      db.rentInvoice.aggregate({
+        where: { deletedAt: null, status: { in: ['UNPAID', 'PARTIAL'] } },
+        _sum: { dueAmount: true },
+        _count: { _all: true },
+      }),
     ]);
     const cashNet = cashEntries.reduce(
       (s, e) => s + (e.direction === 'IN' ? e.amountPoisha : -e.amountPoisha),
@@ -1523,7 +1557,8 @@ export class AccountingService {
     );
     const cashBalance = poishaOf(settings.cashOpeningBalance ?? 0) + cashNet;
     const bankBalance = poishaOf(bankAgg._sum.currentBalance);
-    const receivables = poishaOf(receivableAgg._sum.currentBalance);
+    const rentReceivables = poishaOf(rentReceivableAgg._sum.dueAmount);
+    const receivables = poishaOf(receivableAgg._sum.currentBalance) + rentReceivables;
     const payables = poishaOf(payableAgg._sum.currentBalance);
     const supplierAdvance = -poishaOf(advanceAgg._sum.currentBalance);
     const stockCost = (rows: Row[]): number =>
@@ -1553,6 +1588,8 @@ export class AccountingService {
       bankAccountCount: bankAgg._count._all,
       receivables: dec(receivables),
       receivableCustomerCount: receivableAgg._count._all,
+      rentReceivables: dec(rentReceivables),
+      rentReceivableCount: rentReceivableAgg._count._all,
       payables: dec(payables),
       payableSupplierCount: payableAgg._count._all,
       supplierAdvance: dec(supplierAdvance),

@@ -465,7 +465,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     .toUpperCase();
 
   const sidebar = (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-16 items-center gap-3 border-b px-4">
         {tenant.logoUrl ? (
           <img src={tenant.logoUrl} alt="" className="h-9 w-9 shrink-0 rounded-lg object-contain" />
@@ -492,7 +492,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </button>
       </div>
 
-      <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Main">
+      <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain p-3 pb-6 [scrollbar-gutter:stable]" aria-label="Main">
         {NAV.filter((item) => {
           const isHomeRent =
             features.data?.businessType?.code === 'HOME_RENT' ||

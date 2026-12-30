@@ -1669,7 +1669,7 @@ export const DICTIONARY = {
     'settings.currencyBdt': 'BDT — Bangladeshi Taka (৳)',
     'settings.currencyQar': 'QAR — Qatari Riyal',
     'settings.currencyHint':
-      'QAR shows in Home Rent and this label only; shop/POS pages keep ৳. Amounts are not converted.',
+      'QAR shows across Home Rent, dashboard, accounting, day closing, reports and employees. Amounts are not converted.',
     'settings.crNo': 'CR no. (Qatar company)',
     'settings.crNoHint': 'Shown on the tenancy contract. Company phone/email above are used too.',
     'settings.specializedModules': 'Specialized modules',
@@ -4102,7 +4102,7 @@ export const DICTIONARY = {
     'settings.currencyBdt': 'BDT — বাংলাদেশি টাকা (৳)',
     'settings.currencyQar': 'QAR — কাতারি রিয়াল',
     'settings.currencyHint':
-      'QAR শুধু Home Rent ও এই লেবেলে দেখায়; দোকান/POS পেজে ৳-ই থাকবে। টাকার অঙ্ক বদলায় না।',
+      'QAR Home Rent, ড্যাশবোর্ড, হিসাব, ডে ক্লোজিং, রিপোর্ট ও কর্মচারী পেজে দেখায়। অঙ্ক বদলায় না।',
     'settings.crNo': 'CR নং (কাতার কোম্পানি)',
     'settings.crNoHint': 'চুক্তিপত্রে দেখায়। উপরের কোম্পানির ফোন/ইমেইলও ব্যবহার হয়।',
     'settings.specializedModules': 'বিশেষ মডিউল',

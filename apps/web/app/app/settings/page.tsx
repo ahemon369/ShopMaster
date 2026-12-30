@@ -405,11 +405,15 @@ export default function SettingsPage() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="timezone">{t('settings.timezone')}</Label>
-                <Input
+                <select
                   id="timezone"
-                  value={form.timezone}
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                  value={form.timezone === 'Asia/Qatar' ? 'Asia/Qatar' : 'Asia/Dhaka'}
                   onChange={(e) => update('timezone', e.target.value)}
-                />
+                >
+                  <option value="Asia/Dhaka">Asia/Dhaka (Bangladesh)</option>
+                  <option value="Asia/Qatar">Asia/Qatar (Qatar)</option>
+                </select>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="receiptFooter">{t('settings.receiptFooter')}</Label>

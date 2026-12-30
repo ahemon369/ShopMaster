@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Banknote, Printer } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { AppShell } from '@/components/app-shell';
-import { taka } from '@/components/receipt';
+import { useBusiness } from '@/lib/use-business';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -16,18 +16,15 @@ import { useSessionStore } from '@/stores/session';
 const selectClass =
   'flex h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-function todayDhaka(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
-}
-
 const num = (v: string | undefined) => Number(v ?? 0);
 
 export default function DayClosingPage() {
+  const { money: taka, today: businessToday } = useBusiness();
   const ready = useProtected();
   const { t } = useLang();
   const queryClient = useQueryClient();
   const shellBranchId = useSessionStore((s) => s.branchId);
-  const [date, setDate] = useState(todayDhaka());
+  const [date, setDate] = useState(() => businessToday());
   const [branchId, setBranchId] = useState<string>('');
   const [opening, setOpening] = useState('');
   const [counted, setCounted] = useState('');
@@ -219,7 +216,7 @@ export default function DayClosingPage() {
               id="dc-date"
               type="date"
               value={date}
-              max={todayDhaka()}
+              max={businessToday()}
               onChange={(e) => setDate(e.target.value)}
             />
           </div>

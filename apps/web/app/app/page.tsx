@@ -1,6 +1,5 @@
 'use client';
 
-import { formatBDT } from '@shopmaster/shared';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -26,6 +25,7 @@ import { api, type DashboardParams, type DashboardPreset } from '@/lib/api';
 import { useLang, type I18nKey } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
+import { useBusiness } from '@/lib/use-business';
 
 /**
  * Phase 6 dashboard. Every widget reads live aggregates from
@@ -52,19 +52,6 @@ const METHOD_LABELS: Record<string, string> = {
 };
 const METHOD_COLORS = ['#059669', '#e2136e', '#f97316', '#8b5cf6', '#2563eb', '#0891b2', '#ca8a04'];
 
-/** Taka string ("1234.50") -> "৳1,234.50" with lakh grouping. */
-function formatTaka(value: string): string {
-  const amount = Number(value);
-  const sign = amount < 0 ? '-' : '';
-  return `${sign}৳${Math.abs(amount).toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
-
-function dhakaToday(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
-}
 
 function Skeleton({ rows = 3 }: { rows?: number }) {
   return (
@@ -188,12 +175,13 @@ function KpiCard({
 
 export default function DashboardPage() {
   const ready = useProtected();
+  const { money: formatTaka, currency, timezone, isHomeRent, today: businessToday } = useBusiness();
   const { t } = useLang();
   const branchId = useSessionStore((s) => s.branchId);
   const tenantId = useSessionStore((s) => s.tenantId);
   const [preset, setPreset] = useState<DashboardPreset>('today');
-  const [customFrom, setCustomFrom] = useState(dhakaToday());
-  const [customTo, setCustomTo] = useState(dhakaToday());
+  const [customFrom, setCustomFrom] = useState(() => businessToday());
+  const [customTo, setCustomTo] = useState(() => businessToday());
   const customValid =
     preset !== 'custom' || (customFrom <= customTo && Boolean(customFrom && customTo));
 
@@ -272,6 +260,11 @@ export default function DashboardPage() {
     enabled: ready,
   });
 
+  const rental = useQuery({
+    queryKey: ['dashboard', 'rental-summary', tenantId],
+    queryFn: () => api.rentalSummary(),
+    enabled: ready && isHomeRent,
+  });
   const m = summary.data?.metrics;
   const d = summary.data?.deltas;
   const branchName = branchId
@@ -300,6 +293,47 @@ export default function DashboardPage() {
 
   const topMaxQty = Math.max(0, ...(topProducts.data?.items ?? []).map((i) => i.quantitySold));
 
+  if (isHomeRent) {
+    const r = rental.data;
+    const cards: { label: string; value: string; sub?: string }[] = [
+      { label: t('rental.monthBilled'), value: formatTaka(r?.monthBilled ?? '0'), sub: r?.period },
+      { label: t('rental.collectedMonth'), value: formatTaka(r?.collectedThisMonth ?? '0') },
+      { label: t('rental.totalDue'), value: formatTaka(r?.totalDue ?? '0'), sub: `${r?.dueInvoices ?? 0} invoice(s)` },
+      { label: t('rental.occupancy'), value: `${r?.occupancyPercent ?? 0}%`, sub: `${r?.occupiedUnits ?? 0}/${r?.units ?? 0} ${t('rental.units')}` },
+      { label: t('rental.vacant'), value: String(r?.vacantUnits ?? 0) },
+      { label: t('rental.activeLeases'), value: String(r?.activeLeases ?? 0) },
+      { label: t('rental.maintenanceMonth'), value: formatTaka(r?.maintenanceThisMonth ?? '0') },
+      { label: t('rental.properties'), value: String(r?.properties ?? 0) },
+    ];
+    return (
+      <AppShell>
+        <h1 className="text-2xl font-semibold tracking-tight">{t('rental.title')}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {me.data?.tenant.name ?? ''} · {currency} · {timezone}
+        </p>
+        {rental.isError ? (
+          <p className="mt-4 text-sm text-destructive">{rental.error.message}</p>
+        ) : (
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {cards.map((c) => (
+              <section key={c.label} className="rounded-2xl border bg-card p-5 shadow-sm">
+                <p className="text-sm text-muted-foreground">{c.label}</p>
+                <p className="mt-2 text-2xl font-bold tracking-tight">
+                  {rental.isLoading ? '…' : c.value}
+                </p>
+                {c.sub ? <p className="mt-1 text-xs text-muted-foreground">{c.sub}</p> : null}
+              </section>
+            ))}
+          </div>
+        )}
+        <div className="mt-6 flex gap-2">
+          <Button asChild><Link href="/app/rental">{t('rental.tabRent')}</Link></Button>
+          <Button asChild variant="outline"><Link href="/app/rental/contract-generator">Contract Generator</Link></Button>
+        </div>
+      </AppShell>
+    );
+  }
+
   return (
     <AppShell>
       <div className="mb-4">
@@ -310,7 +344,7 @@ export default function DashboardPage() {
           <h1 className="text-2xl font-semibold tracking-tight">{t('dash.title')}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {me.data?.tenant.name ?? 'Your shop'} · {branchName}
-            {rangeLabel ? ` · ${rangeLabel} (Asia/Dhaka)` : ''}
+            {rangeLabel ? ` · ${rangeLabel} (${timezone})` : ''}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -659,7 +693,7 @@ export default function DashboardPage() {
           title={t('dash.insights')}
           subtitle={
             insights.data
-              ? `${formatBDT(insights.data.summary.deadStockValuePoisha)} · ${insights.data.summary.reorderCount} ${t('dash.toReorder')}`
+              ? `${formatTaka(String(insights.data.summary.deadStockValuePoisha / 100))} · ${insights.data.summary.reorderCount} ${t('dash.toReorder')}`
               : undefined
           }
           query={insights}
@@ -709,7 +743,7 @@ export default function DashboardPage() {
                   </span>
                 </span>
                 <span className="rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-700 dark:bg-red-950 dark:text-red-300">
-                  {formatBDT(item.deadValuePoisha)}
+                  {formatTaka(String(item.deadValuePoisha / 100))}
                 </span>
               </li>
             ))}

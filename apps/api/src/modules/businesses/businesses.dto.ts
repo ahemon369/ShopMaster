@@ -148,10 +148,9 @@ export class BusinessSettingsDto {
   @MaxLength(60)
   crNo?: string;
 
-  @ApiPropertyOptional({ example: 'Asia/Dhaka' })
+  @ApiPropertyOptional({ example: 'Asia/Dhaka', enum: ['Asia/Dhaka', 'Asia/Qatar'] })
   @IsOptional()
-  @IsString()
-  @MaxLength(64)
+  @IsIn(['Asia/Dhaka', 'Asia/Qatar'])
   timezone?: string;
 
   @ApiPropertyOptional({ example: 'INV', description: 'Invoice number prefix' })

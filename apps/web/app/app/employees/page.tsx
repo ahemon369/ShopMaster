@@ -5,7 +5,7 @@ import { Briefcase } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { AppShell } from '@/components/app-shell';
 import { PayslipModal } from '@/components/payslip';
-import { taka } from '@/components/receipt';
+import { useBusiness } from '@/lib/use-business';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -18,10 +18,6 @@ const selectClass =
   'flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const STATUSES = ['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'LEAVE'] as const;
 const METHODS = ['CASH', 'BANK', 'BKASH', 'NAGAD'] as const;
-
-function todayDhaka(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
-}
 
 type Tab = 'employees' | 'attendance' | 'payroll' | 'commission' | 'activity';
 const TABS: { id: Tab; labelKey: string }[] = [
@@ -45,10 +41,11 @@ function SectionError({ message, retry }: { message: string; retry: () => void }
 }
 
 export default function EmployeesPage() {
+  const { money: taka, timezone, today: businessToday } = useBusiness();
   const { t } = useLang();
   const ready = useProtected();
   const queryClient = useQueryClient();
-  const today = todayDhaka();
+  const today = businessToday();
   const [tab, setTab] = useState<Tab>('employees');
   const [showPayslip, setShowPayslip] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -798,10 +795,10 @@ export default function EmployeesPage() {
                         <span className="block text-xs text-muted-foreground">
                           {item.employee?.designation ?? ''}
                           {item.checkInAt
-                            ? ` · ${t('employees.inPrefix')} ${formatDhakaTime(item.checkInAt)}`
+                            ? ` · ${t('employees.inPrefix')} ${formatDhakaTime(item.checkInAt, timezone)}`
                             : ''}
                           {item.checkOutAt
-                            ? ` · ${t('employees.outPrefix')} ${formatDhakaTime(item.checkOutAt)}`
+                            ? ` · ${t('employees.outPrefix')} ${formatDhakaTime(item.checkOutAt, timezone)}`
                             : ''}
                           {item.status === null ? ` · ${t('employees.notMarkedYet')}` : ''}
                         </span>
@@ -1446,7 +1443,7 @@ export default function EmployeesPage() {
                       </span>
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {formatDhakaDateTime(a.createdAt)}
+                      {formatDhakaDateTime(a.createdAt, timezone)}
                     </span>
                   </li>
                 ))}

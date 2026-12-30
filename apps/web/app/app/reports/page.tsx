@@ -11,6 +11,7 @@ import { formatMoney } from '@/lib/billing-format';
 import { useLang } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
+import { useBusiness } from '@/lib/use-business';
 
 const REPORTS = [
   { value: 'sales', labelKey: 'reports.salesReport' },
@@ -109,12 +110,12 @@ const PERCENT_KEYS = new Set([
 
 const TEXT_KEYS = new Set(['period', 'date', 'invoiceNo', 'phone', 'item', 'type']);
 
-function formatReportValue(key: string, value: unknown): string {
+function formatReportValue(key: string, value: unknown, currency = 'BDT'): string {
   if (value === null || value === undefined || value === '') return '—';
   if (TEXT_KEYS.has(key)) return String(value);
   const num = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(num) || typeof value === 'boolean') return String(value);
-  if (MONEY_KEYS.has(key)) return formatMoney(num);
+  if (MONEY_KEYS.has(key)) return formatMoney(num, currency);
   if (PERCENT_KEYS.has(key)) return `${num.toLocaleString('en-IN', { maximumFractionDigits: 2 })}%`;
   return num.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 }
@@ -130,10 +131,17 @@ const labelize = (key: string) =>
     .replace(/^./, (c) => c.toUpperCase())
     .trim();
 // Web shows ৳; API column labels keep (Tk) for CSV/PDF (Helvetica has no ৳).
-const displayColumnLabel = (label: string) => label.replace(/\(Tk\)/g, '(৳)');
+const displayColumnLabel = (label: string, currency = 'BDT') =>
+  label.replace(/\(Tk\)/g, currency === 'QAR' ? '(QAR)' : '(৳)');
 
 export default function ReportsPage() {
   const { t, lang } = useLang();
+  const { currency, timezone, isHomeRent, money } = useBusiness();
+  const rental = useQuery({
+    queryKey: ['reports', 'rental-summary'],
+    queryFn: () => api.rentalSummary(),
+    enabled: isHomeRent,
+  });
   const ready = useProtected();
   const branchId = useSessionStore((s) => s.branchId);
   const [report, setReport] = useState<string>('sales');
@@ -213,6 +221,17 @@ export default function ReportsPage() {
           </div>
         </div>
 
+        {isHomeRent && rental.data ? (
+          <section className="rounded-xl border bg-card p-4">
+            <h2 className="font-semibold">{t('rental.title')} · {rental.data.period} ({currency} · {timezone})</h2>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-sm">
+              <p>{t('rental.monthBilled')}: <strong>{money(rental.data.monthBilled)}</strong></p>
+              <p>{t('rental.collectedMonth')}: <strong>{money(rental.data.collectedThisMonth)}</strong></p>
+              <p>{t('rental.totalDue')}: <strong>{money(rental.data.totalDue)}</strong></p>
+              <p>{t('rental.occupancy')}: <strong>{rental.data.occupancyPercent}%</strong> ({rental.data.occupiedUnits}/{rental.data.units})</p>
+            </div>
+          </section>
+        ) : null}
         <div className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4 print:hidden">
           <label className="space-y-1 text-sm">
             <span className="font-medium">{t('reports.report')}</span>
@@ -343,7 +362,7 @@ export default function ReportsPage() {
               {Object.entries(table.summary).map(([key, value]) => (
                 <div key={key} className="rounded-lg bg-muted/50 px-3 py-2">
                   <dt className="text-xs text-muted-foreground">{lang === 'bn' ? BN_SUMMARY[key] ?? labelize(key) : labelize(key)}</dt>
-                  <dd className="text-base font-semibold">{formatReportValue(key, value)}</dd>
+                  <dd className="text-base font-semibold">{formatReportValue(key, value, currency)}</dd>
                 </div>
               ))}
             </dl>
@@ -364,7 +383,7 @@ export default function ReportsPage() {
                           }}
                         />
                       </div>
-                      <span className="w-28 shrink-0 text-right font-medium">{formatReportValue('revenue', r.revenue)}</span>
+                      <span className="w-28 shrink-0 text-right font-medium">{formatReportValue('revenue', r.revenue, currency)}</span>
                     </div>
                   ))}
               </div>
@@ -381,7 +400,7 @@ export default function ReportsPage() {
                     <tr className="border-b text-left text-muted-foreground">
                       {table.columns.map((c) => (
                         <th key={c.key} className="px-2 py-2 font-medium">
-                          {lang === 'bn' ? BN_COLUMNS[c.key] ?? displayColumnLabel(c.label) : displayColumnLabel(c.label)}
+                          {lang === 'bn' ? (BN_COLUMNS[c.key] ?? displayColumnLabel(c.label, currency)).replace(/\(৳\)/g, currency === 'QAR' ? '(QAR)' : '(৳)') : displayColumnLabel(c.label, currency)}
                         </th>
                       ))}
                     </tr>
@@ -396,7 +415,7 @@ export default function ReportsPage() {
                         >
                           {table.columns.map((c) => (
                             <td key={c.key} className="px-2 py-2">
-                              {formatReportValue(c.key, row[c.key])}
+                              {formatReportValue(c.key, row[c.key], currency)}
                             </td>
                           ))}
                         </tr>

@@ -1062,13 +1062,16 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                             >
                               {invoiceStatusLabel(invoice.status)}
                             </span>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => openInvoice(invoice)}
-                            >
-                              {t('rental.collect')}
-                            </Button>
+                            {(invoice.status === 'UNPAID' || invoice.status === 'PARTIAL') && (
+                              <Button size="sm" variant="outline" onClick={() => openInvoice(invoice)}>
+                                {t('rental.collect')}
+                              </Button>
+                            )}
+                            {(invoice.status === 'PAID' || invoice.status === 'VOID') && (
+                              <Button size="sm" variant="ghost" onClick={() => openInvoice(invoice)}>
+                                {t('rental.receipt')}
+                              </Button>
+                            )}
                             {wa && Number(invoice.dueAmount) > 0 ? (
                               <Button size="sm" variant="outline" asChild>
                                 <a href={wa} target="_blank" rel="noreferrer">
@@ -1271,7 +1274,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                 </div>
               ) : null}
 
-              {selected.status !== 'VOID' && (
+              {(selected.status === 'UNPAID' || selected.status === 'PARTIAL') && (
                 <>
                   <div className="mt-4 grid gap-2 sm:grid-cols-3">
                     <Input

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calculator } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { AppShell } from '@/components/app-shell';
-import { taka } from '@/components/receipt';
+import { useBusiness } from '@/lib/use-business';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -16,10 +16,6 @@ import { useSessionStore } from '@/stores/session';
 const selectClass =
   'flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const METHODS = ['CASH', 'BANK', 'BKASH', 'NAGAD', 'CARD'] as const;
-
-function todayDhaka(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
-}
 
 type Tab = 'overview' | 'expenses' | 'income' | 'cashbook' | 'bank' | 'ar-ap';
 const TABS = [
@@ -45,6 +41,7 @@ function SectionError({ message, retry }: { message: string; retry: () => void }
 
 function BookTable({ entries }: { entries: BookEntry[] }) {
   const { t } = useLang();
+  const { money: taka } = useBusiness();
   if (entries.length === 0) {
     return (
       <p className="py-6 text-center text-sm text-muted-foreground">
@@ -90,6 +87,7 @@ function BookTable({ entries }: { entries: BookEntry[] }) {
 }
 
 export default function AccountingPage() {
+  const { money: taka, today: businessToday } = useBusiness();
   const { t } = useLang();
   const methodLabel = (method: string) =>
     method === 'CASH'
@@ -110,7 +108,7 @@ export default function AccountingPage() {
   // single-branch dashboard, which made expenses invisible there
   // (live QA 2026-12-25).
   const shellBranchId = useSessionStore((s) => s.branchId);
-  const today = todayDhaka();
+  const today = businessToday();
   const [tab, setTab] = useState<Tab>('overview');
   const [from, setFrom] = useState(`${today.slice(0, 8)}01`);
   const [to, setTo] = useState(today);

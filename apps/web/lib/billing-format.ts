@@ -1,15 +1,20 @@
 import type { MoneyAmount, PlanLimits } from './api';
 
 /** Format a taka amount ("499.00" | 499) as ৳499 / ৳1,234.50 (lakh grouping). */
-export function formatMoney(value: MoneyAmount | null | undefined): string {
+export function formatMoney(
+  value: MoneyAmount | null | undefined,
+  currency: string = 'BDT',
+): string {
   const amount = typeof value === 'string' ? Number(value) : (value ?? 0);
-  if (!Number.isFinite(amount)) return '৳0';
+  const qar = currency === 'QAR';
+  if (!Number.isFinite(amount)) return qar ? 'QAR 0' : '৳0';
   const rounded = Math.round(amount * 100) / 100;
   const hasPaisa = Math.abs(rounded % 1) > 0.001;
-  return `৳${rounded.toLocaleString('en-IN', {
+  const body = rounded.toLocaleString(qar ? 'en-US' : 'en-IN', {
     minimumFractionDigits: hasPaisa ? 2 : 0,
     maximumFractionDigits: 2,
-  })}`;
+  });
+  return qar ? `QAR ${body}` : `৳${body}`;
 }
 
 export function moneyValue(value: MoneyAmount | null | undefined): number {
@@ -77,7 +82,7 @@ export function featureLabels(
     });
 }
 
-export function formatDate(value: string | null | undefined): string {
+export function formatDate(value: string | null | undefined, timeZone = 'Asia/Dhaka'): string {
   if (!value) return '—';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '—';
@@ -85,15 +90,15 @@ export function formatDate(value: string | null | undefined): string {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
-    timeZone: 'Asia/Dhaka',
+    timeZone,
   });
 }
 
-export function formatDateTime(value: string | null | undefined): string {
+export function formatDateTime(value: string | null | undefined, timeZone = 'Asia/Dhaka'): string {
   if (!value) return '—';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' });
+  return date.toLocaleString('en-GB', { timeZone });
 }
 
 /** Whole days from now until `value` (negative when already past). */

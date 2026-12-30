@@ -258,6 +258,31 @@ describeLocal('Home Rent plan (integration)', () => {
     expect(summary.body.maintenanceThisMonth).toBe('8000.00');
   });
 
+  it('rent finance: P&L other income, day-closing cash, receivable due', async () => {
+    const pnl = await http()
+      .get(`/api/v1/accounting/profit-loss?from=${period}-01&to=${dhakaToday}`)
+      .set(auth(tokenA)).expect(200);
+    expect(pnl.body.current.otherIncome).toBe('16200.50');
+    expect(pnl.body.current.otherIncomeBySource).toContainEqual(
+      expect.objectContaining({ source: 'Home rent', amount: '16200.50' }));
+    const preview = await http()
+      .get(`/api/v1/accounting/day-closing/preview?date=${dhakaToday}`)
+      .set(auth(tokenA)).expect(200);
+    // Cash rent 6200.50 in otherCashIn/expected; bKash rent in mobile total.
+    expect(Number(preview.body.otherCashIn)).toBeGreaterThanOrEqual(6200.5);
+    expect(Number(preview.body.mobileTotal)).toBeGreaterThanOrEqual(10000);
+    // Next month invoice (lease still active) becomes receivable.
+    const [y, m] = period.split('-').map(Number);
+    const next = m === 12 ? `${y! + 1}-01` : `${y}-${String(m! + 1).padStart(2, '0')}`;
+    await http().post('/api/v1/rental/invoices/generate').set(auth(tokenA))
+      .send({ period: next }).expect(201);
+    const recv = await http().get('/api/v1/accounting/receivables').set(auth(tokenA)).expect(200);
+    expect(recv.body.totalReceivable).toBe('15000.00');
+    const fin = await http().get('/api/v1/accounting/financial-summary').set(auth(tokenA)).expect(200);
+    expect(fin.body.rentReceivables).toBe('15000.00');
+    expect(fin.body.receivables).toBe('15000.00');
+  });
+
   it('cross-tenant isolation + lease end makes unit vacant', async () => {
     await http().get(`/api/v1/rental/invoices/${invoiceId}`).set(auth(tokenB)).expect(404);
     const bInvoices = await http().get('/api/v1/rental/invoices').set(auth(tokenB)).expect(200);

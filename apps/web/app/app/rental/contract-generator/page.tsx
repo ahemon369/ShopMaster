@@ -39,7 +39,10 @@ export default function ContractGeneratorPage() {
   const previewRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!leaseId && leases.data?.items[0]) setLeaseId(leases.data.items[0].id);
+    if (!leaseId && leases.data?.items.length) {
+      const items = leases.data.items;
+      setLeaseId((items.find((l) => l.status === 'ACTIVE') ?? items[0]!).id);
+    }
   }, [leases.data, leaseId]);
 
   useEffect(() => {
@@ -62,10 +65,10 @@ export default function ContractGeneratorPage() {
         propertyType: paren > 0 ? pt.slice(0, paren).trim() : pt,
         propertyDetails: paren > 0 ? pt.slice(paren) : '',
         address: [c.property.area, `Villa number-${c.unit.name.replace(/\D/g, '')}`, c.property.zone ? `Zone-${c.property.zone}` : '', c.property.street ? `Street -${c.property.street}` : '', c.property.eleNo ? `ELE NO: ${c.property.eleNo}` : ''].filter(Boolean).join(', '),
-        owner: c.company.name.replace(/ W\.L\.L$/, ''),
+        owner: c.company.name,
         ownerCr: c.company.crNo ? `C.R No: ${c.company.crNo} DOHA - QATAR` : '',
         tenant: c.rentalTenant.name,
-        qatarId: c.rentalTenant.nid ?? '',
+        qatarId: c.rentalTenant.nid && c.rentalTenant.nid !== c.rentalTenant.phone ? c.rentalTenant.nid : '',
         mobile: c.rentalTenant.phone,
         periodFrom: c.startDate ? formatContractDate(c.startDate) : '',
         periodTo: c.endDate ? formatContractDate(c.endDate) : '',
@@ -105,9 +108,9 @@ export default function ContractGeneratorPage() {
     setMsg('');
   }
 
-  async function downloadPng() {
+  async function renderCanvas(): Promise<HTMLCanvasElement> {
     const node = previewRef.current;
-    if (!node) return;
+    if (!node) throw new Error('no preview');
     try {
       const clone = node.cloneNode(true) as HTMLElement;
       clone.style.transform = 'none';
@@ -126,12 +129,64 @@ export default function ContractGeneratorPage() {
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      return canvas;
+    } catch (e) {
+      throw e;
+    }
+  }
+
+  async function downloadPng() {
+    try {
+      const canvas = await renderCanvas();
       const a = document.createElement('a');
       a.download = 'tenancy-contract.png';
       a.href = canvas.toDataURL('image/png');
       a.click();
+      setMsg('PNG downloaded.');
     } catch {
       setMsg(t('contractGen.pngFailed'));
+    }
+  }
+
+  async function downloadPdf() {
+    try {
+      setMsg('Preparing PDF…');
+      const canvas = await renderCanvas();
+      const jpeg = canvas.toDataURL('image/jpeg', 0.92);
+      const bin = atob(jpeg.split(',')[1]!);
+      const img = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) img[i] = bin.charCodeAt(i);
+      const enc = new TextEncoder();
+      const parts: Uint8Array[] = [];
+      const offsets: number[] = [];
+      let len = 0;
+      const push = (u: Uint8Array) => { parts.push(u); len += u.length; };
+      const text = (t2: string) => push(enc.encode(t2));
+      text('%PDF-1.4\n');
+      const obj = (n: number, body: string) => { offsets[n] = len; text(`${n} 0 obj\n${body}\nendobj\n`); };
+      obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+      obj(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+      obj(3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >>');
+      offsets[4] = len;
+      text(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.length} >>\nstream\n`);
+      push(img);
+      text('\nendstream\nendobj\n');
+      const content = 'q 595 0 0 842 0 0 cm /Im1 Do Q';
+      obj(5, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+      const xref = len;
+      text(`xref\n0 6\n0000000000 65535 f \n`);
+      for (let i = 1; i <= 5; i++) text(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`);
+      text(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+      const blob = new Blob(parts as BlobPart[], { type: 'application/pdf' });
+      const a = document.createElement('a');
+      a.download = 'tenancy-contract.pdf';
+      a.href = URL.createObjectURL(blob);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      setMsg('PDF downloaded.');
+    } catch {
+      setMsg('PDF download blocked — opening print dialog; choose “Save as PDF”.');
+      window.print();
     }
   }
 
@@ -196,7 +251,9 @@ export default function ContractGeneratorPage() {
             <select className={selectClass} value={leaseId} onChange={(e) => setLeaseId(e.target.value)}>
               {(leases.data?.items ?? []).map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.unit?.name ?? l.id} — {l.rentalTenant?.name ?? ''}
+                  {l.unit?.name ?? l.id} — {l.rentalTenant?.name ?? ''} ·{' '}
+                  {l.status === 'ACTIVE' ? 'Active' : l.status === 'ENDED' ? 'Ended' : l.status} ·{' '}
+                  {(l.startDate ?? '').slice(0, 10)} → {(l.endDate ?? '').slice(0, 10)}
                 </option>
               ))}
             </select>
@@ -251,7 +308,7 @@ export default function ContractGeneratorPage() {
             {slider('Preview Scale', scale, 0.5, 1.2, 0.05, setScale)}
           </fieldset>
           <div className="flex flex-wrap gap-2 pb-4">
-            <Button style={{ background: '#14213d' }} onClick={() => window.print()}>{t('contractGen.printPdf')}</Button>
+            <Button style={{ background: '#14213d' }} onClick={downloadPdf}>{t('contractGen.printPdf')}</Button>
             <Button style={{ background: '#0a9b3c' }} onClick={downloadPng}>{t('contractGen.downloadPng')}</Button>
             <Button style={{ background: '#c8102e' }} onClick={() => window.print()}>{t('contractGen.print')}</Button>
             <Button variant="outline" onClick={reset}>Reset</Button>
