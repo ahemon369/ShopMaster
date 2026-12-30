@@ -88,6 +88,7 @@ type NavItem = {
 const NAV: NavItem[] = [
   { href: '/app', label: 'Dashboard', labelKey: 'nav.dashboard', icon: LayoutDashboard },
   { href: '/app/rental', label: 'Home Rent', labelKey: 'nav.rental', icon: Home, rental: true },
+  { href: '/app/rental/contract-generator', label: 'Contract Generator', labelKey: 'nav.contractGen', icon: FileText, rental: true },
   { href: '/app/pos', label: 'POS', labelKey: 'nav.pos', icon: ShoppingCart },
   { href: '/app/sales', label: 'Sales', labelKey: 'nav.sales', icon: ReceiptText },
   { href: '/app/quotations', label: 'Quotations', labelKey: 'nav.quotations', icon: FileText },
