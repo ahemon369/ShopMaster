@@ -17,6 +17,7 @@ import {
   statusBadgeClass,
 } from '@/lib/billing-format';
 import { useLang } from '@/lib/i18n';
+import { useBusiness } from '@/lib/use-business';
 import { useProtected } from '@/lib/use-protected';
 
 const GATEWAYS = [
@@ -245,6 +246,7 @@ function BillingContent() {
     onError,
   });
 
+  const { isHomeRent } = useBusiness();
   const busy = changePlan.isPending || renew.isPending || cancel.isPending || checkout.isPending;
   // Backend restricts billing changes to the business owner; unknown role
   // (me not loaded yet) stays enabled and the API remains the authority.
@@ -432,7 +434,7 @@ function BillingContent() {
             <h3 className="text-sm font-semibold">{t('billing.usage')}</h3>
             <div className="mt-3 grid gap-4 sm:grid-cols-2">
               <UsageBar
-                label={t('nav.branches')}
+                label={isHomeRent ? t('rental.properties') : t('nav.branches')}
                 used={data.usage.branches}
                 limit={limits.maxBranches}
               />
@@ -441,16 +443,26 @@ function BillingContent() {
                 used={data.usage.users}
                 limit={limits.maxUsers}
               />
-              <UsageBar
-                label={t('nav.products')}
-                used={data.usage.products}
-                limit={limits.maxProducts}
-              />
-              <UsageBar
-                label={t('billing.warehouses')}
-                used={data.usage.warehouses}
-                limit={limits.maxWarehouses}
-              />
+              {isHomeRent ? (
+                <UsageBar
+                  label={t('rental.units')}
+                  used={data.usage.products}
+                  limit={limits.maxProducts}
+                />
+              ) : (
+                <>
+                  <UsageBar
+                    label={t('nav.products')}
+                    used={data.usage.products}
+                    limit={limits.maxProducts}
+                  />
+                  <UsageBar
+                    label={t('billing.warehouses')}
+                    used={data.usage.warehouses}
+                    limit={limits.maxWarehouses}
+                  />
+                </>
+              )}
             </div>
           </div>
         )}

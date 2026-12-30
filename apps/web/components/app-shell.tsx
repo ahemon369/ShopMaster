@@ -72,7 +72,7 @@ import { useProtected } from '@/lib/use-protected';
 import { useSessionStore } from '@/stores/session';
 
 const selectClass =
-  'flex h-10 max-w-[10rem] rounded-md border border-input bg-background px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-none';
+  'flex h-10 w-full min-w-0 max-w-[7.5rem] truncate rounded-md border border-input bg-background px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-[12rem] lg:max-w-none';
 
 type NavItem = {
   href: string;
@@ -597,9 +597,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <Menu className="h-5 w-5" aria-hidden />
             </button>
-            <div className="min-w-0 max-w-[9rem] leading-tight lg:hidden">
+            <div className="min-w-0 max-w-[7rem] shrink leading-tight sm:max-w-[9rem] lg:hidden">
               <p className="truncate font-semibold">{tenant.name}</p>
-              <p className="text-xs text-muted-foreground">{roleLabel}</p>
+              <p className="truncate text-xs text-muted-foreground">{roleLabel}</p>
             </div>
 
             <div className="ml-auto flex flex-wrap items-center gap-2">

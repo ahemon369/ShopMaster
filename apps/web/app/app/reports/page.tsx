@@ -354,7 +354,7 @@ export default function ReportsPage() {
           >
             <h2 className="text-lg font-semibold">{lang === 'bn' ? BN_TITLES[table.title] ?? table.title : table.title}</h2>
             <p className="text-sm text-muted-foreground">
-              {table.range.from} {t('reports.rangeTo')} {table.range.to} (Asia/Dhaka)
+              {table.range.from} {t('reports.rangeTo')} {table.range.to} ({timezone})
               {branchName ? ` · ${branchName}` : ` · ${t('reports.allBranches')}`}
             </p>
 

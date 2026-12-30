@@ -484,8 +484,8 @@ export default function DashboardPage() {
             title={t('dash.salesAnalytics')}
             subtitle={
               analytics.data?.bucket === 'week'
-                ? 'Weekly gross sales vs expenses (Asia/Dhaka)'
-                : 'Daily gross sales vs expenses (Asia/Dhaka)'
+                ? `Weekly gross sales vs expenses (${timezone})`
+                : `Daily gross sales vs expenses (${timezone})`
             }
             query={analytics}
             empty={chartEmpty}

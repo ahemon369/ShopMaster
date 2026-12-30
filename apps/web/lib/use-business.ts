@@ -25,5 +25,8 @@ export function useBusiness() {
     money,
     today: () => todayInTimeZone(timezone),
     currencySymbol: currency === 'QAR' ? 'QAR' : '৳',
+    /** Swap the taka marker in an i18n label for the business currency, e.g. "Salary (৳)" → "Salary (QAR)". */
+    currencyLabel: (label: string) =>
+      currency === 'QAR' ? label.replace(/\(৳\)/g, '(QAR)').replace(/৳/g, 'QAR') : label,
   };
 }

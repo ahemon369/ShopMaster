@@ -19,7 +19,7 @@ const selectClass =
 const num = (v: string | undefined) => Number(v ?? 0);
 
 export default function DayClosingPage() {
-  const { money: taka, today: businessToday } = useBusiness();
+  const { money: taka, today: businessToday, currencyLabel } = useBusiness();
   const ready = useProtected();
   const { t } = useLang();
   const queryClient = useQueryClient();
@@ -133,7 +133,7 @@ export default function DayClosingPage() {
 
   const summaryRows: { label: string; value: string }[] = p
     ? [
-        { label: t('dayClosing.openingCash'), value: taka(openingNum) },
+        { label: currencyLabel(t('dayClosing.openingCash')), value: taka(openingNum) },
         { label: t('dayClosing.cashSales'), value: taka(p.cashSales) },
         { label: t('dayClosing.dueCollections'), value: taka(p.cashDueCollections) },
         { label: t('dayClosing.otherCashIn'), value: taka(p.otherCashIn) },
@@ -142,7 +142,7 @@ export default function DayClosingPage() {
         { label: t('dayClosing.payouts'), value: `− ${taka(p.cashPayouts)}` },
         { label: t('dayClosing.expectedCash'), value: taka(expected) },
         {
-          label: t('dayClosing.countedCash'),
+          label: currencyLabel(t('dayClosing.countedCash')),
           value: existing ? taka(existing.countedCash) : countedNum === null ? '—' : taka(countedNum),
         },
         {
@@ -239,7 +239,7 @@ export default function DayClosingPage() {
 
         {existing && (
           <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200 print:hidden">
-            {t('dayClosing.alreadyClosed')} {t('dayClosing.countedCash')}: {taka(existing.countedCash)} ·{' '}
+            {t('dayClosing.alreadyClosed')} {currencyLabel(t('dayClosing.countedCash'))}: {taka(existing.countedCash)} ·{' '}
             {t('dayClosing.difference')}: {taka(existing.difference)}
           </p>
         )}
@@ -260,7 +260,7 @@ export default function DayClosingPage() {
           </p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 print:hidden">
             <div className="min-w-0 space-y-1">
-              <Label htmlFor="dc-opening">{t('dayClosing.openingCash')}</Label>
+              <Label htmlFor="dc-opening">{currencyLabel(t('dayClosing.openingCash'))}</Label>
               <Input
                 id="dc-opening"
                 type="number"
@@ -276,7 +276,7 @@ export default function DayClosingPage() {
               )}
             </div>
             <div className="min-w-0 space-y-1">
-              <Label htmlFor="dc-counted">{t('dayClosing.countedCash')}</Label>
+              <Label htmlFor="dc-counted">{currencyLabel(t('dayClosing.countedCash'))}</Label>
               <Input
                 id="dc-counted"
                 type="number"
@@ -335,7 +335,7 @@ export default function DayClosingPage() {
                     <th className="py-2 pr-2 font-medium">{t('dayClosing.date')}</th>
                     <th className="py-2 pr-2 text-right font-medium">{t('dayClosing.totalSales')}</th>
                     <th className="py-2 pr-2 text-right font-medium">{t('dayClosing.expectedCash')}</th>
-                    <th className="py-2 pr-2 text-right font-medium">{t('dayClosing.countedCash')}</th>
+                    <th className="py-2 pr-2 text-right font-medium">{currencyLabel(t('dayClosing.countedCash'))}</th>
                     <th className="py-2 pr-2 text-right font-medium">{t('dayClosing.difference')}</th>
                     <th className="hidden py-2 pr-2 font-medium sm:table-cell">{t('dayClosing.closedBy')}</th>
                     <th className="py-2 print:hidden" />

@@ -8,7 +8,7 @@ export function formatMoney(
   const amount = typeof value === 'string' ? Number(value) : (value ?? 0);
   const qar = currency === 'QAR';
   if (!Number.isFinite(amount)) return qar ? 'QAR 0' : '৳0';
-  const rounded = Math.round(amount * 100) / 100;
+  const rounded = Math.round(amount * 100) / 100 || 0; // normalize -0 → 0 (no "QAR -0")
   const hasPaisa = Math.abs(rounded % 1) > 0.001;
   const body = rounded.toLocaleString(qar ? 'en-US' : 'en-IN', {
     minimumFractionDigits: hasPaisa ? 2 : 0,

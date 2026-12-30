@@ -41,7 +41,7 @@ function SectionError({ message, retry }: { message: string; retry: () => void }
 }
 
 export default function EmployeesPage() {
-  const { money: taka, timezone, today: businessToday } = useBusiness();
+  const { money: taka, timezone, today: businessToday, currencyLabel } = useBusiness();
   const { t } = useLang();
   const ready = useProtected();
   const queryClient = useQueryClient();
@@ -532,7 +532,7 @@ export default function EmployeesPage() {
                 </select>
               </div>
               <div className="space-y-1">
-                <Label htmlFor="emp-salary">{t('employees.salaryTaka')}</Label>
+                <Label htmlFor="emp-salary">{currencyLabel(t('employees.salaryTaka'))}</Label>
                 <Input
                   id="emp-salary"
                   value={salary}
@@ -1022,7 +1022,7 @@ export default function EmployeesPage() {
                 </select>
               </div>
               <div className="space-y-1">
-                <Label htmlFor="sal-amount">{t('employees.amountTaka')}</Label>
+                <Label htmlFor="sal-amount">{currencyLabel(t('employees.amountTaka'))}</Label>
                 <Input
                   id="sal-amount"
                   value={salaryAmount}
@@ -1300,7 +1300,7 @@ export default function EmployeesPage() {
                 </select>
               </div>
               <div className="space-y-1">
-                <Label htmlFor="comm-amount">{t('employees.amountTaka')}</Label>
+                <Label htmlFor="comm-amount">{currencyLabel(t('employees.amountTaka'))}</Label>
                 <Input
                   id="comm-amount"
                   value={commAmount}

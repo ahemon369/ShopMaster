@@ -49,6 +49,7 @@ function statusClass(status: string): string {
     case 'PAID':
     case 'CLEARED':
     case 'VACANT':
+    case 'ACTIVE':
       return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200';
     case 'PARTIAL':
     case 'PENDING':
@@ -820,18 +821,19 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
           </p>
         ) : null}
 
-        <div className="flex flex-wrap gap-2">
+        <div className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {tabs.map((item) => (
             <Button
               key={item.id}
               size="sm"
+              className="shrink-0 whitespace-nowrap"
               variant={tab === item.id ? 'default' : 'outline'}
               onClick={() => setTab(item.id)}
             >
               {t(item.labelKey)}
             </Button>
           ))}
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <Label htmlFor="rental-period">{t('rental.period')}</Label>
             <Input
               id="rental-period"
@@ -1474,19 +1476,23 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                         {money(lease.depositBalance ?? lease.securityDepositAmount)}
                       </span>
                     ) : null}
-                    <span className="ml-auto flex gap-1">
-                      <Button size="sm" variant="outline" onClick={() => openEditLease(lease)}>
-                        <Pencil className="mr-1 h-4 w-4" aria-hidden />
-                        {t('rental.editLease')}
-                      </Button>
+                    <span className="ml-auto flex flex-wrap gap-1">
+                      {lease.status === 'ACTIVE' ? (
+                        <Button size="sm" variant="outline" onClick={() => openEditLease(lease)}>
+                          <Pencil className="mr-1 h-4 w-4" aria-hidden />
+                          {t('rental.editLease')}
+                        </Button>
+                      ) : null}
                       {Number(lease.securityDepositAmount) > 0 ? (
                         <Button size="sm" variant="outline" onClick={() => openDeposit(lease)}>
                           {t('rental.depositSettle')}
                         </Button>
                       ) : null}
-                      <Button size="sm" variant="outline" onClick={() => openPortal(lease)}>
-                        {t('rental.portalLink')}
-                      </Button>
+                      {lease.status === 'ACTIVE' ? (
+                        <Button size="sm" variant="outline" onClick={() => openPortal(lease)}>
+                          {t('rental.portalLink')}
+                        </Button>
+                      ) : null}
                       <Button size="sm" variant="outline" onClick={() => printContract(lease.id)}>
                         <Printer className="mr-1 h-4 w-4" aria-hidden />
                         {t('rental.printContract')}
@@ -1549,7 +1555,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
-            <div className="overflow-x-auto rounded-xl border">
+            <div className="max-w-full overflow-x-auto rounded-xl border">
               <table className="w-full min-w-[720px] text-sm">
                 <thead>
                   <tr className="border-b text-left text-xs text-muted-foreground">
@@ -1570,7 +1576,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                       `${invoice.lease?.rentalTenant?.name ?? ''}, ${invoice.period} rent due ${money(invoice.dueAmount)} (${invoice.number}). Please pay by ${invoice.dueDate}.`,
                     );
                     return (
-                      <tr key={invoice.id} className="border-b last:border-0">
+                      <tr key={invoice.id} className={`border-b last:border-0 ${invoice.status === 'VOID' ? 'text-muted-foreground line-through opacity-70' : ''}`}>
                         <td className="p-2 font-medium">
                           {invoice.number}
                           <span className="block text-xs text-muted-foreground">
@@ -1595,7 +1601,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                           ) : null}
                         </td>
                         <td className="p-2">{money(invoice.paidAmount)}</td>
-                        <td className="p-2 font-medium">{money(invoice.dueAmount)}</td>
+                        <td className="p-2 font-medium">{invoice.status === 'VOID' ? '—' : money(invoice.dueAmount)}</td>
                         <td className="p-2">{invoice.dueDate}</td>
                         <td className="p-2">
                           <div className="flex items-center gap-1">
@@ -1613,7 +1619,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                                 {t('rental.collect')}
                               </Button>
                             )}
-                            {(invoice.status === 'PAID' || invoice.status === 'VOID') && (
+                            {invoice.status === 'PAID' && (
                               <Button
                                 size="sm"
                                 variant="ghost"
@@ -1622,7 +1628,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                                 {t('rental.receipt')}
                               </Button>
                             )}
-                            {wa && Number(invoice.dueAmount) > 0 ? (
+                            {wa && invoice.status !== 'VOID' && Number(invoice.dueAmount) > 0 ? (
                               <Button size="sm" variant="outline" asChild>
                                 <a href={wa} target="_blank" rel="noreferrer">
                                   <MessageCircle className="h-4 w-4" aria-hidden />
@@ -1679,7 +1685,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
             <div className={cardClass}>
               <h2 className="font-semibold">{t('rental.cheques')}</h2>
               <p className="mb-2 text-xs text-muted-foreground">{t('rental.chequesHint')}</p>
-              <div className="grid gap-2 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <div>
                   <Label>{t('rental.docLeaseOptional')}</Label>
                   <select
@@ -1770,7 +1776,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                 {t('rental.addCheque')}
               </Button>
             </div>
-            <div className="overflow-x-auto rounded-xl border">
+            <div className="max-w-full overflow-x-auto rounded-xl border">
               <table className="w-full min-w-[820px] text-sm">
                 <thead>
                   <tr className="border-b text-left text-xs text-muted-foreground">
@@ -2000,7 +2006,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
               ))}
             </div>
 
-            <div className="overflow-x-auto rounded-xl border">
+            <div className="max-w-full overflow-x-auto rounded-xl border">
               <table className="w-full min-w-[760px] text-sm">
                 <thead>
                   <tr className="border-b bg-muted/50 text-left">
@@ -2146,7 +2152,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                 {t('rental.reminderMarkSelected')} ({reminderSelected.size})
               </Button>
             </div>
-            <div className="overflow-x-auto rounded-xl border">
+            <div className="max-w-full overflow-x-auto rounded-xl border">
               <table className="w-full min-w-[820px] text-sm">
                 <thead>
                   <tr className="border-b text-left text-xs text-muted-foreground">

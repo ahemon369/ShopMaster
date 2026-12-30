@@ -236,6 +236,7 @@ export default function SettingsPage() {
     save.mutate(parsed.data);
   }
 
+  const isHomeRent = form?.businessTypeCode === 'HOME_RENT';
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((prev) => (prev ? { ...prev, [key]: value } : prev));
 
@@ -395,7 +396,7 @@ export default function SettingsPage() {
                   onChange={(e) => update('invoicePrefix', e.target.value)}
                 />
               </div>
-              <div className="space-y-2">
+              <div className={`space-y-2${isHomeRent ? ' hidden' : ''}`}>
                 <Label htmlFor="purchasePrefix">{t('settings.purchasePrefix')}</Label>
                 <Input
                   id="purchasePrefix"
@@ -403,7 +404,7 @@ export default function SettingsPage() {
                   onChange={(e) => update('purchasePrefix', e.target.value)}
                 />
               </div>
-              <div className="space-y-2">
+              <div className={`space-y-2${isHomeRent ? ' hidden' : ''}`}>
                 <Label htmlFor="taxRatePercent">{t('settings.taxRate')}</Label>
                 <Input
                   id="taxRatePercent"
@@ -436,7 +437,7 @@ export default function SettingsPage() {
                   onChange={(e) => update('receiptFooter', e.target.value)}
                 />
               </div>
-              <label className="flex items-center gap-2 text-sm">
+              <label className={`flex items-center gap-2 text-sm${isHomeRent ? ' hidden' : ''}`}>
                 <input
                   type="checkbox"
                   checked={form.lowStockAlerts}
@@ -444,7 +445,7 @@ export default function SettingsPage() {
                 />
                 {t('settings.lowStockAlerts')}
               </label>
-              <div className="rounded-lg border p-3 sm:col-span-2">
+              <div className={`rounded-lg border p-3 sm:col-span-2${isHomeRent ? ' hidden' : ''}`}>
                 <label className="flex items-center gap-2 text-sm font-medium">
                   <input
                     type="checkbox"
@@ -504,7 +505,7 @@ export default function SettingsPage() {
                   {t('settings.dailySummaryEmail')}
                 </label>
                 <p className="mt-1 pl-6 text-sm text-muted-foreground">
-                  {t('settings.dailySummaryEmailDesc')}
+                  {t('settings.dailySummaryEmailDesc').replace('(Asia/Dhaka)', `(${form.timezone})`)}
                 </p>
                 <label className="mt-3 flex items-center gap-2 text-sm font-medium">
                   <input
@@ -575,7 +576,7 @@ export default function SettingsPage() {
                 </div>
               </div>
               <div
-                className={`rounded-lg border p-3 sm:col-span-2 ${
+                className={`rounded-lg border p-3 sm:col-span-2 ${isHomeRent ? 'hidden' : ''} ${
                   form.allowNegativeStock
                     ? 'border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/40'
                     : ''
@@ -625,7 +626,7 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            <div className="space-y-3 border-t pt-6">
+            <div className={`space-y-3 border-t pt-6${isHomeRent ? ' hidden' : ''}`}>
               <h2 className="font-medium">{t('catalog.title')}</h2>
               <p className="text-sm text-muted-foreground">{t('catalog.subtitle')}</p>
               <label className="flex items-center gap-2 text-sm font-medium">
@@ -686,7 +687,7 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            <div className="space-y-3 border-t pt-6">
+            <div className={`space-y-3 border-t pt-6${isHomeRent ? ' hidden' : ''}`}>
               <h2 className="font-medium">{t('settings.emi')}</h2>
               <p className="text-sm text-muted-foreground">{t('settings.emiHint')}</p>
               <label className="flex items-center gap-2 text-sm font-medium">
@@ -825,7 +826,7 @@ export default function SettingsPage() {
               </Button>
             </div>
 
-            <div className="space-y-3 border-t pt-6">
+            <div className={`space-y-3 border-t pt-6${isHomeRent ? ' hidden' : ''}`}>
               <h2 className="font-medium">{t('settings.specializedModules')}</h2>
               <p className="text-sm text-muted-foreground">{t('settings.specializedDesc')}</p>
               <div className="grid gap-2 sm:grid-cols-2">
@@ -885,7 +886,7 @@ export default function SettingsPage() {
           </form>
         )}
       </section>
-      <CouponsSettings />
+      {!isHomeRent ? <CouponsSettings /> : null}
     </AppShell>
   );
 }

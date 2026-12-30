@@ -68,7 +68,14 @@ export default function ContractGeneratorPage() {
         owner: c.company.name,
         ownerCr: c.company.crNo ? `C.R No: ${c.company.crNo} DOHA - QATAR` : '',
         tenant: c.rentalTenant.name,
-        qatarId: c.rentalTenant.nid && c.rentalTenant.nid !== c.rentalTenant.phone ? c.rentalTenant.nid : '',
+        qatarId: (() => {
+          const nid = (c.rentalTenant.nid ?? '').trim();
+          const nidDigits = nid.replace(/\D/g, '');
+          const phoneDigits = (c.rentalTenant.phone ?? '').replace(/\D/g, '');
+          // Never print the phone as Qatar ID (tenant may have phone saved in ID field).
+          if (!nid || nidDigits === phoneDigits || phoneDigits.endsWith(nidDigits) || nidDigits.endsWith(phoneDigits)) return '';
+          return nid;
+        })(),
         mobile: c.rentalTenant.phone,
         periodFrom: c.startDate ? formatContractDate(c.startDate) : '',
         periodTo: c.endDate ? formatContractDate(c.endDate) : '',
@@ -99,6 +106,7 @@ export default function ContractGeneratorPage() {
   };
 
   function reset() {
+    if (!window.confirm(t('contractGen.resetConfirm'))) return;
     setF(defaults);
     setTypo(defaultTypo());
     setBorder('classic');
@@ -336,7 +344,7 @@ export default function ContractGeneratorPage() {
             <div style={{ height: 4, background: '#14213d', marginLeft: '38%', marginBottom: 22 }} />
             <div style={{ position: 'relative' }}>
               {watermark ? (
-                <img src={watermark} alt="" style={{ position: 'absolute', inset: 0, margin: 'auto', width: '55%', opacity: 0.1, pointerEvents: 'none' }} />
+                <img src={watermark} alt="" style={{ position: 'absolute', inset: 0, margin: 'auto', width: '55%', opacity: 0.05, pointerEvents: 'none' }} />
               ) : null}
               <table style={{ width: '100%', borderCollapse: 'collapse', position: 'relative' }}>
                 <tbody>
@@ -365,6 +373,16 @@ export default function ContractGeneratorPage() {
                   <tr><td style={labelCell}>DEPOSIT</td><td style={typoStyle('deposit')}>{f.deposit}</td></tr>
                 </tbody>
               </table>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 48, marginTop: 56, fontSize: 15, fontWeight: 600 }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ borderTop: '1px solid #222', paddingTop: 8 }}>{t('contractGen.ownerSignature')}</div>
+                <div style={{ fontWeight: 400, marginTop: 4 }}>{f.owner}</div>
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ borderTop: '1px solid #222', paddingTop: 8 }}>{t('contractGen.tenantSignature')}</div>
+                <div style={{ fontWeight: 400, marginTop: 4 }}>{f.tenant}</div>
+              </div>
             </div>
             <div style={{ marginTop: 26, background: '#14213d', color: '#fff', borderRadius: 999, padding: '16px 28px', display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15, fontWeight: 600 }}>
               <span>☎ {f.footerPhone}</span>
