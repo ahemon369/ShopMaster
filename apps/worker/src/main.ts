@@ -72,6 +72,15 @@ async function bootstrap(): Promise<void> {
       jobId: 'notification-subscription-hourly',
     })
     .catch((err) => logger.warn(`subscription check job not scheduled: ${err.message}`));
+  // Home Rent auto monthly invoices — daily 00:30 Asia/Dhaka (idempotent
+  // per lease+month; API also ensures on summary/list load while the
+  // worker is paused for the Redis quota).
+  await notificationsQueue
+    .add('auto-rent-invoices', {}, {
+      repeat: { pattern: '30 0 * * *', tz: 'Asia/Dhaka' },
+      jobId: 'auto-rent-invoices-daily',
+    })
+    .catch((err) => logger.warn(`auto rent invoice job not scheduled: ${err.message}`));
   notificationsWorker.on('failed', (job, err) => {
     logger.error(`notifications job ${job?.name} (${job?.id}) failed: ${err.message}`);
   });

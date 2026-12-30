@@ -457,6 +457,8 @@ export const DEFAULT_BUSINESS_SETTINGS = {
   loyaltyCategoryRates: { ...DEFAULT_LOYALTY_CATEGORY_RATES },
   // Owner daily summary email (yesterday's sales/profit/due, 08:00 Dhaka).
   dailySummaryEmail: true,
+  // Home Rent: auto-create current month rent invoices (default on).
+  autoGenerateRent: true,
   // Bank/card EMI (Step 10): record-keeping only, no bank API. Banks are
   // owner-configured (name/tenures/rate/fee/MDR); empty = POS shows a
   // configure hint. emiMinAmount is the eligibility floor in taka.
@@ -482,6 +484,7 @@ export interface BusinessSettings {
   loyaltyPointValuePoisha: number;
   loyaltyCategoryRates: Record<LoyaltyCategoryKey, number>;
   dailySummaryEmail: boolean;
+  autoGenerateRent: boolean;
   emiEnabled: boolean;
   emiMinAmount: number;
   emiBanks: EmiBankConfig[];

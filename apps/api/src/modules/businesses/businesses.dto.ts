@@ -250,6 +250,14 @@ export class BusinessSettingsDto {
   @IsBoolean()
   dailySummaryEmail?: boolean;
 
+  @ApiPropertyOptional({
+    example: true,
+    description: 'Home Rent auto monthly invoice generation (default true)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  autoGenerateRent?: boolean;
+
   @ApiPropertyOptional({ example: true, description: 'Bank/card EMI at POS (record-keeping only)' })
   @IsOptional()
   @IsBoolean()

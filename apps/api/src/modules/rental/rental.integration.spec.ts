@@ -283,6 +283,38 @@ describeLocal('Home Rent plan (integration)', () => {
     expect(fin.body.receivables).toBe('15000.00');
   });
 
+
+  it('auto monthly invoice: summary load creates, toggle off stops', async () => {
+    const unit2 = await http().post('/api/v1/rental/units').set(auth(tokenA))
+      .send({ propertyId, name: 'Auto-1', monthlyRent: 9000 }).expect(201);
+    // Toggle OFF first: lease created in a past month so lease-create
+    // auto-create does not fire; summary must not create either.
+    await http().patch('/api/v1/businesses/current').set(auth(tokenA))
+      .send({ settings: { autoGenerateRent: false } }).expect(200);
+    const lease2 = await http().post('/api/v1/rental/leases').set(auth(tokenA))
+      .send({ unitId: unit2.body.id, rentalTenantId, startDate: `${period}-01`, monthlyRent: 9000, dueDay: 5 })
+      .expect(201);
+    // Remove lease-create's own invoice so only auto-generate can recreate it.
+    const { prisma } = await import('@shopmaster/db');
+    await prisma.rentInvoice.deleteMany({ where: { leaseId: lease2.body.id } });
+    await http().get(`/api/v1/rental/summary?period=${period}`).set(auth(tokenA)).expect(200);
+    let list = await http().get(`/api/v1/rental/invoices?period=${period}&pageSize=50`)
+      .set(auth(tokenA)).expect(200);
+    expect(list.body.items.some((i: { leaseId: string }) => i.leaseId === lease2.body.id)).toBe(false);
+    // Toggle ON: next summary load auto-creates; rerun idempotent.
+    await http().patch('/api/v1/businesses/current').set(auth(tokenA))
+      .send({ settings: { autoGenerateRent: true } }).expect(200);
+    await http().get(`/api/v1/rental/summary?period=${period}`).set(auth(tokenA)).expect(200);
+    await http().get('/api/v1/rental/invoices').set(auth(tokenA)).expect(200);
+    list = await http().get(`/api/v1/rental/invoices?period=${period}&pageSize=50`)
+      .set(auth(tokenA)).expect(200);
+    const auto = list.body.items.filter((i: { leaseId: string }) => i.leaseId === lease2.body.id);
+    expect(auto).toHaveLength(1);
+    expect(auto[0].totalAmount).toBe('9000.00');
+    expect(auto[0].status).toBe('UNPAID');
+    await http().post(`/api/v1/rental/leases/${lease2.body.id}/end`).set(auth(tokenA)).send({}).expect(201);
+  });
+
   it('cross-tenant isolation + lease end makes unit vacant', async () => {
     await http().get(`/api/v1/rental/invoices/${invoiceId}`).set(auth(tokenB)).expect(404);
     const bInvoices = await http().get('/api/v1/rental/invoices').set(auth(tokenB)).expect(200);

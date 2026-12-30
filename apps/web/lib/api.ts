@@ -2404,6 +2404,7 @@ export interface BusinessSettings {
   loyaltyCategoryRates?: Record<string, number>;
   /** Owner daily summary email 08:00 Asia/Dhaka (default true). */
   dailySummaryEmail?: boolean;
+  autoGenerateRent?: boolean;
   /** Bank/card EMI at POS (Step 10, record-keeping only). */
   emiEnabled?: boolean;
   emiMinAmount?: number;

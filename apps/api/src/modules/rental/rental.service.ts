@@ -27,6 +27,7 @@ import {
 import { dec, poishaOf } from '../../common/money';
 import { currentSubscription } from '../../common/plan-limits';
 import { PrismaService } from '../prisma/prisma.service';
+import { autoGenerateRentEnabled, generateRentInvoicesForTenant } from '@shopmaster/db';
 import type {
   AddRentChargeDto,
   CollectRentDto,
@@ -408,8 +409,28 @@ export class RentalService {
     });
   }
 
+  /** Auto monthly invoice (Step 1): on summary/list load, create the
+   * current Dhaka month invoice for active covering leases when the
+   * autoGenerateRent setting is on (default). Idempotent; worker
+   * daily job does the same when it resumes. */
+  private async ensureCurrentMonthInvoices(user: AuthenticatedUser): Promise<void> {
+    const tenant = await this.prisma.db.tenant.findUnique({
+      where: { id: user.tenantId },
+      select: { settings: true },
+    });
+    if (!autoGenerateRentEnabled(tenant?.settings)) return;
+    const today = dhakaToday();
+    await generateRentInvoicesForTenant(
+      this.prisma.db,
+      user.tenantId,
+      Number(today.slice(0, 4)),
+      Number(today.slice(5, 7)),
+    );
+  }
+
   // ------------------------------------------------------------ summary
   async summary(user: AuthenticatedUser, periodInput?: string) {
+    await this.ensureCurrentMonthInvoices(user);
     const db = this.tenant(user);
     const today = dhakaToday();
     const period = periodInput ? parseRentPeriod(periodInput) : parseRentPeriod(today.slice(0, 7));
@@ -1051,55 +1072,15 @@ export class RentalService {
   async generateInvoices(user: AuthenticatedUser, dto: GenerateRentInvoicesDto) {
     const period = parseRentPeriod(dto.period);
     if (!period) throw new BadRequestException('period must be YYYY-MM');
-    const db = this.tenant(user);
-    const leases = await db.rentalLease.findMany({
-      where: { deletedAt: null, status: { in: ['ACTIVE', 'ENDED'] } },
-      select: {
-        id: true,
-        monthlyRent: true,
-        dueDay: true,
-        startDate: true,
-        endDate: true,
-      },
-    });
-    const covering = leases.filter((lease: Row) =>
-      leaseCoversMonth(
-        dateOnly(lease.startDate)!,
-        dateOnly(lease.endDate),
-        period.year,
-        period.month,
-      ),
-    );
-    let created = 0;
-    let skipped = 0;
-    const numbers: string[] = [];
-    await this.prisma.db.$transaction(async (tx: Tx) => {
-      for (const lease of covering) {
-        const invoice = await this.createInvoiceInTx(
-          tx,
-          user.tenantId,
-          lease,
-          period.year,
-          period.month,
-        );
-        if (invoice) {
-          created += 1;
-          numbers.push(invoice.number);
-        } else {
-          skipped += 1;
-        }
-      }
-    });
-    return {
-      period: rentPeriodKey(period.year, period.month),
-      leases: covering.length,
-      created,
-      skipped,
-      numbers,
-    };
+    // Manual generate also covers ENDED leases that covered the month.
+    return generateRentInvoicesForTenant(this.prisma.db, user.tenantId, period.year, period.month, [
+      'ACTIVE',
+      'ENDED',
+    ]);
   }
 
   async listInvoices(user: AuthenticatedUser, query: ListRentInvoicesQueryDto) {
+    await this.ensureCurrentMonthInvoices(user);
     const db = this.tenant(user);
     const period = query.period ? parseRentPeriod(query.period) : null;
     if (query.period && !period) throw new BadRequestException('period must be YYYY-MM');

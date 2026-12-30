@@ -50,6 +50,7 @@ const schema = z.object({
   loyaltyCategoryRates: z.record(z.string(), z.coerce.number().min(0).max(1000)),
   loyaltyPointValuePoisha: z.coerce.number().int().min(1).max(100000),
   dailySummaryEmail: z.boolean(),
+  autoGenerateRent: z.boolean(),
   emiEnabled: z.boolean(),
   emiMinAmount: z.coerce.number().min(0).max(100000000),
   emiBanks: z.array(
@@ -109,6 +110,7 @@ function toForm(profile: BusinessProfile): FormState {
     },
     loyaltyPointValuePoisha: profile.settings.loyaltyPointValuePoisha ?? 100,
     dailySummaryEmail: profile.settings.dailySummaryEmail ?? true,
+    autoGenerateRent: profile.settings.autoGenerateRent ?? true,
     emiEnabled: profile.settings.emiEnabled ?? true,
     emiMinAmount: profile.settings.emiMinAmount ?? 5000,
     emiBanks: (profile.settings.emiBanks ?? []).map((b) => ({ ...b, tenures: [...b.tenures] })),
@@ -193,6 +195,7 @@ export default function SettingsPage() {
           loyaltyCategoryRates: input.loyaltyCategoryRates,
           loyaltyPointValuePoisha: input.loyaltyPointValuePoisha,
           dailySummaryEmail: input.dailySummaryEmail,
+          autoGenerateRent: input.autoGenerateRent,
           emiEnabled: input.emiEnabled,
           emiMinAmount: input.emiMinAmount,
           emiBanks: input.emiBanks,
@@ -493,6 +496,17 @@ export default function SettingsPage() {
                 </label>
                 <p className="mt-1 pl-6 text-sm text-muted-foreground">
                   {t('settings.dailySummaryEmailDesc')}
+                </p>
+                <label className="mt-3 flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={form.autoGenerateRent}
+                    onChange={(e) => update('autoGenerateRent', e.target.checked)}
+                  />
+                  {t('settings.autoGenerateRent')}
+                </label>
+                <p className="mt-1 pl-6 text-sm text-muted-foreground">
+                  {t('settings.autoGenerateRentDesc')}
                 </p>
                 <div className="mt-3 flex items-center gap-3 pl-6">
                   <Button

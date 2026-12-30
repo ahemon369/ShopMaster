@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { prisma, runDailySummaries, runNotificationChecks } from '@shopmaster/db';
+import { prisma, runAutoRentInvoices, runDailySummaries, runNotificationChecks } from '@shopmaster/db';
 import type { Job } from 'bullmq';
 import { emailSender } from './email-sender';
 
@@ -36,6 +36,13 @@ export async function processNotificationsJob(
         `duplicates=${result.duplicates} skipped=${result.skipped}`,
     );
     return { ok: true, created: result.sent, byType: { DAILY_SUMMARY: result.sent } };
+  }
+  if (job.name === 'auto-rent-invoices') {
+    const result = await runAutoRentInvoices(prisma);
+    logger.log(
+      `auto rent invoices: ${result.tenantsChecked} tenants, created=${result.created} skipped=${result.skipped}`,
+    );
+    return { ok: true, created: result.created, byType: { RENT_INVOICE: result.created } };
   }
   if (job.name === 'daily-digest') {
     const result = await runNotificationChecks(prisma, { emailSender });

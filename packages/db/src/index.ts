@@ -205,3 +205,4 @@ export type TenantScopedClient = ReturnType<typeof tenantScopedClient>;
 
 export * from './notifications';
 export * from './daily-summary';
+export * from './rent-invoices';

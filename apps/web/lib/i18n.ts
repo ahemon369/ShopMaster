@@ -1688,6 +1688,8 @@ export const DICTIONARY = {
     'settings.saving': 'Saving…',
     'settings.save': 'Save settings',
     'settings.dailySummaryEmail': 'Daily summary email',
+    'settings.autoGenerateRent': 'Auto monthly rent invoice',
+    'settings.autoGenerateRentDesc': 'Home Rent: current month rent invoices are created automatically for active leases.',
     'settings.dailySummaryEmailDesc':
       "Every morning at 8:00 (Asia/Dhaka) the owner gets yesterday's sales, profit, collected amount, customer due and low-stock count by email.",
     'settings.sendTestSummary': 'Send test summary',
@@ -4121,6 +4123,8 @@ export const DICTIONARY = {
     'settings.saving': 'সেভ হচ্ছে…',
     'settings.save': 'সেটিংস সেভ করুন',
     'settings.dailySummaryEmail': 'প্রতিদিনের সারসংক্ষেপ ইমেইল',
+    'settings.autoGenerateRent': 'অটো মাসিক ভাড়ার ইনভয়েস',
+    'settings.autoGenerateRentDesc': 'হোম রেন্ট: সক্রিয় লিজের জন্য চলতি মাসের ভাড়ার ইনভয়েস নিজে নিজে তৈরি হবে।',
     'settings.dailySummaryEmailDesc':
       'প্রতিদিন সকাল ৮টায় (Asia/Dhaka) মালিক গতকালের বিক্রি, লাভ, আদায়, ক্রেতার বাকি ও কম মজুদের হিসাব ইমেইলে পাবেন।',
     'settings.sendTestSummary': 'টেস্ট সারসংক্ষেপ পাঠান',
