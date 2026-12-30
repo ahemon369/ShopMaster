@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import { dhakaDateOf } from './notifications';
+import { createNotification, dhakaDateOf } from './notifications';
 
 /**
  * Home Rent auto monthly invoices (Step 1/10, 2026-12-30).
@@ -69,6 +69,9 @@ export async function generateRentInvoicesForTenant(
   month: number,
   statuses: string[] = ['ACTIVE'],
 ): Promise<RentGenerateResult> {
+  // Due annual increases land before billing so the new invoice
+  // uses the increased rent.
+  await applyRentIncreasesForTenant(db, tenantId);
   const leases = await db.rentalLease.findMany({
     where: { tenantId, deletedAt: null, status: { in: statuses as never } },
     select: { id: true, monthlyRent: true, dueDay: true, startDate: true, endDate: true },
@@ -148,4 +151,89 @@ export async function runAutoRentInvoices(
     skipped += result.skipped;
   }
   return { tenantsChecked, created, skipped };
+}
+
+/**
+ * Step 5 rent increase schedule: apply due annual increases for a
+ * tenant's ACTIVE leases (compound catch-up, +1yr per application),
+ * notify once per lease+date applied. Row-locked per lease so
+ * concurrent summary loads cannot double-apply. Returns count.
+ * Math duplicated from @shopmaster/shared applyRentIncrease (db
+ * package cannot import shared without a cycle check — keep in sync).
+ */
+export async function applyRentIncreasesForTenant(
+  db: PrismaClient,
+  tenantId: string,
+  today = dhakaDateOf(new Date()),
+): Promise<{ applied: number; leases: number }> {
+  const due = await db.rentalLease.findMany({
+    where: {
+      tenantId,
+      deletedAt: null,
+      status: 'ACTIVE',
+      annualIncreasePercent: { gt: 0 },
+      nextIncreaseDate: { not: null, lte: new Date(`${today}T00:00:00.000Z`) },
+    },
+    select: { id: true },
+  });
+  let applied = 0;
+  let leases = 0;
+  for (const { id } of due) {
+    const result = await db.$transaction(async (tx: Tx) => {
+      const locked = await tx.$queryRaw`
+        SELECT "id", "monthlyRent"::text AS "monthlyRent",
+               "annualIncreasePercent"::text AS "annualIncreasePercent",
+               "nextIncreaseDate"::text AS "nextIncreaseDate"
+        FROM "RentalLease"
+        WHERE "id" = ${id} AND "tenantId" = ${tenantId}
+          AND "deletedAt" IS NULL AND "status" = 'ACTIVE' FOR UPDATE`;
+      const row = locked[0];
+      if (!row || !row.nextIncreaseDate) return null;
+      const percent = Number(row.annualIncreasePercent);
+      if (!(percent > 0)) return null;
+      let rentPoisha = Math.round(Number(row.monthlyRent) * 100);
+      const oldRentPoisha = rentPoisha;
+      let next = String(row.nextIncreaseDate).slice(0, 10);
+      const firstDate = next;
+      let count = 0;
+      while (next <= today && count < 50) {
+        rentPoisha = Math.round(rentPoisha * (1 + percent / 100));
+        const [y = 0, m = 1, d = 1] = next.split('-').map(Number);
+        const last = new Date(Date.UTC(y + 1, m, 0)).getUTCDate();
+        next = `${y + 1}-${String(m).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
+        count += 1;
+      }
+      if (count === 0) return null;
+      await tx.rentalLease.updateMany({
+        where: { id, tenantId },
+        data: {
+          monthlyRent: (rentPoisha / 100).toFixed(2),
+          nextIncreaseDate: new Date(`${next}T00:00:00.000Z`),
+        },
+      });
+      return { count, oldRentPoisha, rentPoisha, firstDate, next, percent };
+    });
+    if (!result) continue;
+    applied += result.count;
+    leases += 1;
+    const lease = await db.rentalLease.findFirst({
+      where: { id, tenantId },
+      select: {
+        unit: { select: { name: true, property: { select: { name: true } } } },
+        rentalTenant: { select: { name: true } },
+      },
+    }).catch(() => null);
+    await createNotification(db, {
+      tenantId,
+      type: 'RENT_INCREASE',
+      severity: 'INFO',
+      title: `Rent increased ${result.percent}%: ${lease?.unit?.property?.name ?? ''} · ${lease?.unit?.name ?? ''}`,
+      body: `${lease?.rentalTenant?.name ?? ''} — monthly rent ${(result.oldRentPoisha / 100).toFixed(2)} -> ${(result.rentPoisha / 100).toFixed(2)} from ${result.firstDate}. Next increase ${result.next}.`,
+      entityType: 'RentalLease',
+      entityId: id,
+      dedupeKey: `rent-increase:${id}:${result.firstDate}`,
+      metadata: { percent: result.percent, applied: result.count, nextIncreaseDate: result.next },
+    }).catch(() => undefined);
+  }
+  return { applied, leases };
 }

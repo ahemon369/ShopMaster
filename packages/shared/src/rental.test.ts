@@ -3,6 +3,9 @@ import {
   formatContractDate,
   formatContractPeriod, leaseExpiryBucket, leaseRenewalPeriod, daysBetweenDates, addDaysToDate,
   leaseCoversMonth,
+  applyRentIncrease,
+  addYearsToDate,
+  defaultNextIncreaseDate,
   parseRentPeriod,
   rentDueDate,
   rentInvoiceTotals,
@@ -91,5 +94,23 @@ describe('lease expiry + renewal (Step 2)', () => {
     expect(leaseRenewalPeriod('2026-01-01', null)).toBeNull();
     expect(daysBetweenDates('2026-12-30', '2027-01-29')).toBe(30);
     expect(addDaysToDate('2026-12-31', 1)).toBe('2027-01-01');
+  });
+});
+
+describe('rent increase schedule (Step 5)', () => {
+  it('applies once on the date, compounds catch-up, pushes +1yr', () => {
+    expect(addYearsToDate('2024-02-29', 1)).toBe('2025-02-28');
+    expect(defaultNextIncreaseDate('2026-12-01')).toBe('2027-12-01');
+    // Not yet due
+    expect(applyRentIncrease({ rentPoisha: 350_000, annualIncreasePercent: 5, nextIncreaseDate: '2027-12-01', today: '2026-12-30' }))
+      .toEqual({ applied: 0, rentPoisha: 350_000, nextIncreaseDate: '2027-12-01' });
+    // Due today: 3500 -> 3675
+    expect(applyRentIncrease({ rentPoisha: 350_000, annualIncreasePercent: 5, nextIncreaseDate: '2026-12-30', today: '2026-12-30' }))
+      .toEqual({ applied: 1, rentPoisha: 367_500, nextIncreaseDate: '2027-12-30' });
+    // Two missed years compound: 10000 -> 11000 -> 12100
+    expect(applyRentIncrease({ rentPoisha: 1_000_000, annualIncreasePercent: 10, nextIncreaseDate: '2024-06-01', today: '2026-12-30' }))
+      .toEqual({ applied: 3, rentPoisha: 1_331_000, nextIncreaseDate: '2027-06-01' });
+    // No schedule
+    expect(applyRentIncrease({ rentPoisha: 100, annualIncreasePercent: 0, nextIncreaseDate: '2020-01-01', today: '2026-12-30' }).applied).toBe(0);
   });
 });

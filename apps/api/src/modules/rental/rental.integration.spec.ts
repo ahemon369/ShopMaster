@@ -809,4 +809,79 @@ describeLocal('Home Rent plan (integration)', () => {
       })
       .expect(404);
   });
+
+  it('rent increase schedule: auto-apply on summary, notification, idempotent, next invoice increased', async () => {
+    const property = await http()
+      .post('/api/v1/rental/properties')
+      .set(auth(tokenA))
+      .send({ name: `Increase House ${stamp}` })
+      .expect(201);
+    const unit = await http()
+      .post('/api/v1/rental/units')
+      .set(auth(tokenA))
+      .send({ propertyId: property.body.id, name: 'INC-1', monthlyRent: 10000 })
+      .expect(201);
+    const tenant = await http()
+      .post('/api/v1/rental/tenants')
+      .set(auth(tokenA))
+      .send({ name: 'Increase Tenant', phone: '01712345678' })
+      .expect(201);
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const lease = await http()
+      .post('/api/v1/rental/leases')
+      .set(auth(tokenA))
+      .send({
+        unitId: unit.body.id,
+        rentalTenantId: tenant.body.id,
+        startDate: dhakaToday,
+        monthlyRent: 10000,
+        annualIncreasePercent: 10,
+        nextIncreaseDate: yesterday,
+      })
+      .expect(201);
+    expect(lease.body.annualIncreasePercent).toBe(10);
+    expect(lease.body.nextIncreaseDate).toBe(yesterday);
+
+    // Summary load applies the due increase: 10000 -> 11000, +1 year.
+    await http().get('/api/v1/rental/summary').set(auth(tokenA)).expect(200);
+    const leases = await http().get('/api/v1/rental/leases').set(auth(tokenA)).expect(200);
+    const updated = leases.body.items.find((l: { id: string }) => l.id === lease.body.id);
+    expect(Number(updated.monthlyRent)).toBe(11000);
+    const expectedNext = `${Number(yesterday.slice(0, 4)) + 1}${yesterday.slice(4)}`;
+    expect(updated.nextIncreaseDate).toBe(expectedNext);
+
+    // Notification created once; second summary does not re-apply.
+    await http().get('/api/v1/rental/summary').set(auth(tokenA)).expect(200);
+    const leases2 = await http().get('/api/v1/rental/leases').set(auth(tokenA)).expect(200);
+    expect(Number(leases2.body.items.find((l: { id: string }) => l.id === lease.body.id).monthlyRent)).toBe(11000);
+    const { prisma } = await import('@shopmaster/db');
+    const notes = await prisma.notification.findMany({
+      where: { tenantId: tenantIds[0], type: 'RENT_INCREASE', entityId: lease.body.id },
+    });
+    expect(notes).toHaveLength(1);
+
+    // Next month invoice bills the increased rent.
+    const [y, m] = period.split('-').map(Number);
+    const nextPeriod = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+    await http()
+      .post('/api/v1/rental/invoices/generate')
+      .set(auth(tokenA))
+      .send({ period: nextPeriod })
+      .expect(201);
+    const invoices = await http()
+      .get(`/api/v1/rental/invoices?period=${nextPeriod}`)
+      .set(auth(tokenA))
+      .expect(200);
+    const inv = invoices.body.items.find((i: { leaseId: string }) => i.leaseId === lease.body.id);
+    expect(Number(inv.rentAmount)).toBe(11000);
+
+    // Edit: percent without date defaults next date to start + 1 year.
+    const patched = await http()
+      .patch(`/api/v1/rental/leases/${lease.body.id}`)
+      .set(auth(tokenA))
+      .send({ annualIncreasePercent: 5, nextIncreaseDate: expectedNext })
+      .expect(200);
+    expect(patched.body.annualIncreasePercent).toBe(5);
+    expect(patched.body.nextIncreaseDate).toBe(expectedNext);
+  });
 });

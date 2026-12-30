@@ -11,6 +11,7 @@ import {
   leaseCoversMonth,
   leaseExpiryBucket,
   leaseRenewalPeriod,
+  defaultNextIncreaseDate,
   normalizeLimits,
   parseRentPeriod,
   rentDueDate,
@@ -31,6 +32,7 @@ import { dec, poishaOf } from '../../common/money';
 import { currentSubscription } from '../../common/plan-limits';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  applyRentIncreasesForTenant,
   autoGenerateRentEnabled,
   createNotification,
   generateRentInvoicesForTenant,
@@ -256,6 +258,8 @@ export class RentalService {
       advanceAmount: dec(poishaOf(row.advanceAmount)),
       securityDepositAmount: dec(poishaOf(row.securityDepositAmount)),
       kahramaaIncluded: row.kahramaaIncluded ?? false,
+      annualIncreasePercent: Number(row.annualIncreasePercent ?? 0),
+      nextIncreaseDate: dateOnly(row.nextIncreaseDate ?? null),
       status: row.status,
       note: row.note,
       createdAt: row.createdAt,
@@ -570,6 +574,7 @@ export class RentalService {
 
   // ------------------------------------------------------------ summary
   async summary(user: AuthenticatedUser, periodInput?: string) {
+    await applyRentIncreasesForTenant(this.prisma.db, user.tenantId);
     await this.ensureCurrentMonthInvoices(user);
     const db = this.tenant(user);
     const today = dhakaToday();
@@ -962,6 +967,7 @@ export class RentalService {
         throw new BadRequestException('endDate must be on or after startDate');
       }
     }
+    if (dto.nextIncreaseDate) assertValidDhakaDate(dto.nextIncreaseDate, 'nextIncreaseDate');
     const db = this.tenant(user);
     const [unit, rentalTenant] = await Promise.all([
       db.rentalUnit.findFirst({ where: { id: dto.unitId, deletedAt: null } }),
@@ -1009,6 +1015,13 @@ export class RentalService {
           advanceAmount: dec(poishaOf(dto.advanceAmount ?? 0)),
           securityDepositAmount: dec(poishaOf(dto.securityDepositAmount ?? 0)),
           kahramaaIncluded: dto.kahramaaIncluded ?? false,
+          annualIncreasePercent: (dto.annualIncreasePercent ?? 0).toFixed(2),
+          nextIncreaseDate:
+            (dto.annualIncreasePercent ?? 0) > 0
+              ? dhakaDateOnly(dto.nextIncreaseDate ?? defaultNextIncreaseDate(dto.startDate))
+              : dto.nextIncreaseDate
+                ? dhakaDateOnly(dto.nextIncreaseDate)
+                : null,
           status: 'ACTIVE',
           note: dto.note?.trim() || null,
         },
@@ -1066,6 +1079,7 @@ export class RentalService {
     const endDate = dto.endDate ?? dateOnly(existing.endDate);
     if (dto.startDate) assertValidDhakaDate(dto.startDate, 'startDate');
     if (dto.endDate) assertValidDhakaDate(dto.endDate, 'endDate');
+    if (dto.nextIncreaseDate) assertValidDhakaDate(dto.nextIncreaseDate, 'nextIncreaseDate');
     if (endDate && endDate < startDate) {
       throw new BadRequestException('endDate must be on or after startDate');
     }
@@ -1083,6 +1097,16 @@ export class RentalService {
           ? { securityDepositAmount: dec(poishaOf(dto.securityDepositAmount)) }
           : {}),
         ...(dto.kahramaaIncluded !== undefined ? { kahramaaIncluded: dto.kahramaaIncluded } : {}),
+        ...(dto.annualIncreasePercent !== undefined
+          ? { annualIncreasePercent: dto.annualIncreasePercent.toFixed(2) }
+          : {}),
+        ...(dto.nextIncreaseDate !== undefined
+          ? { nextIncreaseDate: dhakaDateOnly(dto.nextIncreaseDate) }
+          : dto.annualIncreasePercent !== undefined &&
+              dto.annualIncreasePercent > 0 &&
+              !existing.nextIncreaseDate
+            ? { nextIncreaseDate: dhakaDateOnly(defaultNextIncreaseDate(startDate)) }
+            : {}),
         ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
       },
     });
@@ -1223,6 +1247,13 @@ export class RentalService {
             poishaOf(dto.securityDepositAmount ?? old.securityDepositAmount),
           ),
           kahramaaIncluded: dto.kahramaaIncluded ?? old.kahramaaIncluded,
+          annualIncreasePercent: (
+            dto.annualIncreasePercent ?? Number(old.annualIncreasePercent ?? 0)
+          ).toFixed(2),
+          nextIncreaseDate:
+            (dto.annualIncreasePercent ?? Number(old.annualIncreasePercent ?? 0)) > 0
+              ? dhakaDateOnly(dto.nextIncreaseDate ?? defaultNextIncreaseDate(startDate))
+              : null,
           status: 'ACTIVE',
           note: old.note,
         },

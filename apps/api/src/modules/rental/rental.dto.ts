@@ -213,6 +213,19 @@ export class CreateRentalLeaseDto {
   @IsBoolean()
   kahramaaIncluded?: boolean;
 
+  @ApiPropertyOptional({ example: 5, description: 'Annual rent increase % (0 = none)' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  annualIncreasePercent?: number;
+
+  @ApiPropertyOptional({ example: '2027-12-01', description: 'Defaults to startDate + 1 year when percent > 0' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  nextIncreaseDate?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -267,6 +280,19 @@ export class UpdateRentalLeaseDto {
   @IsOptional()
   @IsBoolean()
   kahramaaIncluded?: boolean;
+
+  @ApiPropertyOptional({ example: 5, description: 'Annual rent increase % (0 = none)' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  annualIncreasePercent?: number;
+
+  @ApiPropertyOptional({ example: '2027-12-01', description: 'Defaults to startDate + 1 year when percent > 0' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  nextIncreaseDate?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -327,6 +353,19 @@ export class RenewRentalLeaseDto {
   @IsOptional()
   @IsBoolean()
   kahramaaIncluded?: boolean;
+
+  @ApiPropertyOptional({ example: 5, description: 'Annual rent increase % (0 = none)' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  annualIncreasePercent?: number;
+
+  @ApiPropertyOptional({ example: '2027-12-01', description: 'Defaults to startDate + 1 year when percent > 0' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  nextIncreaseDate?: string;
 }
 
 export class GenerateRentInvoicesDto {

@@ -1082,6 +1082,8 @@ export const api = {
     advanceAmount?: number;
     securityDepositAmount?: number;
     kahramaaIncluded?: boolean;
+    annualIncreasePercent?: number;
+    nextIncreaseDate?: string;
     note?: string;
   }) =>
     request<RentalLease & { currentMonthInvoice: { id: string; number: string } | null }>(
@@ -1099,6 +1101,8 @@ export const api = {
       advanceAmount?: number;
       securityDepositAmount?: number;
       kahramaaIncluded?: boolean;
+      annualIncreasePercent?: number;
+      nextIncreaseDate?: string;
     },
   ) =>
     request<RentalLease>(
@@ -1118,6 +1122,8 @@ export const api = {
       advanceAmount?: number;
       securityDepositAmount?: number;
       kahramaaIncluded?: boolean;
+      annualIncreasePercent?: number;
+      nextIncreaseDate?: string;
     } = {},
   ) =>
     request<RentalLease & { renewedFromLeaseId: string }>(
@@ -3130,6 +3136,8 @@ export interface RentalLease {
   advanceAmount: string;
   securityDepositAmount: string;
   kahramaaIncluded: boolean;
+  annualIncreasePercent?: number;
+  nextIncreaseDate?: string | null;
   status: 'ACTIVE' | 'ENDED' | 'CANCELLED';
   note: string | null;
 }

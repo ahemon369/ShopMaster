@@ -3258,6 +3258,9 @@ model RentalLease {
   /// Qatar: rent includes Kahramaa (utilities) when true; when false the
   /// contract rent line reads "+ Kahramaa" and charges are billed extra.
   kahramaaIncluded      Boolean           @default(false)
+  /// Annual rent increase % (0 = none); auto-applied on nextIncreaseDate.
+  annualIncreasePercent Decimal           @default(0) @db.Decimal(5, 2)
+  nextIncreaseDate      DateTime?         @db.Date
   status                RentalLeaseStatus @default(ACTIVE)
   endedAt               DateTime?
   note                  String?

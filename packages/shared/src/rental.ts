@@ -165,3 +165,49 @@ export function leaseRenewalPeriod(
   const start = addDaysToDate(endDate, 1);
   return { startDate: start, endDate: addDaysToDate(start, lengthDays) };
 }
+
+/** Add whole years to YYYY-MM-DD (Feb 29 clamps to Feb 28). */
+export function addYearsToDate(value: string, years: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!m) return value;
+  const year = Number(m[1]) + years;
+  const month = Number(m[2]);
+  const day = Math.min(Number(m[3]), daysInMonth(year, month));
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export interface RentIncreaseResult {
+  applied: number;
+  rentPoisha: number;
+  nextIncreaseDate: string | null;
+}
+
+/**
+ * Auto rent increase: while nextIncreaseDate <= today, compound rent
+ * by annualIncreasePercent (rounded to poisha each year) and push the
+ * date +1 year. Catch-up applies every missed year exactly once.
+ */
+export function applyRentIncrease(input: {
+  rentPoisha: number;
+  annualIncreasePercent: number;
+  nextIncreaseDate: string | null;
+  today: string;
+}): RentIncreaseResult {
+  let rentPoisha = Math.max(0, Math.round(input.rentPoisha));
+  let next = input.nextIncreaseDate;
+  let applied = 0;
+  if (!(input.annualIncreasePercent > 0) || !next) {
+    return { applied, rentPoisha, nextIncreaseDate: next };
+  }
+  while (next <= input.today && applied < 50) {
+    rentPoisha = Math.round(rentPoisha * (1 + input.annualIncreasePercent / 100));
+    next = addYearsToDate(next, 1);
+    applied += 1;
+  }
+  return { applied, rentPoisha, nextIncreaseDate: next };
+}
+
+/** Default first increase date: one year after lease start. */
+export function defaultNextIncreaseDate(startDate: string): string {
+  return addYearsToDate(startDate, 1);
+}

@@ -103,6 +103,8 @@ export default function RentalPage() {
     advanceAmount: '',
     securityDepositAmount: '',
     kahramaaIncluded: false,
+    annualIncreasePercent: '',
+    nextIncreaseDate: '',
   });
 
   const summary = useQuery({
@@ -229,6 +231,8 @@ export default function RentalPage() {
     advanceAmount: '',
     securityDepositAmount: '',
     kahramaaIncluded: false,
+    annualIncreasePercent: '',
+    nextIncreaseDate: '',
   });
   const [collectForm, setCollectForm] = useState({ amount: '', method: 'CASH' });
   const [chargeForm, setChargeForm] = useState({
@@ -300,6 +304,10 @@ export default function RentalPage() {
         ? { securityDepositAmount: Number(leaseForm.securityDepositAmount) }
         : {}),
       kahramaaIncluded: leaseForm.kahramaaIncluded,
+      ...(leaseForm.annualIncreasePercent
+        ? { annualIncreasePercent: Number(leaseForm.annualIncreasePercent) }
+        : {}),
+      ...(leaseForm.nextIncreaseDate ? { nextIncreaseDate: leaseForm.nextIncreaseDate } : {}),
     }),
   );
   const endLease = mutation((id: string) => api.endRentalLease(id));
@@ -313,6 +321,10 @@ export default function RentalPage() {
         advanceAmount: Number(editLeaseForm.advanceAmount) || 0,
         securityDepositAmount: Number(editLeaseForm.securityDepositAmount) || 0,
         kahramaaIncluded: editLeaseForm.kahramaaIncluded,
+        annualIncreasePercent: Number(editLeaseForm.annualIncreasePercent) || 0,
+        ...(editLeaseForm.nextIncreaseDate
+          ? { nextIncreaseDate: editLeaseForm.nextIncreaseDate }
+          : {}),
       }),
     onSuccess: () => {
       setEditingLease(null);
@@ -330,6 +342,8 @@ export default function RentalPage() {
       advanceAmount: lease.advanceAmount,
       securityDepositAmount: lease.securityDepositAmount,
       kahramaaIncluded: lease.kahramaaIncluded,
+      annualIncreasePercent: String(lease.annualIncreasePercent ?? 0),
+      nextIncreaseDate: lease.nextIncreaseDate ?? '',
     });
   };
   const renewLease = useMutation({
@@ -1063,6 +1077,30 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                       })
                     }
                   />
+                  <div>
+                    <Label>{t('rental.annualIncrease')}</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.5"
+                      placeholder="5"
+                      value={leaseForm.annualIncreasePercent}
+                      onChange={(e) =>
+                        setLeaseForm({ ...leaseForm, annualIncreasePercent: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <Label>{t('rental.nextIncrease')}</Label>
+                    <Input
+                      type="date"
+                      value={leaseForm.nextIncreaseDate}
+                      onChange={(e) =>
+                        setLeaseForm({ ...leaseForm, nextIncreaseDate: e.target.value })
+                      }
+                    />
+                  </div>
                   <label className="flex items-center gap-2 text-sm sm:col-span-2">
                     <input
                       type="checkbox"
@@ -1227,6 +1265,13 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                     >
                       {lease.status === 'ACTIVE' ? t('rental.leaseActive') : t('rental.leaseEnded')}
                     </span>
+                    {(lease.annualIncreasePercent ?? 0) > 0 && lease.nextIncreaseDate ? (
+                      <span className="text-muted-foreground">
+                        {t('rental.increaseOn')
+                          .replace('{percent}', String(lease.annualIncreasePercent))
+                          .replace('{date}', lease.nextIncreaseDate)}
+                      </span>
+                    ) : null}
                     {currency === 'QAR' ? (
                       <span className="text-muted-foreground">
                         {lease.kahramaaIncluded
@@ -1732,6 +1777,29 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                         ...editLeaseForm,
                         securityDepositAmount: e.target.value,
                       })
+                    }
+                  />
+                </div>
+                <div>
+                  <Label>{t('rental.annualIncrease')}</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    value={editLeaseForm.annualIncreasePercent}
+                    onChange={(e) =>
+                      setEditLeaseForm({ ...editLeaseForm, annualIncreasePercent: e.target.value })
+                    }
+                  />
+                </div>
+                <div>
+                  <Label>{t('rental.nextIncrease')}</Label>
+                  <Input
+                    type="date"
+                    value={editLeaseForm.nextIncreaseDate}
+                    onChange={(e) =>
+                      setEditLeaseForm({ ...editLeaseForm, nextIncreaseDate: e.target.value })
                     }
                   />
                 </div>
