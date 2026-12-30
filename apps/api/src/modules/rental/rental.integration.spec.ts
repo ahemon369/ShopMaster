@@ -1274,4 +1274,103 @@ describeLocal('Home Rent plan (integration)', () => {
       .send({ settings: { lateFeePercent: 0, lateFeeFlatAmount: 0, lateFeeGraceDays: 5 } })
       .expect(200);
   });
+  it('tenant portal: hashed token link, public due/receipts, regenerate + revoke kill old', async () => {
+    const unit = await http()
+      .post('/api/v1/rental/units')
+      .set(auth(tokenA))
+      .send({ propertyId, name: 'PORTAL-1', monthlyRent: 6000 })
+      .expect(201);
+    const tenant = await http()
+      .post('/api/v1/rental/tenants')
+      .set(auth(tokenA))
+      .send({ name: 'Portal Tenant', phone: '01766666661', nid: '29912345678' })
+      .expect(201);
+    const lease = await http()
+      .post('/api/v1/rental/leases')
+      .set(auth(tokenA))
+      .send({
+        unitId: unit.body.id,
+        rentalTenantId: tenant.body.id,
+        startDate: `${period}-01`,
+        monthlyRent: 6000,
+        dueDay: 5,
+        securityDepositAmount: 6000,
+      })
+      .expect(201);
+    const invId = lease.body.currentMonthInvoice.id;
+    await http()
+      .post(`/api/v1/rental/invoices/${invId}/payments`)
+      .set(auth(tokenA))
+      .send({ amount: 2500, method: 'CASH', reference: 'rcpt-1' })
+      .expect(201);
+
+    // No link yet; cross-tenant owner cannot see/generate.
+    const before = await http()
+      .get(`/api/v1/rental/leases/${lease.body.id}/portal-link`)
+      .set(auth(tokenA))
+      .expect(200);
+    expect(before.body.active).toBe(false);
+    expect(before.body.token).toBeUndefined();
+    await http()
+      .get(`/api/v1/rental/leases/${lease.body.id}/portal-link`)
+      .set(auth(tokenB))
+      .expect(404);
+    await http()
+      .post(`/api/v1/rental/leases/${lease.body.id}/portal-link`)
+      .set(auth(tokenB))
+      .send({})
+      .expect(404);
+
+    const gen = await http()
+      .post(`/api/v1/rental/leases/${lease.body.id}/portal-link`)
+      .set(auth(tokenA))
+      .send({})
+      .expect(201);
+    expect(gen.body.active).toBe(true);
+    expect(gen.body.token.length).toBeGreaterThanOrEqual(40);
+    expect(gen.body.path).toBe(`/tenant-portal/${gen.body.token}`);
+
+    // Only the hash is stored.
+    const { prisma } = await import('@shopmaster/db');
+    const stored = await prisma.rentalPortalToken.findUnique({
+      where: { leaseId: lease.body.id },
+    });
+    expect(stored).toBeTruthy();
+    expect(stored!.tokenHash).not.toBe(gen.body.token);
+    expect(stored!.tokenHash).toHaveLength(64);
+
+    // Public page data: due/invoices/receipts, never the NID/Qatar ID.
+    const pub = await http().get(`/api/v1/public/rental-portal/${gen.body.token}`).expect(200);
+    expect(pub.body.tenantName).toBe('Portal Tenant');
+    expect(pub.body.summary.totalDue).toBe('3500.00');
+    expect(pub.body.summary.totalPaid).toBe('2500.00');
+    expect(pub.body.lease.monthlyRent).toBe('6000.00');
+    expect(pub.body.lease.depositBalance).toBe('6000.00');
+    expect(pub.body.invoices).toHaveLength(1);
+    expect(pub.body.receipts).toHaveLength(1);
+    expect(pub.body.receipts[0].amount).toBe('2500.00');
+    expect(JSON.stringify(pub.body)).not.toContain('29912345678');
+    expect(JSON.stringify(pub.body)).not.toContain('nid');
+
+    await http().get('/api/v1/public/rental-portal/not-a-real-token-1234567890').expect(404);
+
+    // Regenerate: old link dies, new link works.
+    const gen2 = await http()
+      .post(`/api/v1/rental/leases/${lease.body.id}/portal-link`)
+      .set(auth(tokenA))
+      .send({})
+      .expect(201);
+    expect(gen2.body.token).not.toBe(gen.body.token);
+    await http().get(`/api/v1/public/rental-portal/${gen.body.token}`).expect(404);
+    await http().get(`/api/v1/public/rental-portal/${gen2.body.token}`).expect(200);
+
+    // Revoke: link dies; status reflects it without exposing a token.
+    const revoked = await http()
+      .delete(`/api/v1/rental/leases/${lease.body.id}/portal-link`)
+      .set(auth(tokenA))
+      .expect(200);
+    expect(revoked.body.active).toBe(false);
+    expect(revoked.body.token).toBeUndefined();
+    await http().get(`/api/v1/public/rental-portal/${gen2.body.token}`).expect(404);
+  });
 });

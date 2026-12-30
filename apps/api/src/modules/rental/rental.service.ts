@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -112,6 +113,7 @@ const INVOICE_INCLUDE = {
   },
 } as const;
 
+const hashPortalToken = (raw: string) => createHash('sha256').update(raw).digest('hex');
 const maskNid = (nid: string | null): string | null => (nid ? `••••${nid.slice(-4)}` : null);
 const dateOnly = (value: Date | null): string | null =>
   value ? value.toISOString().slice(0, 10) : null;
@@ -2656,5 +2658,183 @@ export class RentalService {
     }
     await db.rentCheque.updateMany({ where: { id }, data: { deletedAt: new Date() } });
     return { ok: true };
+  }
+  // ------------------------------------------------------- tenant portal
+  private async portalLeaseOr404(user: AuthenticatedUser, leaseId: string) {
+    const lease = await this.tenant(user).rentalLease.findFirst({
+      where: { id: leaseId, deletedAt: null },
+      select: { id: true, status: true },
+    });
+    if (!lease) throw new NotFoundException('Lease not found');
+    return lease;
+  }
+
+  private portalStatus(row: Row | null) {
+    return {
+      active: Boolean(row && !row.revokedAt),
+      createdAt: row?.createdAt ?? null,
+      updatedAt: row?.updatedAt ?? null,
+      lastUsedAt: row?.lastUsedAt ?? null,
+      revokedAt: row?.revokedAt ?? null,
+    };
+  }
+
+  /** Owner view of the portal link state (raw token is never stored,
+   * so it cannot be shown again — regenerate to get a fresh link). */
+  async portalLinkStatus(user: AuthenticatedUser, leaseId: string) {
+    await this.portalLeaseOr404(user, leaseId);
+    const row = await this.tenant(user).rentalPortalToken.findFirst({ where: { leaseId } });
+    return { leaseId, ...this.portalStatus(row) };
+  }
+
+  /** Create or regenerate the portal link. Regenerating replaces the
+   * stored hash, so the previous link stops working immediately.
+   * The raw token is returned ONCE here. */
+  async generatePortalLink(user: AuthenticatedUser, leaseId: string) {
+    await this.portalLeaseOr404(user, leaseId);
+    const raw = randomBytes(32).toString('base64url');
+    const row = await this.tenant(user).rentalPortalToken.upsert({
+      where: { leaseId },
+      create: { tenantId: user.tenantId, leaseId, tokenHash: hashPortalToken(raw) },
+      update: { tokenHash: hashPortalToken(raw), revokedAt: null },
+    });
+    return {
+      leaseId,
+      ...this.portalStatus(row),
+      token: raw,
+      path: `/tenant-portal/${raw}`,
+    };
+  }
+
+  async revokePortalLink(user: AuthenticatedUser, leaseId: string) {
+    await this.portalLeaseOr404(user, leaseId);
+    const existing = await this.tenant(user).rentalPortalToken.findFirst({ where: { leaseId } });
+    if (!existing || existing.revokedAt) {
+      return { leaseId, ...this.portalStatus(existing) };
+    }
+    await this.tenant(user).rentalPortalToken.updateMany({
+      where: { id: existing.id },
+      data: { revokedAt: new Date() },
+    });
+    const row = await this.tenant(user).rentalPortalToken.findFirst({ where: { leaseId } });
+    return { leaseId, ...this.portalStatus(row) };
+  }
+
+  /** Public tenant portal (no login): allow-list payload for ONE lease
+   * — due, invoices, receipts (payments), lease summary. Never the
+   * Qatar ID/NID, never other tenants/leases. Unknown/revoked token
+   * is a plain 404 (no oracle). */
+  async publicPortal(rawToken: string) {
+    const token = (rawToken ?? '').trim();
+    if (token.length < 20 || token.length > 200) {
+      throw new NotFoundException('Portal link not found');
+    }
+    const row = await this.prisma.db.rentalPortalToken.findUnique({
+      where: { tokenHash: hashPortalToken(token) },
+      include: {
+        lease: {
+          include: {
+            unit: { include: { property: true } },
+            rentalTenant: { select: { name: true, phone: true } },
+            invoices: {
+              where: { deletedAt: null, status: { not: 'VOID' } },
+              orderBy: [{ periodYear: 'desc' }, { periodMonth: 'desc' }],
+              include: {
+                charges: { orderBy: { createdAt: 'asc' } },
+                payments: {
+                  where: { direction: 'IN' },
+                  orderBy: { paidAt: 'asc' },
+                  select: { id: true, method: true, amount: true, reference: true, paidAt: true },
+                },
+              },
+            },
+            depositTransactions: { orderBy: { createdAt: 'asc' } },
+          },
+        },
+      },
+    });
+    if (!row || row.revokedAt || !row.lease || row.lease.deletedAt) {
+      throw new NotFoundException('Portal link not found');
+    }
+    // Best-effort usage stamp; never fail the page for it.
+    void this.prisma.db.rentalPortalToken
+      .update({ where: { id: row.id }, data: { lastUsedAt: new Date() } })
+      .catch(() => undefined);
+
+    const lease = row.lease;
+    const tenantRow = await this.prisma.db.tenant.findUnique({
+      where: { id: row.tenantId },
+      select: { name: true, logoUrl: true, phone: true, email: true, settings: true },
+    });
+    const settings = mergedBusinessSettings(tenantRow?.settings);
+    const invoices = lease.invoices.map((inv: Row) => this.invoice(inv));
+    const totalDue = lease.invoices.reduce(
+      (sum: number, inv: Row) => sum + poishaOf(inv.dueAmount),
+      0,
+    );
+    const totalPaid = lease.invoices.reduce(
+      (sum: number, inv: Row) => sum + poishaOf(inv.paidAmount),
+      0,
+    );
+    const receipts = lease.invoices.flatMap((inv: Row) =>
+      (inv.payments ?? []).map((p: Row) => ({
+        id: p.id,
+        invoiceId: inv.id,
+        invoiceNumber: inv.number,
+        period: rentPeriodKey(inv.periodYear, inv.periodMonth),
+        method: p.method,
+        amount: dec(poishaOf(p.amount)),
+        reference: p.reference ?? null,
+        paidAt: p.paidAt,
+      })),
+    );
+    receipts.sort((a: Row, b: Row) => +new Date(b.paidAt) - +new Date(a.paidAt));
+    const depositSettled = (lease.depositTransactions ?? []).reduce(
+      (sum: number, tx: Row) => sum + poishaOf(tx.amount),
+      0,
+    );
+    return {
+      currency: settings.currency,
+      company: {
+        name: tenantRow?.name ?? '',
+        logoUrl: tenantRow?.logoUrl ?? null,
+        crNo: settings.crNo || null,
+        phone: tenantRow?.phone ?? null,
+        email: tenantRow?.email ?? null,
+      },
+      tenantName: lease.rentalTenant?.name ?? '',
+      lease: {
+        status: lease.status,
+        startDate: dateOnly(lease.startDate),
+        endDate: dateOnly(lease.endDate),
+        monthlyRent: dec(poishaOf(lease.monthlyRent)),
+        dueDay: lease.dueDay,
+        kahramaaIncluded: lease.kahramaaIncluded ?? false,
+        advanceAmount: dec(poishaOf(lease.advanceAmount)),
+        securityDepositAmount: dec(poishaOf(lease.securityDepositAmount)),
+        depositBalance: dec(Math.max(poishaOf(lease.securityDepositAmount) - depositSettled, 0)),
+        unit: lease.unit
+          ? {
+              name: lease.unit.name,
+              floor: lease.unit.floor,
+              propertyType: lease.unit.propertyType ?? null,
+              property: this.propertyRef(lease.unit.property),
+            }
+          : null,
+      },
+      summary: {
+        totalDue: dec(totalDue),
+        totalPaid: dec(totalPaid),
+        unpaidInvoices: lease.invoices.filter((inv: Row) => poishaOf(inv.dueAmount) > 0).length,
+        nextDueDate:
+          lease.invoices
+            .filter((inv: Row) => poishaOf(inv.dueAmount) > 0)
+            .map((inv: Row) => dateOnly(inv.dueDate))
+            .filter(Boolean)
+            .sort()[0] ?? null,
+      },
+      invoices,
+      receipts,
+    };
   }
 }

@@ -30,6 +30,7 @@ import {
   type RentalDocumentType,
   type RentalLease,
   type RentalLeaseContract,
+  type RentalPortalLinkStatus,
   type RentInvoice,
 } from '@/lib/api';
 import { useLang, type I18nKey } from '@/lib/i18n';
@@ -110,6 +111,9 @@ export default function RentalPage() {
   const [renewingLease, setRenewingLease] = useState<RentalLease | null>(null);
   const [renewRent, setRenewRent] = useState('');
   const [depositLease, setDepositLease] = useState<RentalLease | null>(null);
+  const [portalLease, setPortalLease] = useState<RentalLease | null>(null);
+  const [portalStatus, setPortalStatus] = useState<RentalPortalLinkStatus | null>(null);
+  const [portalUrl, setPortalUrl] = useState('');
   const [depositForm, setDepositForm] = useState({
     type: 'REFUND' as Exclude<RentalDepositTransactionType, 'TRANSFER'>,
     amount: '',
@@ -451,6 +455,44 @@ export default function RentalPage() {
     },
     onError: fail,
   });
+  const openPortal = async (lease: RentalLease) => {
+    setPortalLease(lease);
+    setPortalUrl('');
+    setPortalStatus(null);
+    try {
+      setPortalStatus(await api.rentalPortalLinkStatus(lease.id));
+    } catch (e) {
+      fail(e as Error);
+    }
+  };
+  const generatePortal = useMutation({
+    mutationFn: () => api.generateRentalPortalLink(portalLease!.id),
+    onSuccess: (result) => {
+      setPortalStatus(result);
+      setPortalUrl(`${window.location.origin}${result.path}`);
+      setNotice(t('rental.portalActive'));
+      setError(null);
+    },
+    onError: fail,
+  });
+  const revokePortal = useMutation({
+    mutationFn: () => api.revokeRentalPortalLink(portalLease!.id),
+    onSuccess: (result) => {
+      setPortalStatus(result);
+      setPortalUrl('');
+      setNotice(t('rental.portalInactive'));
+      setError(null);
+    },
+    onError: fail,
+  });
+  const copyPortal = async () => {
+    try {
+      await navigator.clipboard.writeText(portalUrl);
+      setNotice(t('rental.portalCopied'));
+    } catch {
+      setError(portalUrl);
+    }
+  };
   const generate = useMutation({
     mutationFn: () => api.generateRentInvoices(period),
     onSuccess: (result) => {
@@ -1395,6 +1437,9 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                           {t('rental.depositSettle')}
                         </Button>
                       ) : null}
+                      <Button size="sm" variant="outline" onClick={() => openPortal(lease)}>
+                        {t('rental.portalLink')}
+                      </Button>
                       <Button size="sm" variant="outline" onClick={() => printContract(lease.id)}>
                         <Printer className="mr-1 h-4 w-4" aria-hidden />
                         {t('rental.printContract')}
@@ -2117,6 +2162,71 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                   {t('rental.saveLease')}
                 </Button>
                 <Button variant="outline" onClick={() => setEditingLease(null)}>
+                  {t('rental.close')}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {portalLease && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-2 sm:items-center">
+            <div className="w-full max-w-md rounded-xl bg-background p-4 shadow-xl">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-semibold">{t('rental.portalLink')}</h2>
+                  <p className="text-sm text-muted-foreground">
+                    {portalLease.unit?.property?.name} · {portalLease.unit?.name} ·{' '}
+                    {portalLease.rentalTenant?.name}
+                  </p>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => setPortalLease(null)}>
+                  <X className="h-4 w-4" aria-hidden />
+                </Button>
+              </div>
+              <p className="mt-2 text-sm text-muted-foreground">{t('rental.portalHint')}</p>
+              <p className="mt-2 text-sm font-medium">
+                {portalStatus?.active ? t('rental.portalActive') : t('rental.portalInactive')}
+                {portalStatus?.lastUsedAt
+                  ? ` · ${t('rental.portalLastUsed')}: ${new Date(portalStatus.lastUsedAt).toLocaleString()}`
+                  : ''}
+              </p>
+              {portalUrl ? (
+                <div className="mt-3 space-y-2">
+                  <Input readOnly value={portalUrl} onFocus={(e) => e.target.select()} />
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" onClick={copyPortal}>
+                      {t('rental.portalCopy')}
+                    </Button>
+                    {whatsAppLink(portalLease.rentalTenant?.phone, portalUrl) ? (
+                      <Button size="sm" variant="outline" asChild>
+                        <a
+                          href={whatsAppLink(portalLease.rentalTenant?.phone, portalUrl)!}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <MessageCircle className="mr-1 h-4 w-4" aria-hidden />
+                          {t('rental.portalWhatsApp')}
+                        </a>
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button onClick={() => generatePortal.mutate()} disabled={generatePortal.isPending}>
+                  {portalStatus?.active ? t('rental.portalRegenerate') : t('rental.portalGenerate')}
+                </Button>
+                {portalStatus?.active ? (
+                  <Button
+                    variant="outline"
+                    onClick={() => revokePortal.mutate()}
+                    disabled={revokePortal.isPending}
+                  >
+                    {t('rental.portalRevoke')}
+                  </Button>
+                ) : null}
+                <Button variant="outline" onClick={() => setPortalLease(null)}>
                   {t('rental.close')}
                 </Button>
               </div>

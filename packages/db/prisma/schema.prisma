@@ -161,6 +161,7 @@ model Tenant {
   rentalDocuments           RentalDocument[]
   rentCheques               RentCheque[]
   rentalDepositTransactions RentalDepositTransaction[]
+  rentalPortalTokens        RentalPortalToken[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -3285,6 +3286,7 @@ model RentalLease {
   documents           RentalDocument[]
   cheques             RentCheque[]
   depositTransactions RentalDepositTransaction[]
+  portalToken         RentalPortalToken?
 
   @@index([tenantId, unitId, status])
   @@index([tenantId, rentalTenantId])
@@ -3478,4 +3480,24 @@ model RentalDepositTransaction {
   @@index([tenantId, leaseId, createdAt])
   @@index([tenantId, type, createdAt])
   @@index([tenantId, rentInvoiceId])
+}
+
+/// Tenant portal link (Home Rent Step 9): one token per lease, only
+/// the SHA-256 hash is stored — the raw token is shown to the owner
+/// once at generate/regenerate. Revoke sets revokedAt; regenerate
+/// replaces the hash (old link dies immediately).
+model RentalPortalToken {
+  id         String    @id @default(cuid())
+  tenantId   String
+  leaseId    String    @unique
+  tokenHash  String    @unique
+  revokedAt  DateTime?
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  tenant Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lease  RentalLease @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, revokedAt])
 }

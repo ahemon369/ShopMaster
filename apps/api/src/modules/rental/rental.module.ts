@@ -250,6 +250,29 @@ export class RentalController {
     return this.rental.createDepositTransaction(user, id, dto);
   }
 
+  @Get('leases/:id/portal-link')
+  @RequirePermissions('rental.view')
+  @ApiOperation({ summary: 'Tenant portal link status (raw token never stored/shown)' })
+  portalLinkStatus(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.rental.portalLinkStatus(user, id);
+  }
+
+  @Post('leases/:id/portal-link')
+  @RequirePermissions('rental.manage')
+  @ApiOperation({
+    summary: 'Generate/regenerate tenant portal link (token shown once; old link dies)',
+  })
+  generatePortalLink(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.rental.generatePortalLink(user, id);
+  }
+
+  @Delete('leases/:id/portal-link')
+  @RequirePermissions('rental.manage')
+  @ApiOperation({ summary: 'Revoke tenant portal link' })
+  revokePortalLink(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.rental.revokePortalLink(user, id);
+  }
+
   @Post('leases/:id/end')
   @RequirePermissions('rental.manage')
   @ApiOperation({ summary: 'End a lease (unit becomes vacant)' })
@@ -420,8 +443,23 @@ export class RentalController {
   }
 }
 
+/** Unauthenticated tenant portal (/tenant-portal/[token]). Rate-limited
+ * via the global throttle guard's expensive bucket (public/ paths).
+ * Allow-list payload only — never Qatar ID/NID. */
+@ApiTags('public-rental-portal')
+@Controller({ path: 'public/rental-portal', version: '1' })
+export class PublicRentalPortalController {
+  constructor(private readonly rental: RentalService) {}
+
+  @Get(':token')
+  @ApiOperation({ summary: 'Tenant portal: due/invoices/receipts/lease summary' })
+  get(@Param('token') token: string) {
+    return this.rental.publicPortal(token);
+  }
+}
+
 @Module({
-  controllers: [RentalController],
+  controllers: [RentalController, PublicRentalPortalController],
   providers: [RentalService, BranchAccessService],
 })
 export class RentalModule {}

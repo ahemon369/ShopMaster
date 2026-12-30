@@ -1178,6 +1178,28 @@ export const api = {
       { method: 'POST', body: JSON.stringify(input) },
       true,
     ),
+  rentalPortalLinkStatus: (leaseId: string) =>
+    request<RentalPortalLinkStatus>(
+      `/rental/leases/${leaseId}/portal-link`,
+      { method: 'GET' },
+      true,
+    ),
+  generateRentalPortalLink: (leaseId: string) =>
+    request<RentalPortalLinkGenerated>(
+      `/rental/leases/${leaseId}/portal-link`,
+      { method: 'POST', body: '{}' },
+      true,
+    ),
+  revokeRentalPortalLink: (leaseId: string) =>
+    request<RentalPortalLinkStatus>(
+      `/rental/leases/${leaseId}/portal-link`,
+      { method: 'DELETE' },
+      true,
+    ),
+  publicRentalPortal: (token: string) =>
+    request<PublicRentalPortal>(`/public/rental-portal/${encodeURIComponent(token)}`, {
+      method: 'GET',
+    }),
   generateRentInvoices: (period: string) =>
     request<{
       period: string;
@@ -3339,6 +3361,60 @@ export interface RentalLeaseContract {
     nidMasked: string | null;
     address: string | null;
   };
+}
+
+export interface RentalPortalLinkStatus {
+  leaseId: string;
+  active: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+export interface RentalPortalLinkGenerated extends RentalPortalLinkStatus {
+  /** Raw token — shown once; only its hash is stored server-side. */
+  token: string;
+  path: string;
+}
+/** Public tenant portal payload (allow-list; never Qatar ID/NID). */
+export interface PublicRentalPortal {
+  currency: string;
+  company: RentalCompany;
+  tenantName: string;
+  lease: {
+    status: string;
+    startDate: string | null;
+    endDate: string | null;
+    monthlyRent: string;
+    dueDay: number;
+    kahramaaIncluded: boolean;
+    advanceAmount: string;
+    securityDepositAmount: string;
+    depositBalance: string;
+    unit: {
+      name: string;
+      floor: string | null;
+      propertyType: string | null;
+      property?: RentalPropertyRef;
+    } | null;
+  };
+  summary: {
+    totalDue: string;
+    totalPaid: string;
+    unpaidInvoices: number;
+    nextDueDate: string | null;
+  };
+  invoices: RentInvoice[];
+  receipts: {
+    id: string;
+    invoiceId: string;
+    invoiceNumber: string;
+    period: string;
+    method: string;
+    amount: string;
+    reference: string | null;
+    paidAt: string;
+  }[];
 }
 
 export interface SaleExchangeInput {
