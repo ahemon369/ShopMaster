@@ -158,6 +158,7 @@ model Tenant {
   rentInvoices              RentInvoice[]
   rentCharges               RentCharge[]
   rentalMaintenances        RentalMaintenance[]
+  rentalDocuments           RentalDocument[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -3134,6 +3135,13 @@ enum RentInvoiceStatus {
   VOID
 }
 
+enum RentalDocumentType {
+  QATAR_ID
+  CONTRACT
+  CHEQUE
+  OTHER
+}
+
 enum RentChargeType {
   GAS
   WATER
@@ -3167,6 +3175,7 @@ model RentalProperty {
   branch       Branch?             @relation(fields: [branchId], references: [id], onDelete: SetNull)
   units        RentalUnit[]
   maintenances RentalMaintenance[]
+  documents    RentalDocument[]
 
   @@index([tenantId, deletedAt])
   @@index([tenantId, branchId])
@@ -3214,8 +3223,9 @@ model RentalTenant {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
-  tenant Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  leases RentalLease[]
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  leases    RentalLease[]
+  documents RentalDocument[]
 
   @@index([tenantId, phone])
   @@index([tenantId, deletedAt])
@@ -3244,10 +3254,11 @@ model RentalLease {
   createdAt             DateTime          @default(now())
   updatedAt             DateTime          @updatedAt
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  unit         RentalUnit    @relation(fields: [unitId], references: [id], onDelete: Cascade)
-  rentalTenant RentalTenant  @relation(fields: [rentalTenantId], references: [id], onDelete: Restrict)
+  tenant       Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  unit         RentalUnit       @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  rentalTenant RentalTenant     @relation(fields: [rentalTenantId], references: [id], onDelete: Restrict)
   invoices     RentInvoice[]
+  documents    RentalDocument[]
 
   @@index([tenantId, unitId, status])
   @@index([tenantId, rentalTenantId])
@@ -3325,4 +3336,37 @@ model RentalMaintenance {
 
   @@index([tenantId, propertyId, expenseDate])
   @@index([tenantId, deletedAt])
+}
+
+/// Uploaded tenant/lease/property document (Qatar ID copy, signed
+/// contract scan, cheque copy...). File bytes live in R2 via the
+/// rental-doc presigned upload; only the URL/key are stored here.
+/// Links are optional individually, but the API requires at least one.
+model RentalDocument {
+  id             String             @id @default(cuid())
+  tenantId       String
+  rentalTenantId String?
+  leaseId        String?
+  propertyId     String?
+  type           RentalDocumentType @default(OTHER)
+  name           String
+  fileUrl        String
+  /// R2 object key (tenants/{tenantId}/rental-doc/{uuid}.{ext}).
+  fileKey        String?
+  contentType    String?
+  sizeBytes      Int?
+  note           String?
+  deletedAt      DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  tenant       Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  rentalTenant RentalTenant?   @relation(fields: [rentalTenantId], references: [id], onDelete: SetNull)
+  lease        RentalLease?    @relation(fields: [leaseId], references: [id], onDelete: SetNull)
+  property     RentalProperty? @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, rentalTenantId, deletedAt])
+  @@index([tenantId, leaseId, deletedAt])
+  @@index([tenantId, propertyId, deletedAt])
+  @@index([tenantId, type, deletedAt])
 }

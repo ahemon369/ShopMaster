@@ -1,7 +1,16 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MessageCircle, Pencil, Printer, Trash2, X } from 'lucide-react';
+import {
+  ExternalLink,
+  FileText,
+  MessageCircle,
+  Pencil,
+  Printer,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useState } from 'react';
 import {
   formatContractDate,
@@ -14,7 +23,13 @@ import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { api, type RentalLease, type RentalLeaseContract, type RentInvoice } from '@/lib/api';
+import {
+  api,
+  type RentalDocumentType,
+  type RentalLease,
+  type RentalLeaseContract,
+  type RentInvoice,
+} from '@/lib/api';
 import { useLang, type I18nKey } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { whatsAppLink } from '@/lib/whatsapp';
@@ -121,6 +136,11 @@ export default function RentalPage() {
       }),
     enabled: ready,
   });
+  const documents = useQuery({
+    queryKey: ['rental-documents'],
+    queryFn: () => api.rentalDocuments(),
+    enabled: ready,
+  });
   const maintenance = useQuery({
     queryKey: ['rental-maintenance'],
     queryFn: () => api.rentalMaintenance(),
@@ -151,6 +171,7 @@ export default function RentalPage() {
       'rental-units',
       'rental-tenants',
       'rental-leases',
+      'rental-documents',
       'rent-invoices',
       'rental-maintenance',
     ]) {
@@ -205,6 +226,14 @@ export default function RentalPage() {
     amount: '',
     label: '',
   });
+  const [documentForm, setDocumentForm] = useState({
+    rentalTenantId: '',
+    leaseId: '',
+    propertyId: '',
+    type: 'QATAR_ID' as RentalDocumentType,
+    name: '',
+  });
+  const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [maintenanceForm, setMaintenanceForm] = useState({
     propertyId: '',
     unitId: '',
@@ -345,6 +374,32 @@ export default function RentalPage() {
       amount: Number(maintenanceForm.amount),
     }),
   );
+  const uploadDocument = useMutation({
+    mutationFn: () =>
+      api.uploadRentalDocument({
+        file: documentFile!,
+        rentalTenantId: documentForm.rentalTenantId,
+        ...(documentForm.leaseId ? { leaseId: documentForm.leaseId } : {}),
+        ...(documentForm.propertyId ? { propertyId: documentForm.propertyId } : {}),
+        type: documentForm.type,
+        ...(documentForm.name.trim() ? { name: documentForm.name.trim() } : {}),
+      }),
+    onSuccess: () => {
+      setDocumentFile(null);
+      setDocumentForm({ ...documentForm, name: '' });
+      done(t('rental.documentSaved'))();
+    },
+    onError: fail,
+  });
+  const removeDocument = mutation((id: string) => api.deleteRentalDocument(id));
+  const documentTypeLabel = (type: string) =>
+    type === 'QATAR_ID'
+      ? t('rental.docQatarId')
+      : type === 'CONTRACT'
+        ? t('rental.docContract')
+        : type === 'CHEQUE'
+          ? t('rental.docCheque')
+          : t('rental.docOther');
   const remove = mutation((input: { kind: string; id: string }) =>
     input.kind === 'property'
       ? api.deleteRentalProperty(input.id)
@@ -978,6 +1033,129 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
               </div>
             </div>
             <div className={cardClass}>
+              <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold">
+                <FileText className="h-4 w-4" aria-hidden />
+                {t('rental.documents')}
+              </h2>
+              <p className="mb-2 text-xs text-muted-foreground">{t('rental.documentsHint')}</p>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                <select
+                  className={selectClass}
+                  value={documentForm.rentalTenantId}
+                  onChange={(e) =>
+                    setDocumentForm({
+                      ...documentForm,
+                      rentalTenantId: e.target.value,
+                      leaseId: '',
+                    })
+                  }
+                >
+                  <option value="">{t('rental.selectTenant')}</option>
+                  {(tenants.data?.items ?? []).map((tenant) => (
+                    <option key={tenant.id} value={tenant.id}>
+                      {tenant.name} · {tenant.phone}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className={selectClass}
+                  value={documentForm.type}
+                  onChange={(e) =>
+                    setDocumentForm({ ...documentForm, type: e.target.value as RentalDocumentType })
+                  }
+                  aria-label={t('rental.docType')}
+                >
+                  <option value="QATAR_ID">{t('rental.docQatarId')}</option>
+                  <option value="CONTRACT">{t('rental.docContract')}</option>
+                  <option value="CHEQUE">{t('rental.docCheque')}</option>
+                  <option value="OTHER">{t('rental.docOther')}</option>
+                </select>
+                <Input
+                  placeholder={t('rental.docName')}
+                  value={documentForm.name}
+                  onChange={(e) => setDocumentForm({ ...documentForm, name: e.target.value })}
+                />
+                <select
+                  className={selectClass}
+                  value={documentForm.leaseId}
+                  onChange={(e) => setDocumentForm({ ...documentForm, leaseId: e.target.value })}
+                >
+                  <option value="">{t('rental.docLeaseOptional')}</option>
+                  {(leases.data?.items ?? [])
+                    .filter(
+                      (lease) =>
+                        !documentForm.rentalTenantId ||
+                        lease.rentalTenantId === documentForm.rentalTenantId,
+                    )
+                    .map((lease) => (
+                      <option key={lease.id} value={lease.id}>
+                        {lease.unit?.property?.name} · {lease.unit?.name} ·{' '}
+                        {lease.rentalTenant?.name} · {lease.startDate} → {lease.endDate ?? '…'}
+                      </option>
+                    ))}
+                </select>
+                <select
+                  className={selectClass}
+                  value={documentForm.propertyId}
+                  onChange={(e) => setDocumentForm({ ...documentForm, propertyId: e.target.value })}
+                >
+                  <option value="">{t('rental.docPropertyOptional')}</option>
+                  {(properties.data?.items ?? []).map((property) => (
+                    <option key={property.id} value={property.id}>
+                      {property.name}
+                    </option>
+                  ))}
+                </select>
+                <Input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  onChange={(e) => setDocumentFile(e.target.files?.[0] ?? null)}
+                />
+              </div>
+              <Button
+                className="mt-2"
+                onClick={() => uploadDocument.mutate()}
+                disabled={!documentForm.rentalTenantId || !documentFile || uploadDocument.isPending}
+              >
+                <Upload className="mr-1 h-4 w-4" aria-hidden />
+                {uploadDocument.isPending ? t('rental.uploading') : t('rental.uploadDocument')}
+              </Button>
+              <ul className="mt-3 divide-y text-sm">
+                {(documents.data?.items ?? []).map((doc) => (
+                  <li key={doc.id} className="flex flex-wrap items-center gap-2 py-2">
+                    <FileText className="h-4 w-4 text-muted-foreground" aria-hidden />
+                    <span className="font-medium">{doc.name}</span>
+                    <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs dark:bg-zinc-800">
+                      {documentTypeLabel(doc.type)}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {doc.rentalTenant?.name ?? ''}
+                      {doc.property ? ` · ${doc.property.name}` : ''}
+                      {doc.lease?.unit ? ` · ${doc.lease.unit.name}` : ''}
+                    </span>
+                    <span className="ml-auto flex gap-1">
+                      <Button size="sm" variant="outline" asChild>
+                        <a href={doc.fileUrl} target="_blank" rel="noreferrer">
+                          <ExternalLink className="mr-1 h-4 w-4" aria-hidden />
+                          {t('rental.viewDocument')}
+                        </a>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => removeDocument.mutate(doc.id)}
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden />
+                      </Button>
+                    </span>
+                  </li>
+                ))}
+                {(documents.data?.items ?? []).length === 0 ? (
+                  <li className="py-2 text-muted-foreground">{t('rental.noDocuments')}</li>
+                ) : null}
+              </ul>
+            </div>
+            <div className={cardClass}>
               <ul className="divide-y text-sm">
                 {(leases.data?.items ?? []).map((lease) => (
                   <li key={lease.id} className="flex flex-wrap items-center gap-2 py-2">
@@ -1119,12 +1297,20 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                               {invoiceStatusLabel(invoice.status)}
                             </span>
                             {(invoice.status === 'UNPAID' || invoice.status === 'PARTIAL') && (
-                              <Button size="sm" variant="outline" onClick={() => openInvoice(invoice)}>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openInvoice(invoice)}
+                              >
                                 {t('rental.collect')}
                               </Button>
                             )}
                             {(invoice.status === 'PAID' || invoice.status === 'VOID') && (
-                              <Button size="sm" variant="ghost" onClick={() => openInvoice(invoice)}>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => openInvoice(invoice)}
+                              >
                                 {t('rental.receipt')}
                               </Button>
                             )}

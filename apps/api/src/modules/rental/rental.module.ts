@@ -23,11 +23,14 @@ import {
   CreateRentalMaintenanceDto,
   CreateRentalPropertyDto,
   CreateRentalTenantDto,
+  CreateRentalDocumentDto,
   CreateRentalUnitDto,
   EndRentalLeaseDto,
   GenerateRentInvoicesDto,
   ListRentInvoicesQueryDto,
+  ListRentalDocumentsQueryDto,
   RenewRentalLeaseDto,
+  UpdateRentalDocumentDto,
   UpdateRentalLeaseDto,
   UpdateRentalPropertyDto,
   UpdateRentalTenantDto,
@@ -250,6 +253,40 @@ export class RentalController {
   @RequirePermissions('rental.manage')
   voidInvoice(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.rental.voidInvoice(user, id);
+  }
+
+  // ------------------------------------------------------------ documents
+  @Get('documents')
+  @RequirePermissions('rental.view')
+  @ApiOperation({ summary: 'Tenant documents (Qatar ID/contract/cheque copies)' })
+  listDocuments(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ListRentalDocumentsQueryDto,
+  ) {
+    return this.rental.listDocuments(user, query);
+  }
+
+  @Post('documents')
+  @RequirePermissions('rental.manage')
+  @ApiOperation({ summary: 'Save document record after rental-doc presigned upload' })
+  createDocument(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateRentalDocumentDto) {
+    return this.rental.createDocument(user, dto);
+  }
+
+  @Patch('documents/:id')
+  @RequirePermissions('rental.manage')
+  updateDocument(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateRentalDocumentDto,
+  ) {
+    return this.rental.updateDocument(user, id, dto);
+  }
+
+  @Delete('documents/:id')
+  @RequirePermissions('rental.manage')
+  deleteDocument(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.rental.deleteDocument(user, id);
   }
 
   // ---------------------------------------------------------- maintenance

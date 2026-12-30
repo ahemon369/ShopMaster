@@ -1,4 +1,8 @@
-import { BadRequestException, ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import type { Env } from '@shopmaster/config';
 import type { AuthenticatedUser } from '../../common/auth/auth.types';
 import { UploadsService, type PresignSigner } from './uploads.service';
@@ -12,7 +16,10 @@ const configuredEnv = {
   S3_PUBLIC_BASE_URL: 'https://cdn.example.com',
 } as Env;
 
-const user = (tenantId: string, permissions: AuthenticatedUser['permissions']): AuthenticatedUser => ({
+const user = (
+  tenantId: string,
+  permissions: AuthenticatedUser['permissions'],
+): AuthenticatedUser => ({
   userId: 'user-1',
   tenantId,
   membershipId: 'membership-1',
@@ -22,8 +29,8 @@ const user = (tenantId: string, permissions: AuthenticatedUser['permissions']): 
 });
 
 describe('UploadsService.presign (Phase 16)', () => {
-  const signer: jest.MockedFunction<PresignSigner> = jest.fn(async (args) =>
-    `https://signed.example.com/${args.bucket}/${args.key}?sig=test`,
+  const signer: jest.MockedFunction<PresignSigner> = jest.fn(
+    async (args) => `https://signed.example.com/${args.bucket}/${args.key}?sig=test`,
   );
 
   beforeEach(() => signer.mockClear());
@@ -35,9 +42,7 @@ describe('UploadsService.presign (Phase 16)', () => {
       contentType: 'image/png',
       sizeBytes: 12345,
     });
-    expect(result.objectKey).toMatch(
-      /^tenants\/tenant-a\/product-image\/[0-9a-f-]{36}\.png$/,
-    );
+    expect(result.objectKey).toMatch(/^tenants\/tenant-a\/product-image\/[0-9a-f-]{36}\.png$/);
     expect(result.publicUrl).toBe(`https://cdn.example.com/${result.objectKey}`);
     expect(result.uploadUrl).toContain(result.objectKey);
     expect(result.expiresInSeconds).toBe(300);
@@ -128,6 +133,44 @@ describe('UploadsService.presign (Phase 16)', () => {
       code: 'STORAGE_NOT_CONFIGURED',
     });
     expect(signer).not.toHaveBeenCalled();
+  });
+
+  it('rental-doc: rental.manage only, image/PDF up to 10MB', async () => {
+    const svc = new UploadsService(configuredEnv, signer);
+    const manager = user('tenant-a', ['rental.manage']);
+    const pdf = await svc.presign(manager, {
+      purpose: 'rental-doc',
+      contentType: 'application/pdf',
+      sizeBytes: 10 * 1024 * 1024,
+    });
+    expect(pdf.objectKey).toMatch(/^tenants\/tenant-a\/rental-doc\/[0-9a-f-]{36}\.pdf$/);
+    const img = await svc.presign(manager, {
+      purpose: 'rental-doc',
+      contentType: 'image/jpeg',
+      sizeBytes: 2048,
+    });
+    expect(img.objectKey).toMatch(/\.jpg$/);
+    await expect(
+      svc.presign(user('tenant-a', ['rental.view']), {
+        purpose: 'rental-doc',
+        contentType: 'image/png',
+        sizeBytes: 10,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      svc.presign(manager, {
+        purpose: 'rental-doc',
+        contentType: 'image/gif',
+        sizeBytes: 10,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      svc.presign(manager, {
+        purpose: 'rental-doc',
+        contentType: 'application/pdf',
+        sizeBytes: 10 * 1024 * 1024 + 1,
+      }),
+    ).rejects.toThrow(/max 10MB/);
   });
 
   it('omits publicUrl when no public base URL is configured', async () => {

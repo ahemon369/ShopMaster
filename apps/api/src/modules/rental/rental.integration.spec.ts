@@ -261,58 +261,93 @@ describeLocal('Home Rent plan (integration)', () => {
   it('rent finance: P&L other income, day-closing cash, receivable due', async () => {
     const pnl = await http()
       .get(`/api/v1/accounting/profit-loss?from=${period}-01&to=${dhakaToday}`)
-      .set(auth(tokenA)).expect(200);
+      .set(auth(tokenA))
+      .expect(200);
     expect(pnl.body.current.otherIncome).toBe('16200.50');
     expect(pnl.body.current.otherIncomeBySource).toContainEqual(
-      expect.objectContaining({ source: 'Home rent', amount: '16200.50' }));
+      expect.objectContaining({ source: 'Home rent', amount: '16200.50' }),
+    );
     const preview = await http()
       .get(`/api/v1/accounting/day-closing/preview?date=${dhakaToday}`)
-      .set(auth(tokenA)).expect(200);
+      .set(auth(tokenA))
+      .expect(200);
     // Cash rent 6200.50 in otherCashIn/expected; bKash rent in mobile total.
     expect(Number(preview.body.otherCashIn)).toBeGreaterThanOrEqual(6200.5);
     expect(Number(preview.body.mobileTotal)).toBeGreaterThanOrEqual(10000);
     // Next month invoice (lease still active) becomes receivable.
     const [y, m] = period.split('-').map(Number);
     const next = m === 12 ? `${y! + 1}-01` : `${y}-${String(m! + 1).padStart(2, '0')}`;
-    await http().post('/api/v1/rental/invoices/generate').set(auth(tokenA))
-      .send({ period: next }).expect(201);
+    await http()
+      .post('/api/v1/rental/invoices/generate')
+      .set(auth(tokenA))
+      .send({ period: next })
+      .expect(201);
     const recv = await http().get('/api/v1/accounting/receivables').set(auth(tokenA)).expect(200);
     expect(recv.body.totalReceivable).toBe('15000.00');
-    const fin = await http().get('/api/v1/accounting/financial-summary').set(auth(tokenA)).expect(200);
+    const fin = await http()
+      .get('/api/v1/accounting/financial-summary')
+      .set(auth(tokenA))
+      .expect(200);
     expect(fin.body.rentReceivables).toBe('15000.00');
     expect(fin.body.receivables).toBe('15000.00');
   });
 
-
   it('auto monthly invoice: summary load creates, toggle off stops', async () => {
-    const unit2 = await http().post('/api/v1/rental/units').set(auth(tokenA))
-      .send({ propertyId, name: 'Auto-1', monthlyRent: 9000 }).expect(201);
+    const unit2 = await http()
+      .post('/api/v1/rental/units')
+      .set(auth(tokenA))
+      .send({ propertyId, name: 'Auto-1', monthlyRent: 9000 })
+      .expect(201);
     // Toggle OFF first: lease created in a past month so lease-create
     // auto-create does not fire; summary must not create either.
-    await http().patch('/api/v1/businesses/current').set(auth(tokenA))
-      .send({ settings: { autoGenerateRent: false } }).expect(200);
-    const lease2 = await http().post('/api/v1/rental/leases').set(auth(tokenA))
-      .send({ unitId: unit2.body.id, rentalTenantId, startDate: `${period}-01`, monthlyRent: 9000, dueDay: 5 })
+    await http()
+      .patch('/api/v1/businesses/current')
+      .set(auth(tokenA))
+      .send({ settings: { autoGenerateRent: false } })
+      .expect(200);
+    const lease2 = await http()
+      .post('/api/v1/rental/leases')
+      .set(auth(tokenA))
+      .send({
+        unitId: unit2.body.id,
+        rentalTenantId,
+        startDate: `${period}-01`,
+        monthlyRent: 9000,
+        dueDay: 5,
+      })
       .expect(201);
     // Remove lease-create's own invoice so only auto-generate can recreate it.
     const { prisma } = await import('@shopmaster/db');
     await prisma.rentInvoice.deleteMany({ where: { leaseId: lease2.body.id } });
     await http().get(`/api/v1/rental/summary?period=${period}`).set(auth(tokenA)).expect(200);
-    let list = await http().get(`/api/v1/rental/invoices?period=${period}&pageSize=50`)
-      .set(auth(tokenA)).expect(200);
-    expect(list.body.items.some((i: { leaseId: string }) => i.leaseId === lease2.body.id)).toBe(false);
+    let list = await http()
+      .get(`/api/v1/rental/invoices?period=${period}&pageSize=50`)
+      .set(auth(tokenA))
+      .expect(200);
+    expect(list.body.items.some((i: { leaseId: string }) => i.leaseId === lease2.body.id)).toBe(
+      false,
+    );
     // Toggle ON: next summary load auto-creates; rerun idempotent.
-    await http().patch('/api/v1/businesses/current').set(auth(tokenA))
-      .send({ settings: { autoGenerateRent: true } }).expect(200);
+    await http()
+      .patch('/api/v1/businesses/current')
+      .set(auth(tokenA))
+      .send({ settings: { autoGenerateRent: true } })
+      .expect(200);
     await http().get(`/api/v1/rental/summary?period=${period}`).set(auth(tokenA)).expect(200);
     await http().get('/api/v1/rental/invoices').set(auth(tokenA)).expect(200);
-    list = await http().get(`/api/v1/rental/invoices?period=${period}&pageSize=50`)
-      .set(auth(tokenA)).expect(200);
+    list = await http()
+      .get(`/api/v1/rental/invoices?period=${period}&pageSize=50`)
+      .set(auth(tokenA))
+      .expect(200);
     const auto = list.body.items.filter((i: { leaseId: string }) => i.leaseId === lease2.body.id);
     expect(auto).toHaveLength(1);
     expect(auto[0].totalAmount).toBe('9000.00');
     expect(auto[0].status).toBe('UNPAID');
-    await http().post(`/api/v1/rental/leases/${lease2.body.id}/end`).set(auth(tokenA)).send({}).expect(201);
+    await http()
+      .post(`/api/v1/rental/leases/${lease2.body.id}/end`)
+      .set(auth(tokenA))
+      .send({})
+      .expect(201);
   });
 
   it('cross-tenant isolation + lease end makes unit vacant', async () => {
@@ -547,5 +582,84 @@ describeLocal('Home Rent plan (integration)', () => {
       .set(auth(tokenB))
       .send({})
       .expect(404);
+  });
+
+  it('tenant documents: create/list/filter/patch/delete + cross-tenant isolation', async () => {
+    const tenantAId = tenantIds[0];
+    const created = await http()
+      .post('/api/v1/rental/documents')
+      .set(auth(tokenA))
+      .send({
+        rentalTenantId,
+        leaseId,
+        type: 'QATAR_ID',
+        name: 'Qatar ID copy',
+        fileUrl: `https://cdn.example.com/tenants/${tenantAId}/rental-doc/fake-id.png`,
+        fileKey: `tenants/${tenantAId}/rental-doc/fake-id.png`,
+        contentType: 'image/png',
+        sizeBytes: 12345,
+      })
+      .expect(201);
+    expect(created.body.type).toBe('QATAR_ID');
+    expect(created.body.rentalTenant.id).toBe(rentalTenantId);
+    // Lease link fills property from the lease unit.
+    expect(created.body.property.id).toBe(propertyId);
+    const docId = created.body.id;
+
+    const list = await http()
+      .get(`/api/v1/rental/documents?rentalTenantId=${rentalTenantId}&type=QATAR_ID`)
+      .set(auth(tokenA))
+      .expect(200);
+    expect(list.body.items.map((d: { id: string }) => d.id)).toContain(docId);
+
+    // No link at all is rejected; another tenant's fileKey is rejected.
+    await http()
+      .post('/api/v1/rental/documents')
+      .set(auth(tokenA))
+      .send({ type: 'OTHER', name: 'Orphan', fileUrl: 'https://cdn.example.com/x.pdf' })
+      .expect(422);
+    await http()
+      .post('/api/v1/rental/documents')
+      .set(auth(tokenA))
+      .send({
+        rentalTenantId,
+        type: 'CONTRACT',
+        name: 'Stolen key',
+        fileUrl: 'https://cdn.example.com/tenants/other/rental-doc/x.pdf',
+        fileKey: 'tenants/other-tenant/rental-doc/x.pdf',
+      })
+      .expect(422);
+    // Cross-tenant: B sees nothing, cannot patch/delete A's document,
+    // and cannot link A's rental tenant.
+    const listB = await http().get('/api/v1/rental/documents').set(auth(tokenB)).expect(200);
+    expect(listB.body.items).toHaveLength(0);
+    await http()
+      .patch(`/api/v1/rental/documents/${docId}`)
+      .set(auth(tokenB))
+      .send({ name: 'Hijack' })
+      .expect(404);
+    await http().delete(`/api/v1/rental/documents/${docId}`).set(auth(tokenB)).expect(404);
+    await http()
+      .post('/api/v1/rental/documents')
+      .set(auth(tokenB))
+      .send({
+        rentalTenantId,
+        type: 'OTHER',
+        name: 'Cross link',
+        fileUrl: 'https://cdn.example.com/x.pdf',
+      })
+      .expect(404);
+
+    const patched = await http()
+      .patch(`/api/v1/rental/documents/${docId}`)
+      .set(auth(tokenA))
+      .send({ name: 'Qatar ID (front)', type: 'OTHER' })
+      .expect(200);
+    expect(patched.body.name).toBe('Qatar ID (front)');
+    expect(patched.body.type).toBe('OTHER');
+
+    await http().delete(`/api/v1/rental/documents/${docId}`).set(auth(tokenA)).expect(200);
+    const after = await http().get('/api/v1/rental/documents').set(auth(tokenA)).expect(200);
+    expect(after.body.items.map((d: { id: string }) => d.id)).not.toContain(docId);
   });
 });

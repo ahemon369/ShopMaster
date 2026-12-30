@@ -195,6 +195,26 @@ export function validateLogoFile(file: { type: string; size: number }): string |
   return null;
 }
 
+/** Rental document limits mirror the API rental-doc rule (uploads.service). */
+export const RENTAL_DOC_MAX_BYTES = 10 * 1024 * 1024;
+export const RENTAL_DOC_CONTENT_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+] as const;
+
+/** Returns an error message, or null when the file is an acceptable
+ * tenant document (Qatar ID / contract / cheque copy). */
+export function validateRentalDocumentFile(file: { type: string; size: number }): string | null {
+  if (!(RENTAL_DOC_CONTENT_TYPES as readonly string[]).includes(file.type)) {
+    return 'Document must be a JPG, PNG, WebP image or PDF';
+  }
+  if (!Number.isInteger(file.size) || file.size <= 0) return 'Document file is empty';
+  if (file.size > RENTAL_DOC_MAX_BYTES) return 'Document must be 10MB or smaller';
+  return null;
+}
+
 async function uploadImage(
   file: File,
   purpose: 'product-image' | 'business-logo',
@@ -221,6 +241,40 @@ async function uploadImage(
   // Prefer the public CDN URL; without one the object key URL only works
   // if the bucket itself is public — the server documents this.
   return presign.publicUrl ?? presign.uploadUrl.split('?')[0] ?? presign.objectKey;
+}
+
+/** Rental-doc upload: presign (rental.manage) -> PUT to R2 -> URL + key
+ * for the RentalDocument record. */
+async function uploadRentalDocumentFile(file: File): Promise<{ fileUrl: string; fileKey: string }> {
+  const invalid = validateRentalDocumentFile(file);
+  if (invalid) throw new ApiError(invalid, 400);
+  const presign = await request<{
+    uploadUrl: string;
+    objectKey: string;
+    publicUrl?: string;
+    requiredHeaders: Record<string, string>;
+  }>(
+    '/uploads/presign',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        purpose: 'rental-doc',
+        contentType: file.type,
+        sizeBytes: file.size,
+      }),
+    },
+    true,
+  );
+  const put = await fetch(presign.uploadUrl, {
+    method: 'PUT',
+    headers: presign.requiredHeaders,
+    body: file,
+  });
+  if (!put.ok) throw new ApiError(`Document upload failed (${put.status})`, put.status);
+  return {
+    fileUrl: presign.publicUrl ?? presign.uploadUrl.split('?')[0] ?? presign.objectKey,
+    fileKey: presign.objectKey,
+  };
 }
 
 export const api = {
@@ -915,6 +969,63 @@ export const api = {
     request<RentalTenant>('/rental/tenants', { method: 'POST', body: JSON.stringify(input) }, true),
   deleteRentalTenant: (id: string) =>
     request<{ ok: true }>(`/rental/tenants/${id}`, { method: 'DELETE' }, true),
+  rentalDocuments: (
+    params: { rentalTenantId?: string; leaseId?: string; propertyId?: string; type?: string } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.rentalTenantId) qs.set('rentalTenantId', params.rentalTenantId);
+    if (params.leaseId) qs.set('leaseId', params.leaseId);
+    if (params.propertyId) qs.set('propertyId', params.propertyId);
+    if (params.type) qs.set('type', params.type);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{ items: RentalDocument[] }>(
+      `/rental/documents${suffix}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  /** Upload file to R2 (rental-doc purpose) then save the document record. */
+  uploadRentalDocument: async (input: {
+    file: File;
+    rentalTenantId?: string;
+    leaseId?: string;
+    propertyId?: string;
+    type: RentalDocumentType;
+    name?: string;
+    note?: string;
+  }): Promise<RentalDocument> => {
+    const { fileUrl, fileKey } = await uploadRentalDocumentFile(input.file);
+    return request<RentalDocument>(
+      '/rental/documents',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(input.rentalTenantId ? { rentalTenantId: input.rentalTenantId } : {}),
+          ...(input.leaseId ? { leaseId: input.leaseId } : {}),
+          ...(input.propertyId ? { propertyId: input.propertyId } : {}),
+          type: input.type,
+          name: input.name?.trim() || input.file.name,
+          fileUrl,
+          fileKey,
+          contentType: input.file.type,
+          sizeBytes: input.file.size,
+          ...(input.note?.trim() ? { note: input.note.trim() } : {}),
+        }),
+      },
+      true,
+    );
+  },
+  updateRentalDocument: (
+    id: string,
+    input: { name?: string; type?: RentalDocumentType; note?: string },
+  ) =>
+    request<RentalDocument>(
+      `/rental/documents/${id}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
+  deleteRentalDocument: (id: string) =>
+    request<{ ok: true }>(`/rental/documents/${id}`, { method: 'DELETE' }, true),
   rentalLeases: (status?: string) =>
     request<{ items: RentalLease[] }>(
       `/rental/leases${status ? `?status=${encodeURIComponent(status)}` : ''}`,
@@ -2899,6 +3010,31 @@ export interface RentalTenant {
   address: string | null;
   note: string | null;
   activeLeases?: number;
+}
+export type RentalDocumentType = 'QATAR_ID' | 'CONTRACT' | 'CHEQUE' | 'OTHER';
+export interface RentalDocument {
+  id: string;
+  rentalTenantId: string | null;
+  leaseId: string | null;
+  propertyId: string | null;
+  type: RentalDocumentType;
+  name: string;
+  fileUrl: string;
+  fileKey: string | null;
+  contentType: string | null;
+  sizeBytes: number | null;
+  note: string | null;
+  rentalTenant: { id: string; name: string; phone: string } | null;
+  lease: {
+    id: string;
+    status: string;
+    startDate: string | null;
+    endDate: string | null;
+    unit: { id: string; name: string } | null;
+  } | null;
+  property: { id: string; name: string } | null;
+  createdAt: string;
+  updatedAt: string;
 }
 export interface RentalLease {
   id: string;

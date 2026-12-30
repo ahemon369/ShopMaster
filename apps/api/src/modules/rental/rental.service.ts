@@ -42,11 +42,14 @@ import type {
   CreateRentalMaintenanceDto,
   CreateRentalPropertyDto,
   CreateRentalTenantDto,
+  CreateRentalDocumentDto,
   CreateRentalUnitDto,
   EndRentalLeaseDto,
   GenerateRentInvoicesDto,
   ListRentInvoicesQueryDto,
+  ListRentalDocumentsQueryDto,
   RenewRentalLeaseDto,
+  UpdateRentalDocumentDto,
   UpdateRentalLeaseDto,
   UpdateRentalPropertyDto,
   UpdateRentalTenantDto,
@@ -304,6 +307,37 @@ export class RentalService {
             rentalTenant: row.lease.rentalTenant,
           }
         : undefined,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  private document(row: Row) {
+    return {
+      id: row.id,
+      rentalTenantId: row.rentalTenantId,
+      leaseId: row.leaseId,
+      propertyId: row.propertyId,
+      type: row.type,
+      name: row.name,
+      fileUrl: row.fileUrl,
+      fileKey: row.fileKey,
+      contentType: row.contentType,
+      sizeBytes: row.sizeBytes,
+      note: row.note,
+      rentalTenant: row.rentalTenant
+        ? { id: row.rentalTenant.id, name: row.rentalTenant.name, phone: row.rentalTenant.phone }
+        : null,
+      lease: row.lease
+        ? {
+            id: row.lease.id,
+            status: row.lease.status,
+            startDate: dateOnly(row.lease.startDate),
+            endDate: dateOnly(row.lease.endDate),
+            unit: row.lease.unit ? { id: row.lease.unit.id, name: row.lease.unit.name } : null,
+          }
+        : null,
+      property: row.property ? { id: row.property.id, name: row.property.name } : null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
@@ -1169,8 +1203,14 @@ export class RentalService {
           include: {
             property: {
               select: {
-                id: true, name: true, address: true, buildingNo: true,
-                zone: true, street: true, eleNo: true, area: true,
+                id: true,
+                name: true,
+                address: true,
+                buildingNo: true,
+                zone: true,
+                street: true,
+                eleNo: true,
+                area: true,
               },
             },
           },
@@ -1542,5 +1582,140 @@ export class RentalService {
       note: created.note,
       createdAt: created.createdAt,
     };
+  }
+
+  // ------------------------------------------------------------ documents
+  private readonly documentInclude = {
+    rentalTenant: { select: { id: true, name: true, phone: true } },
+    lease: {
+      select: {
+        id: true,
+        status: true,
+        startDate: true,
+        endDate: true,
+        unit: { select: { id: true, name: true } },
+      },
+    },
+    property: { select: { id: true, name: true } },
+  } as const;
+
+  /** Validate document links inside this tenant; a lease link fills
+   * tenant/property from the lease and rejects mismatched links. */
+  private async resolveDocumentLinks(
+    user: AuthenticatedUser,
+    input: { rentalTenantId?: string; leaseId?: string; propertyId?: string },
+  ) {
+    const db = this.tenant(user);
+    let { rentalTenantId, leaseId, propertyId } = input;
+    if (leaseId) {
+      const lease = await db.rentalLease.findFirst({
+        where: { id: leaseId, deletedAt: null },
+        include: { unit: { select: { propertyId: true } } },
+      });
+      if (!lease) throw new NotFoundException('Lease not found');
+      if (rentalTenantId && rentalTenantId !== lease.rentalTenantId) {
+        throw new UnprocessableEntityException('Tenant does not match the lease');
+      }
+      if (propertyId && propertyId !== lease.unit.propertyId) {
+        throw new UnprocessableEntityException('Property does not match the lease');
+      }
+      rentalTenantId = lease.rentalTenantId;
+      propertyId = lease.unit.propertyId;
+    }
+    if (rentalTenantId) {
+      const tenant = await db.rentalTenant.findFirst({
+        where: { id: rentalTenantId, deletedAt: null },
+      });
+      if (!tenant) throw new NotFoundException('Rental tenant not found');
+    }
+    if (propertyId) {
+      const property = await db.rentalProperty.findFirst({
+        where: { id: propertyId, deletedAt: null },
+      });
+      if (!property) throw new NotFoundException('Property not found');
+    }
+    if (!rentalTenantId && !leaseId && !propertyId) {
+      throw new UnprocessableEntityException('Link the document to a tenant, lease or property');
+    }
+    return {
+      rentalTenantId: rentalTenantId ?? null,
+      leaseId: leaseId ?? null,
+      propertyId: propertyId ?? null,
+    };
+  }
+
+  async listDocuments(user: AuthenticatedUser, query: ListRentalDocumentsQueryDto) {
+    const rows = await this.tenant(user).rentalDocument.findMany({
+      where: {
+        deletedAt: null,
+        ...(query.rentalTenantId ? { rentalTenantId: query.rentalTenantId } : {}),
+        ...(query.leaseId ? { leaseId: query.leaseId } : {}),
+        ...(query.propertyId ? { propertyId: query.propertyId } : {}),
+        ...(query.type ? { type: query.type } : {}),
+      },
+      include: this.documentInclude,
+      orderBy: { createdAt: 'desc' },
+    });
+    return { items: rows.map((r: Row) => this.document(r)) };
+  }
+
+  async createDocument(user: AuthenticatedUser, dto: CreateRentalDocumentDto) {
+    // The object key must be this tenant's rental-doc prefix — a client
+    // cannot register another tenant's uploaded file as its document.
+    if (dto.fileKey && !dto.fileKey.startsWith(`tenants/${user.tenantId}/rental-doc/`)) {
+      throw new UnprocessableEntityException('fileKey does not belong to this business');
+    }
+    const links = await this.resolveDocumentLinks(user, dto);
+    const created = await this.tenant(user).rentalDocument.create({
+      data: {
+        tenantId: user.tenantId,
+        ...links,
+        type: dto.type,
+        name: dto.name.trim(),
+        fileUrl: dto.fileUrl.trim(),
+        fileKey: dto.fileKey?.trim() || null,
+        contentType: dto.contentType ?? null,
+        sizeBytes: dto.sizeBytes ?? null,
+        note: dto.note?.trim() || null,
+      },
+      include: this.documentInclude,
+    });
+    return this.document(created);
+  }
+
+  async updateDocument(user: AuthenticatedUser, id: string, dto: UpdateRentalDocumentDto) {
+    const db = this.tenant(user);
+    const existing = await db.rentalDocument.findFirst({ where: { id, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Document not found');
+    const links =
+      dto.rentalTenantId !== undefined || dto.leaseId !== undefined || dto.propertyId !== undefined
+        ? await this.resolveDocumentLinks(user, {
+            rentalTenantId: dto.rentalTenantId ?? existing.rentalTenantId ?? undefined,
+            leaseId: dto.leaseId ?? existing.leaseId ?? undefined,
+            propertyId: dto.propertyId ?? existing.propertyId ?? undefined,
+          })
+        : null;
+    await db.rentalDocument.updateMany({
+      where: { id },
+      data: {
+        ...(links ?? {}),
+        ...(dto.type !== undefined ? { type: dto.type } : {}),
+        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
+      },
+    });
+    return this.document(
+      await db.rentalDocument.findFirst({ where: { id }, include: this.documentInclude }),
+    );
+  }
+
+  async deleteDocument(user: AuthenticatedUser, id: string) {
+    const db = this.tenant(user);
+    const existing = await db.rentalDocument.findFirst({ where: { id, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Document not found');
+    // Soft-delete the record; the R2 object is left for storage
+    // lifecycle cleanup (no delete permission on the presign path).
+    await db.rentalDocument.updateMany({ where: { id }, data: { deletedAt: new Date() } });
+    return { ok: true };
   }
 }

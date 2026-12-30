@@ -23,7 +23,13 @@ import type { AuthenticatedUser } from '../../common/auth/auth.types';
  * never a fake URL. Bucket CORS must allow PUT from the web origin
  * (docs/deployment/ENVIRONMENT.md §Storage).
  */
-export const UPLOAD_PURPOSES = ['product-image', 'business-logo', 'invoice', 'document'] as const;
+export const UPLOAD_PURPOSES = [
+  'product-image',
+  'business-logo',
+  'invoice',
+  'document',
+  'rental-doc',
+] as const;
 export type UploadPurpose = (typeof UPLOAD_PURPOSES)[number];
 
 interface PurposeRule {
@@ -54,6 +60,13 @@ export const UPLOAD_RULES: Record<UploadPurpose, PurposeRule> = {
   document: {
     permissions: ['tenant.settings.manage'],
     types: { 'application/pdf': 'pdf' },
+    maxBytes: 10 * MB,
+  },
+  // Home Rent tenant documents: Qatar ID copy / contract scan / cheque
+  // copy as photo or PDF. rental.manage only (owner/manager), 10MB.
+  'rental-doc': {
+    permissions: ['rental.manage'],
+    types: { ...IMAGE_TYPES, 'application/pdf': 'pdf' },
     maxBytes: 10 * MB,
   },
 };
@@ -103,9 +116,9 @@ export class UploadsService {
   get configured(): boolean {
     return Boolean(
       this.env.S3_ENDPOINT &&
-        this.env.S3_BUCKET &&
-        this.env.S3_ACCESS_KEY_ID &&
-        this.env.S3_SECRET_ACCESS_KEY,
+      this.env.S3_BUCKET &&
+      this.env.S3_ACCESS_KEY_ID &&
+      this.env.S3_SECRET_ACCESS_KEY,
     );
   }
 

@@ -462,3 +462,125 @@ export class CreateRentalMaintenanceDto {
   @MaxLength(500)
   note?: string;
 }
+
+export const RENTAL_DOCUMENT_TYPES = ['QATAR_ID', 'CONTRACT', 'CHEQUE', 'OTHER'] as const;
+export type RentalDocumentType = (typeof RENTAL_DOCUMENT_TYPES)[number];
+
+/** Tenant document metadata; file bytes go browser -> R2 via the
+ * rental-doc presigned upload, then this record stores URL/key. */
+export class CreateRentalDocumentDto {
+  @ApiPropertyOptional({ description: 'Rental tenant link (at least one link required)' })
+  @IsOptional()
+  @IsString()
+  rentalTenantId?: string;
+
+  @ApiPropertyOptional({ description: 'Lease link' })
+  @IsOptional()
+  @IsString()
+  leaseId?: string;
+
+  @ApiPropertyOptional({ description: 'Property link' })
+  @IsOptional()
+  @IsString()
+  propertyId?: string;
+
+  @ApiProperty({ enum: RENTAL_DOCUMENT_TYPES, example: 'QATAR_ID' })
+  @IsEnum(RENTAL_DOCUMENT_TYPES)
+  type!: RentalDocumentType;
+
+  @ApiProperty({ example: 'Qatar ID copy' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  name!: string;
+
+  @ApiProperty({ description: 'Public file URL returned by the rental-doc upload' })
+  @IsString()
+  @MaxLength(1000)
+  @Matches(/^https?:\/\//, { message: 'fileUrl must be an http(s) URL' })
+  fileUrl!: string;
+
+  @ApiPropertyOptional({ description: 'R2 object key from presign (tenant-prefixed)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  fileKey?: string;
+
+  @ApiPropertyOptional({ enum: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'] })
+  @IsOptional()
+  @IsEnum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
+  contentType?: string;
+
+  @ApiPropertyOptional({ description: 'File size in bytes (max 10MB)' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10 * 1024 * 1024)
+  sizeBytes?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+/** Rename/retype/relink a document; file itself is replaced by
+ * uploading a new document and deleting the old record. */
+export class UpdateRentalDocumentDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  rentalTenantId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  leaseId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  propertyId?: string;
+
+  @ApiPropertyOptional({ enum: RENTAL_DOCUMENT_TYPES })
+  @IsOptional()
+  @IsEnum(RENTAL_DOCUMENT_TYPES)
+  type?: RentalDocumentType;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  name?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+export class ListRentalDocumentsQueryDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  rentalTenantId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  leaseId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  propertyId?: string;
+
+  @ApiPropertyOptional({ enum: RENTAL_DOCUMENT_TYPES })
+  @IsOptional()
+  @IsEnum(RENTAL_DOCUMENT_TYPES)
+  type?: RentalDocumentType;
+}
