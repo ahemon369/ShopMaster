@@ -938,6 +938,23 @@ export const api = {
       { method: 'POST', body: JSON.stringify(input) },
       true,
     ),
+  updateRentalLease: (
+    id: string,
+    input: {
+      startDate?: string;
+      endDate?: string;
+      monthlyRent?: number;
+      dueDay?: number;
+      advanceAmount?: number;
+      securityDepositAmount?: number;
+      kahramaaIncluded?: boolean;
+    },
+  ) =>
+    request<RentalLease>(
+      `/rental/leases/${id}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+      true,
+    ),
   rentalLeaseContract: (id: string) =>
     request<RentalLeaseContract>(`/rental/leases/${id}/contract`, { method: 'GET' }, true),
   endRentalLease: (id: string, input: { endDate?: string } = {}) =>

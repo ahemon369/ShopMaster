@@ -53,6 +53,34 @@ describe('api 401 refresh retry', () => {
   });
 });
 
+describe('rental lease edit', () => {
+  it('PATCHes lease terms incl. start date and Kahramaa toggle', async () => {
+    useSessionStore.getState().setSession('token', 'tenant-1');
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(200, { id: 'lease-1' }));
+    vi.stubGlobal('fetch', fetchMock);
+    await api.updateRentalLease('lease-1', {
+      startDate: '2026-12-01',
+      endDate: '2027-11-30',
+      monthlyRent: 3500,
+      dueDay: 1,
+      advanceAmount: 0,
+      securityDepositAmount: 0,
+      kahramaaIncluded: false,
+    });
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/rental/leases/lease-1');
+    expect(fetchMock.mock.calls[0][1].method).toBe('PATCH');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      startDate: '2026-12-01',
+      endDate: '2027-11-30',
+      monthlyRent: 3500,
+      dueDay: 1,
+      advanceAmount: 0,
+      securityDepositAmount: 0,
+      kahramaaIncluded: false,
+    });
+  });
+});
+
 describe('logo upload', () => {
   it('validates type and size', () => {
     expect(validateLogoFile({ type: 'image/png', size: 1024 })).toBeNull();

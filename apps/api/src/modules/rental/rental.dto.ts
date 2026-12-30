@@ -222,6 +222,12 @@ export class CreateRentalLeaseDto {
 
 /** Fix lease terms after entry (unit/tenant cannot change). */
 export class UpdateRentalLeaseDto {
+  @ApiPropertyOptional({ example: '2026-12-01', description: 'Dhaka date YYYY-MM-DD' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  startDate?: string;
+
   @ApiPropertyOptional({ example: '2027-11-30' })
   @IsOptional()
   @IsString()

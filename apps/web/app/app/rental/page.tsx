@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MessageCircle, Printer, Trash2, X } from 'lucide-react';
+import { MessageCircle, Pencil, Printer, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import {
   formatContractDate,
@@ -14,7 +14,7 @@ import { AppShell } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { api, type RentalLeaseContract, type RentInvoice } from '@/lib/api';
+import { api, type RentalLease, type RentalLeaseContract, type RentInvoice } from '@/lib/api';
 import { useLang, type I18nKey } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { whatsAppLink } from '@/lib/whatsapp';
@@ -73,6 +73,16 @@ export default function RentalPage() {
   const [dueOnly, setDueOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<RentInvoice | null>(null);
+  const [editingLease, setEditingLease] = useState<RentalLease | null>(null);
+  const [editLeaseForm, setEditLeaseForm] = useState({
+    startDate: '',
+    endDate: '',
+    monthlyRent: '',
+    dueDay: '',
+    advanceAmount: '',
+    securityDepositAmount: '',
+    kahramaaIncluded: false,
+  });
 
   const summary = useQuery({
     queryKey: ['rental-summary', period],
@@ -244,6 +254,35 @@ export default function RentalPage() {
     }),
   );
   const endLease = mutation((id: string) => api.endRentalLease(id));
+  const updateLease = useMutation({
+    mutationFn: () =>
+      api.updateRentalLease(editingLease!.id, {
+        startDate: editLeaseForm.startDate,
+        ...(editLeaseForm.endDate ? { endDate: editLeaseForm.endDate } : {}),
+        monthlyRent: Number(editLeaseForm.monthlyRent),
+        dueDay: Number(editLeaseForm.dueDay),
+        advanceAmount: Number(editLeaseForm.advanceAmount) || 0,
+        securityDepositAmount: Number(editLeaseForm.securityDepositAmount) || 0,
+        kahramaaIncluded: editLeaseForm.kahramaaIncluded,
+      }),
+    onSuccess: () => {
+      setEditingLease(null);
+      done(t('rental.saved'))();
+    },
+    onError: fail,
+  });
+  const openEditLease = (lease: RentalLease) => {
+    setEditingLease(lease);
+    setEditLeaseForm({
+      startDate: lease.startDate ?? '',
+      endDate: lease.endDate ?? '',
+      monthlyRent: lease.monthlyRent,
+      dueDay: String(lease.dueDay),
+      advanceAmount: lease.advanceAmount,
+      securityDepositAmount: lease.securityDepositAmount,
+      kahramaaIncluded: lease.kahramaaIncluded,
+    });
+  };
   const generate = useMutation({
     mutationFn: () => api.generateRentInvoices(period),
     onSuccess: (result) => {
@@ -914,6 +953,10 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                       </span>
                     ) : null}
                     <span className="ml-auto flex gap-1">
+                      <Button size="sm" variant="outline" onClick={() => openEditLease(lease)}>
+                        <Pencil className="mr-1 h-4 w-4" aria-hidden />
+                        {t('rental.editLease')}
+                      </Button>
                       <Button size="sm" variant="outline" onClick={() => printContract(lease.id)}>
                         <Printer className="mr-1 h-4 w-4" aria-hidden />
                         {t('rental.printContract')}
@@ -1043,6 +1086,127 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
               {(invoices.data?.items ?? []).length === 0 ? (
                 <p className="p-3 text-sm text-muted-foreground">{t('rental.noInvoices')}</p>
               ) : null}
+            </div>
+          </div>
+        )}
+
+        {editingLease && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-2 sm:items-center">
+            <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-xl bg-background p-4 shadow-xl">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-semibold">{t('rental.editLease')}</h2>
+                  <p className="text-sm text-muted-foreground">
+                    {editingLease.unit?.property?.name} · {editingLease.unit?.name} ·{' '}
+                    {editingLease.rentalTenant?.name}
+                  </p>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => setEditingLease(null)}>
+                  <X className="h-4 w-4" aria-hidden />
+                </Button>
+              </div>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <div>
+                  <Label>{t('rental.startDate')}</Label>
+                  <Input
+                    type="date"
+                    value={editLeaseForm.startDate}
+                    onChange={(e) =>
+                      setEditLeaseForm({ ...editLeaseForm, startDate: e.target.value })
+                    }
+                  />
+                </div>
+                <div>
+                  <Label>{t('rental.endDate')}</Label>
+                  <Input
+                    type="date"
+                    value={editLeaseForm.endDate}
+                    onChange={(e) =>
+                      setEditLeaseForm({ ...editLeaseForm, endDate: e.target.value })
+                    }
+                  />
+                </div>
+                <div>
+                  <Label>
+                    {t('rental.monthlyRent')} ({currency})
+                  </Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={editLeaseForm.monthlyRent}
+                    onChange={(e) =>
+                      setEditLeaseForm({ ...editLeaseForm, monthlyRent: e.target.value })
+                    }
+                  />
+                </div>
+                <div>
+                  <Label>{t('rental.dueDay')}</Label>
+                  <Input
+                    type="number"
+                    min="1"
+                    max="31"
+                    value={editLeaseForm.dueDay}
+                    onChange={(e) => setEditLeaseForm({ ...editLeaseForm, dueDay: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label>
+                    {t('rental.advance')} ({currency})
+                  </Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={editLeaseForm.advanceAmount}
+                    onChange={(e) =>
+                      setEditLeaseForm({ ...editLeaseForm, advanceAmount: e.target.value })
+                    }
+                  />
+                </div>
+                <div>
+                  <Label>
+                    {t('rental.deposit')} ({currency})
+                  </Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={editLeaseForm.securityDepositAmount}
+                    onChange={(e) =>
+                      setEditLeaseForm({
+                        ...editLeaseForm,
+                        securityDepositAmount: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={editLeaseForm.kahramaaIncluded}
+                    onChange={(e) =>
+                      setEditLeaseForm({ ...editLeaseForm, kahramaaIncluded: e.target.checked })
+                    }
+                  />
+                  {editLeaseForm.kahramaaIncluded
+                    ? t('rental.kahramaaIncluded')
+                    : t('rental.kahramaaExcluded')}
+                </label>
+              </div>
+              <div className="mt-4 flex gap-2">
+                <Button
+                  onClick={() => updateLease.mutate()}
+                  disabled={
+                    updateLease.isPending ||
+                    !editLeaseForm.startDate ||
+                    !Number(editLeaseForm.monthlyRent) ||
+                    !Number(editLeaseForm.dueDay)
+                  }
+                >
+                  {t('rental.saveLease')}
+                </Button>
+                <Button variant="outline" onClick={() => setEditingLease(null)}>
+                  {t('rental.close')}
+                </Button>
+              </div>
             </div>
           </div>
         )}

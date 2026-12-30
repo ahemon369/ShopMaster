@@ -407,6 +407,8 @@ export const DICTIONARY = {
     'rental.kahramaaExcluded': 'Kahramaa excluded (+ Kahramaa)',
     'rental.contract': 'Tenancy contract',
     'rental.printContract': 'Print contract',
+    'rental.editLease': 'Edit lease',
+    'rental.saveLease': 'Save lease',
     'emi.title': 'Bank / card EMI',
     'emi.subtitle':
       'EMI plans from POS sales and bank settlement tracking. Record-keeping only — the customer repays the bank; ShopMaster does not contact any bank.',
@@ -2837,6 +2839,8 @@ export const DICTIONARY = {
     'rental.kahramaaExcluded': 'Kahramaa আলাদা (+ Kahramaa)',
     'rental.contract': 'চুক্তিপত্র',
     'rental.printContract': 'চুক্তি প্রিন্ট',
+    'rental.editLease': 'চুক্তি সম্পাদনা',
+    'rental.saveLease': 'চুক্তি সংরক্ষণ',
     'emi.title': 'ব্যাংক / কার্ড EMI',
     'emi.subtitle':
       'POS বিক্রি থেকে EMI প্ল্যান ও ব্যাংক সেটেলমেন্ট ট্র্যাকিং। শুধু হিসাব রাখা — গ্রাহক ব্যাংককে পরিশোধ করেন; ShopMaster কোনো ব্যাংকের সাথে যোগাযোগ করে না।',

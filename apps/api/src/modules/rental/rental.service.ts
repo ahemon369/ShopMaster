@@ -892,15 +892,17 @@ export class RentalService {
     const db = this.tenant(user);
     const existing = await db.rentalLease.findFirst({ where: { id, deletedAt: null } });
     if (!existing) throw new NotFoundException('Lease not found');
-    if (dto.endDate) {
-      assertValidDhakaDate(dto.endDate, 'endDate');
-      if (dto.endDate < dateOnly(existing.startDate)!) {
-        throw new BadRequestException('endDate must be on or after startDate');
-      }
+    const startDate = dto.startDate ?? dateOnly(existing.startDate)!;
+    const endDate = dto.endDate ?? dateOnly(existing.endDate);
+    if (dto.startDate) assertValidDhakaDate(dto.startDate, 'startDate');
+    if (dto.endDate) assertValidDhakaDate(dto.endDate, 'endDate');
+    if (endDate && endDate < startDate) {
+      throw new BadRequestException('endDate must be on or after startDate');
     }
     await db.rentalLease.updateMany({
       where: { id },
       data: {
+        ...(dto.startDate !== undefined ? { startDate: dhakaDateOnly(dto.startDate) } : {}),
         ...(dto.endDate !== undefined ? { endDate: dhakaDateOnly(dto.endDate) } : {}),
         ...(dto.monthlyRent !== undefined ? { monthlyRent: dec(poishaOf(dto.monthlyRent)) } : {}),
         ...(dto.dueDay !== undefined ? { dueDay: dto.dueDay } : {}),
