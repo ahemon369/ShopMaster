@@ -137,6 +137,7 @@ export const TENANT_OWNED_MODELS = [
   'RentalMaintenance',
   'RentalDocument',
   'RentCheque',
+  'RentalDepositTransaction',
 ] as const;
 
 const WHERE_OPERATIONS = new Set([

@@ -1125,9 +1125,16 @@ export class AccountingService {
       where: { deletedAt: null, status: { in: ['UNPAID', 'PARTIAL'] }, dueAmount: { gt: 0 } },
       orderBy: { dueDate: 'asc' },
       select: {
-        id: true, number: true, dueDate: true, dueAmount: true,
-        lease: { select: { rentalTenant: { select: { name: true, phone: true } },
-          unit: { select: { name: true, property: { select: { name: true } } } } } },
+        id: true,
+        number: true,
+        dueDate: true,
+        dueAmount: true,
+        lease: {
+          select: {
+            rentalTenant: { select: { name: true, phone: true } },
+            unit: { select: { name: true, property: { select: { name: true } } } },
+          },
+        },
       },
     });
     const dueSales = await db.sale.findMany({
@@ -1303,14 +1310,42 @@ export class AccountingService {
               },
             }
           : {};
-    const [sales, cogsRows, expenseGroups, incomeAgg, incomeGroups, returnsAgg, rentAgg] =
-      await Promise.all([
-        db.sale.aggregate({
-          where: saleWhere,
-          _sum: { subtotal: true, discountAmount: true, taxAmount: true, totalAmount: true },
-          _count: { _all: true },
-        }),
-        this.prisma.db.$queryRaw<{ cogs: string | null }[]>`
+    const depositBranchWhere: Row =
+      scope.kind === 'one'
+        ? {
+            rentalDepositTransaction: {
+              lease: { unit: { property: { OR: [{ branchId: scope.id }, { branchId: null }] } } },
+            },
+          }
+        : scope.kind === 'list'
+          ? {
+              rentalDepositTransaction: {
+                lease: {
+                  unit: {
+                    property: {
+                      OR: [{ branchId: { in: scope.ids } }, { branchId: null }],
+                    },
+                  },
+                },
+              },
+            }
+          : {};
+    const [
+      sales,
+      cogsRows,
+      expenseGroups,
+      incomeAgg,
+      incomeGroups,
+      returnsAgg,
+      rentAgg,
+      depositAgg,
+    ] = await Promise.all([
+      db.sale.aggregate({
+        where: saleWhere,
+        _sum: { subtotal: true, discountAmount: true, taxAmount: true, totalAmount: true },
+        _count: { _all: true },
+      }),
+      this.prisma.db.$queryRaw<{ cogs: string | null }[]>`
           SELECT COALESCE(SUM(COALESCE(si."costTotalPoisha" / 100.0, si."quantity" * si."costPrice")), 0)::text AS cogs
           FROM "SaleItem" si JOIN "Sale" s ON s."id" = si."saleId"
           WHERE si."tenantId" = ${user.tenantId}
@@ -1319,56 +1354,69 @@ export class AccountingService {
             AND s."soldAt" >= ${utcWall(range.start)}::timestamp
             AND s."soldAt" < ${utcWall(range.end)}::timestamp
             ${branchSql}`,
-        db.expense.groupBy({
-          by: ['categoryId', 'category'],
-          where: {
-            status: 'POSTED',
-            deletedAt: null,
-            expenseDate: { gte: range.start, lt: range.end },
-            ...this.branchWhere(scope),
-          },
-          _sum: { amount: true },
-          _count: { _all: true },
-        }),
-        db.incomeEntry.aggregate({
-          where: {
-            status: 'POSTED',
-            incomeDate: { gte: range.start, lt: range.end },
-            ...this.branchWhere(scope),
-          },
-          _sum: { amount: true },
-          _count: { _all: true },
-        }),
-        db.incomeEntry.groupBy({
-          by: ['source'],
-          where: {
-            status: 'POSTED',
-            incomeDate: { gte: range.start, lt: range.end },
-            ...this.branchWhere(scope),
-          },
-          _sum: { amount: true },
-        }),
-        db.saleReturn.aggregate({
-          where: {
-            createdAt: { gte: range.start, lt: range.end },
-            ...(scope.kind === 'all' ? {} : { sale: saleWhereBranch(scope) }),
-          },
-          _sum: { amount: true },
-          _count: { _all: true },
-        }),
-        // Home Rent collections (Payment IN, rentInvoiceId only) count
-        // as other income; dashboard collected stays sale/baki-only.
-        db.payment.aggregate({
-          where: {
-            direction: 'IN',
-            rentInvoiceId: { not: null },
-            paidAt: { gte: range.start, lt: range.end },
-            ...rentBranchWhere,
-          },
-          _sum: { amount: true },
-          _count: { _all: true },
-        }),
-      ]);
+      db.expense.groupBy({
+        by: ['categoryId', 'category'],
+        where: {
+          status: 'POSTED',
+          deletedAt: null,
+          expenseDate: { gte: range.start, lt: range.end },
+          ...this.branchWhere(scope),
+        },
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+      db.incomeEntry.aggregate({
+        where: {
+          status: 'POSTED',
+          incomeDate: { gte: range.start, lt: range.end },
+          ...this.branchWhere(scope),
+        },
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+      db.incomeEntry.groupBy({
+        by: ['source'],
+        where: {
+          status: 'POSTED',
+          incomeDate: { gte: range.start, lt: range.end },
+          ...this.branchWhere(scope),
+        },
+        _sum: { amount: true },
+      }),
+      db.saleReturn.aggregate({
+        where: {
+          createdAt: { gte: range.start, lt: range.end },
+          ...(scope.kind === 'all' ? {} : { sale: saleWhereBranch(scope) }),
+        },
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+      // Home Rent collections (Payment IN, rentInvoiceId only) count
+      // as other income; dashboard collected stays sale/baki-only.
+      db.payment.aggregate({
+        where: {
+          direction: 'IN',
+          rentInvoiceId: { not: null },
+          paidAt: { gte: range.start, lt: range.end },
+          ...rentBranchWhere,
+        },
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+      // Deposit deductions retained (Step 7) are other income.
+      // Adjustments already count via rentInvoiceId above (once);
+      // refunds are OUT held money, never income/expense.
+      db.payment.aggregate({
+        where: {
+          direction: 'IN',
+          rentalDepositTransaction: { type: 'DEDUCTION' },
+          paidAt: { gte: range.start, lt: range.end },
+          ...depositBranchWhere,
+        },
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+    ]);
     const categoryIds = expenseGroups
       .map((g) => g.categoryId)
       .filter((id): id is string => Boolean(id));
@@ -1396,7 +1444,8 @@ export class AccountingService {
     const revenue = poishaOf(sales._sum.totalAmount);
     const cogs = poishaOf(cogsRows[0]?.cogs);
     const rentIncome = poishaOf(rentAgg._sum.amount);
-    const otherIncome = poishaOf(incomeAgg._sum.amount) + rentIncome;
+    const depositDeductionIncome = poishaOf(depositAgg._sum.amount);
+    const otherIncome = poishaOf(incomeAgg._sum.amount) + rentIncome + depositDeductionIncome;
     const grossProfit = revenue - cogs;
     return {
       orders: sales._count._all,
@@ -1417,6 +1466,9 @@ export class AccountingService {
           amountPoisha: poishaOf(g._sum.amount),
         })),
         ...(rentIncome > 0 ? [{ source: 'Home rent', amountPoisha: rentIncome }] : []),
+        ...(depositDeductionIncome > 0
+          ? [{ source: 'Deposit deduction', amountPoisha: depositDeductionIncome }]
+          : []),
       ].sort((a, b) => b.amountPoisha - a.amountPoisha),
       returnsValue: poishaOf(returnsAgg._sum.amount),
       returnsCount: returnsAgg._count._all,
@@ -1678,6 +1730,15 @@ export class AccountingService {
               },
             },
           },
+          rentalDepositTransaction: {
+            select: {
+              lease: {
+                select: {
+                  unit: { select: { property: { select: { branchId: true } } } },
+                },
+              },
+            },
+          },
         },
       }),
       db.expense.findMany({
@@ -1737,6 +1798,7 @@ export class AccountingService {
         p.giftCard?.branchId ??
         p.delivery?.branchId ??
         p.rentInvoice?.lease.unit.property.branchId ??
+        p.rentalDepositTransaction?.lease.unit.property.branchId ??
         null;
       if (attributed !== null && attributed !== branchId) continue;
       const amount = poishaOf(p.amount);

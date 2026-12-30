@@ -26,6 +26,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
   api,
+  type RentalDepositTransactionType,
   type RentalDocumentType,
   type RentalLease,
   type RentalLeaseContract,
@@ -108,6 +109,15 @@ export default function RentalPage() {
   const [editingLease, setEditingLease] = useState<RentalLease | null>(null);
   const [renewingLease, setRenewingLease] = useState<RentalLease | null>(null);
   const [renewRent, setRenewRent] = useState('');
+  const [depositLease, setDepositLease] = useState<RentalLease | null>(null);
+  const [depositForm, setDepositForm] = useState({
+    type: 'REFUND' as Exclude<RentalDepositTransactionType, 'TRANSFER'>,
+    amount: '',
+    method: 'CASH' as 'CASH' | 'BANK',
+    rentInvoiceId: '',
+    reference: '',
+    note: '',
+  });
   const [editLeaseForm, setEditLeaseForm] = useState({
     startDate: '',
     endDate: '',
@@ -197,6 +207,15 @@ export default function RentalPage() {
           : type === 'KAHRAMAA'
             ? t('rental.chargeKahramaa')
             : t('rental.chargeOther');
+
+  const depositTypeLabel = (type: string) =>
+    type === 'REFUND'
+      ? t('rental.depositRefund')
+      : type === 'ADJUSTMENT'
+        ? t('rental.depositAdjust')
+        : type === 'DEDUCTION'
+          ? t('rental.depositDeduction')
+          : t('rental.depositTransfer');
 
   const invalidate = () => {
     for (const key of [
@@ -385,6 +404,51 @@ export default function RentalPage() {
     setRenewingLease(lease);
     setRenewRent(lease.monthlyRent);
   };
+  const openDeposit = (lease: RentalLease) => {
+    setDepositLease(lease);
+    const firstDue = (invoices.data?.items ?? []).find(
+      (invoice) => invoice.leaseId === lease.id && Number(invoice.dueAmount) > 0,
+    );
+    setDepositForm({
+      type: 'REFUND',
+      amount: lease.depositBalance ?? lease.securityDepositAmount,
+      method: 'CASH',
+      rentInvoiceId: firstDue?.id ?? '',
+      reference: '',
+      note: '',
+    });
+  };
+  const settleDeposit = useMutation({
+    mutationFn: () =>
+      api.createRentalDepositTransaction(depositLease!.id, {
+        type: depositForm.type,
+        amount: Number(depositForm.amount),
+        method: depositForm.method,
+        ...(depositForm.type === 'ADJUSTMENT' ? { rentInvoiceId: depositForm.rentInvoiceId } : {}),
+        ...(depositForm.reference.trim() ? { reference: depositForm.reference.trim() } : {}),
+        ...(depositForm.note.trim() ? { note: depositForm.note.trim() } : {}),
+      }),
+    onSuccess: (result) => {
+      setDepositLease((lease) =>
+        lease
+          ? {
+              ...lease,
+              depositBalance: result.depositBalance,
+              depositSettledAmount: result.settledAmount,
+              depositTransactions: result.transactions,
+            }
+          : lease,
+      );
+      setDepositForm((form) => ({
+        ...form,
+        amount: result.depositBalance,
+        reference: '',
+        note: '',
+      }));
+      done(t('rental.depositSaved'))();
+    },
+    onError: fail,
+  });
   const generate = useMutation({
     mutationFn: () => api.generateRentInvoices(period),
     onSuccess: (result) => {
@@ -1304,11 +1368,22 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                           : t('rental.kahramaaExcluded')}
                       </span>
                     ) : null}
+                    {Number(lease.securityDepositAmount) > 0 ? (
+                      <span className="text-muted-foreground">
+                        {t('rental.depositBalance')}:{' '}
+                        {money(lease.depositBalance ?? lease.securityDepositAmount)}
+                      </span>
+                    ) : null}
                     <span className="ml-auto flex gap-1">
                       <Button size="sm" variant="outline" onClick={() => openEditLease(lease)}>
                         <Pencil className="mr-1 h-4 w-4" aria-hidden />
                         {t('rental.editLease')}
                       </Button>
+                      {Number(lease.securityDepositAmount) > 0 ? (
+                        <Button size="sm" variant="outline" onClick={() => openDeposit(lease)}>
+                          {t('rental.depositSettle')}
+                        </Button>
+                      ) : null}
                       <Button size="sm" variant="outline" onClick={() => printContract(lease.id)}>
                         <Printer className="mr-1 h-4 w-4" aria-hidden />
                         {t('rental.printContract')}
@@ -2060,6 +2135,167 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                   {t('rental.renew')}
                 </Button>
                 <Button variant="outline" onClick={() => setRenewingLease(null)}>
+                  {t('rental.close')}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {depositLease && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-2 sm:items-center">
+            <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-xl bg-background p-4 shadow-xl">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-semibold">{t('rental.depositSettle')}</h2>
+                  <p className="text-sm text-muted-foreground">
+                    {depositLease.unit?.property?.name} · {depositLease.unit?.name} ·{' '}
+                    {depositLease.rentalTenant?.name}
+                  </p>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => setDepositLease(null)}>
+                  <X className="h-4 w-4" aria-hidden />
+                </Button>
+              </div>
+              <dl className="mt-3 space-y-1 text-sm">
+                <div className="flex justify-between">
+                  <dt>{t('rental.depositTotal')}</dt>
+                  <dd>{money(depositLease.securityDepositAmount)}</dd>
+                </div>
+                <div className="flex justify-between font-semibold">
+                  <dt>{t('rental.depositBalance')}</dt>
+                  <dd>
+                    {money(depositLease.depositBalance ?? depositLease.securityDepositAmount)}
+                  </dd>
+                </div>
+              </dl>
+              {Number(depositLease.depositBalance ?? depositLease.securityDepositAmount) > 0 ? (
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  <div>
+                    <Label>{t('rental.chargeType')}</Label>
+                    <select
+                      className={selectClass}
+                      value={depositForm.type}
+                      onChange={(e) =>
+                        setDepositForm({
+                          ...depositForm,
+                          type: e.target.value as typeof depositForm.type,
+                        })
+                      }
+                    >
+                      <option value="REFUND">{t('rental.depositRefund')}</option>
+                      <option value="ADJUSTMENT">{t('rental.depositAdjust')}</option>
+                      <option value="DEDUCTION">{t('rental.depositDeduction')}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <Label>
+                      {t('rental.amount')} ({currency})
+                    </Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      value={depositForm.amount}
+                      onChange={(e) => setDepositForm({ ...depositForm, amount: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <Label>{t('rental.method')}</Label>
+                    <select
+                      className={selectClass}
+                      value={depositForm.method}
+                      onChange={(e) =>
+                        setDepositForm({
+                          ...depositForm,
+                          method: e.target.value as 'CASH' | 'BANK',
+                        })
+                      }
+                    >
+                      <option value="CASH">{t('rental.depositMethodCash')}</option>
+                      <option value="BANK">{t('rental.depositMethodBank')}</option>
+                    </select>
+                  </div>
+                  {depositForm.type === 'ADJUSTMENT' ? (
+                    <div>
+                      <Label>{t('rental.depositInvoice')}</Label>
+                      <select
+                        className={selectClass}
+                        value={depositForm.rentInvoiceId}
+                        onChange={(e) =>
+                          setDepositForm({ ...depositForm, rentInvoiceId: e.target.value })
+                        }
+                      >
+                        <option value="">{t('rental.depositInvoice')}</option>
+                        {(invoices.data?.items ?? [])
+                          .filter(
+                            (invoice) =>
+                              invoice.leaseId === depositLease.id && Number(invoice.dueAmount) > 0,
+                          )
+                          .map((invoice) => (
+                            <option key={invoice.id} value={invoice.id}>
+                              {invoice.number} · {invoice.period} · {t('rental.due')}{' '}
+                              {money(invoice.dueAmount)}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div>
+                      <Label>{t('rental.depositReference')}</Label>
+                      <Input
+                        value={depositForm.reference}
+                        onChange={(e) =>
+                          setDepositForm({ ...depositForm, reference: e.target.value })
+                        }
+                      />
+                    </div>
+                  )}
+                  <div className="sm:col-span-2">
+                    <Label>{t('rental.depositNote')}</Label>
+                    <Input
+                      value={depositForm.note}
+                      onChange={(e) => setDepositForm({ ...depositForm, note: e.target.value })}
+                    />
+                  </div>
+                </div>
+              ) : null}
+              <h3 className="mt-4 text-sm font-semibold">{t('rental.depositHistory')}</h3>
+              <ul className="mt-1 divide-y text-sm">
+                {(depositLease.depositTransactions ?? []).map((tx) => (
+                  <li key={tx.id} className="flex flex-wrap items-center gap-2 py-2">
+                    <span className="font-medium">{depositTypeLabel(tx.type)}</span>
+                    <span>{money(tx.amount)}</span>
+                    <span className="text-muted-foreground">
+                      {tx.method}
+                      {tx.rentInvoice ? ` · ${tx.rentInvoice.number}` : ''}
+                      {tx.note ? ` · ${tx.note}` : ''}
+                    </span>
+                    <span className="ml-auto text-muted-foreground">
+                      {String(tx.createdAt).slice(0, 10)}
+                    </span>
+                  </li>
+                ))}
+                {(depositLease.depositTransactions ?? []).length === 0 ? (
+                  <li className="py-2 text-muted-foreground">{t('rental.depositNoHistory')}</li>
+                ) : null}
+              </ul>
+              <div className="mt-4 flex gap-2">
+                {Number(depositLease.depositBalance ?? depositLease.securityDepositAmount) > 0 ? (
+                  <Button
+                    onClick={() => settleDeposit.mutate()}
+                    disabled={
+                      settleDeposit.isPending ||
+                      !Number(depositForm.amount) ||
+                      Number(depositForm.amount) >
+                        Number(depositLease.depositBalance ?? depositLease.securityDepositAmount) ||
+                      (depositForm.type === 'ADJUSTMENT' && !depositForm.rentInvoiceId) ||
+                      (depositForm.type === 'DEDUCTION' && !depositForm.note.trim())
+                    }
+                  >
+                    {t('rental.depositSettle')}
+                  </Button>
+                ) : null}
+                <Button variant="outline" onClick={() => setDepositLease(null)}>
                   {t('rental.close')}
                 </Button>
               </div>

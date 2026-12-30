@@ -21,6 +21,7 @@ import { FeatureGuard, RequireFeature } from '../../common/features';
 import {
   AddRentChargeDto,
   CollectRentDto,
+  CreateRentalDepositTransactionDto,
   CreateRentalLeaseDto,
   CreateRentalMaintenanceDto,
   CreateRentalPropertyDto,
@@ -226,6 +227,26 @@ export class RentalController {
     @Body() dto: RenewRentalLeaseDto,
   ) {
     return this.rental.renewLease(user, id, dto);
+  }
+
+  @Get('leases/:id/deposit')
+  @RequirePermissions('rental.view')
+  @ApiOperation({ summary: 'Security deposit balance + settlement ledger for a lease' })
+  leaseDeposit(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.rental.leaseDeposit(user, id);
+  }
+
+  @Post('leases/:id/deposit-transactions')
+  @RequirePermissions('rental.collect')
+  @ApiOperation({
+    summary: 'Settle security deposit: refund / adjust against invoice / deduction',
+  })
+  createDepositTransaction(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: CreateRentalDepositTransactionDto,
+  ) {
+    return this.rental.createDepositTransaction(user, id, dto);
   }
 
   @Post('leases/:id/end')

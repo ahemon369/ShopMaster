@@ -160,6 +160,7 @@ model Tenant {
   rentalMaintenances        RentalMaintenance[]
   rentalDocuments           RentalDocument[]
   rentCheques               RentCheque[]
+  rentalDepositTransactions RentalDepositTransaction[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -1490,67 +1491,73 @@ model PurchaseItem {
 /// normally set; customer/supplier links support baki collection and
 /// supplier payment without a new document.
 model Payment {
-  id                    String           @id @default(cuid())
-  tenantId              String
-  direction             PaymentDirection
-  method                PaymentMethod    @default(CASH)
-  amount                Decimal          @db.Decimal(14, 2)
-  saleId                String?
-  purchaseId            String?
-  customerId            String?
-  supplierId            String?
-  expenseId             String?
+  id                         String           @id @default(cuid())
+  tenantId                   String
+  direction                  PaymentDirection
+  method                     PaymentMethod    @default(CASH)
+  amount                     Decimal          @db.Decimal(14, 2)
+  saleId                     String?
+  purchaseId                 String?
+  customerId                 String?
+  supplierId                 String?
+  expenseId                  String?
   /// Repair/service job card payment (advance / delivery balance / refund).
   /// Deliberately NOT customerId-linked: dashboard "collected" is sale/baki
   /// money; service cash still lands in day-closing otherCashIn.
-  serviceJobId          String?
+  serviceJobId               String?
   /// Gift-card issue / void-refund money movement (Step 6). Deliberately
   /// NOT customerId/saleId-linked: dashboard "collected" is sale/baki
   /// money; the cash still lands in day-closing otherCashIn (branch via
   /// the gift card). Wallet top-up/refund-out rows carry walletEntryId
   /// for the same reason.
-  giftCardId            String?
-  walletEntryId         String?          @unique
+  giftCardId                 String?
+  walletEntryId              String?          @unique
   /// COD collected by the rider on delivery (Step 7). The part applied
   /// to a linked sale also carries saleId/customerId (due collection,
   /// counted once in collected); any remainder (manual delivery charge
   /// etc.) carries only deliveryId -> day-closing otherCashIn.
-  deliveryId            String?
+  deliveryId                 String?
   /// Bank EMI settlement received (Step 10): Payment IN linked only
   /// here (no saleId/customerId) so dashboard collected — which counts
   /// sale tenders — never double-counts the EMI portion. Bank-method
   /// totals / day-closing still see the money when it lands.
-  emiPlanId             String?
+  emiPlanId                  String?
   /// Home-rent collection (Home Rent plan): Payment IN linked only
   /// here (no saleId/customerId) so dashboard "collected" stays
   /// sale/baki money; day-closing otherCashIn + accounting P&L
   /// other income (source "Home rent") see the money.
-  rentInvoiceId         String?
+  rentInvoiceId              String?
+  /// Home-rent security-deposit settlement (Step 7): refund OUT /
+  /// invoice adjustment IN / deduction retained as income. Linked
+  /// here so held-money movement is auditable and never double-counted
+  /// as a fresh tenant collection.
+  rentalDepositTransactionId String?          @unique
   /// Phase 10: set when a BANK-method payment moves a tracked bank
   /// account; BankAccount.currentBalance is updated in the same tx.
-  bankAccountId         String?
-  createdByMembershipId String?
-  reference             String?
-  note                  String?
-  paidAt                DateTime         @default(now())
-  createdAt             DateTime         @default(now())
-  updatedAt             DateTime         @updatedAt
+  bankAccountId              String?
+  createdByMembershipId      String?
+  reference                  String?
+  note                       String?
+  paidAt                     DateTime         @default(now())
+  createdAt                  DateTime         @default(now())
+  updatedAt                  DateTime         @updatedAt
 
-  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  sale        Sale?        @relation(fields: [saleId], references: [id], onDelete: SetNull)
-  purchase    Purchase?    @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
-  customer    Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  supplier    Supplier?    @relation(fields: [supplierId], references: [id], onDelete: SetNull)
-  expense     Expense?     @relation(fields: [expenseId], references: [id], onDelete: SetNull)
-  serviceJob  ServiceJob?  @relation(fields: [serviceJobId], references: [id], onDelete: SetNull)
-  giftCard    GiftCard?    @relation(fields: [giftCardId], references: [id], onDelete: SetNull)
-  walletEntry WalletEntry? @relation(fields: [walletEntryId], references: [id], onDelete: SetNull)
-  delivery    Delivery?    @relation(fields: [deliveryId], references: [id], onDelete: SetNull)
-  emiPlan     EmiPlan?     @relation(fields: [emiPlanId], references: [id], onDelete: SetNull)
-  rentInvoice RentInvoice? @relation(fields: [rentInvoiceId], references: [id], onDelete: SetNull)
-  rentCheque  RentCheque?
-  bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
-  createdBy   Membership?  @relation("PaymentCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
+  tenant                   Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sale                     Sale?                     @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  purchase                 Purchase?                 @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+  customer                 Customer?                 @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  supplier                 Supplier?                 @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  expense                  Expense?                  @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  serviceJob               ServiceJob?               @relation(fields: [serviceJobId], references: [id], onDelete: SetNull)
+  giftCard                 GiftCard?                 @relation(fields: [giftCardId], references: [id], onDelete: SetNull)
+  walletEntry              WalletEntry?              @relation(fields: [walletEntryId], references: [id], onDelete: SetNull)
+  delivery                 Delivery?                 @relation(fields: [deliveryId], references: [id], onDelete: SetNull)
+  emiPlan                  EmiPlan?                  @relation(fields: [emiPlanId], references: [id], onDelete: SetNull)
+  rentInvoice              RentInvoice?              @relation(fields: [rentInvoiceId], references: [id], onDelete: SetNull)
+  rentalDepositTransaction RentalDepositTransaction?
+  rentCheque               RentCheque?
+  bankAccount              BankAccount?              @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  createdBy                Membership?               @relation("PaymentCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, paidAt])
   @@index([tenantId, direction, method, paidAt])
@@ -1564,6 +1571,7 @@ model Payment {
   @@index([tenantId, deliveryId])
   @@index([tenantId, emiPlanId])
   @@index([tenantId, rentInvoiceId])
+  @@index([tenantId, rentalDepositTransactionId])
   @@index([tenantId, bankAccountId, paidAt])
 }
 
@@ -3268,12 +3276,13 @@ model RentalLease {
   createdAt             DateTime          @default(now())
   updatedAt             DateTime          @updatedAt
 
-  tenant       Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  unit         RentalUnit       @relation(fields: [unitId], references: [id], onDelete: Cascade)
-  rentalTenant RentalTenant     @relation(fields: [rentalTenantId], references: [id], onDelete: Restrict)
-  invoices     RentInvoice[]
-  documents    RentalDocument[]
-  cheques      RentCheque[]
+  tenant              Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  unit                RentalUnit                 @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  rentalTenant        RentalTenant               @relation(fields: [rentalTenantId], references: [id], onDelete: Restrict)
+  invoices            RentInvoice[]
+  documents           RentalDocument[]
+  cheques             RentCheque[]
+  depositTransactions RentalDepositTransaction[]
 
   @@index([tenantId, unitId, status])
   @@index([tenantId, rentalTenantId])
@@ -3301,11 +3310,12 @@ model RentInvoice {
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
 
-  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  lease    RentalLease  @relation(fields: [leaseId], references: [id], onDelete: Cascade)
-  charges  RentCharge[]
-  payments Payment[]
-  cheques  RentCheque[]
+  tenant              Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lease               RentalLease                @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+  charges             RentCharge[]
+  payments            Payment[]
+  cheques             RentCheque[]
+  depositTransactions RentalDepositTransaction[]
 
   @@unique([tenantId, number])
   @@unique([leaseId, periodYear, periodMonth])
@@ -3423,4 +3433,43 @@ model RentCheque {
   @@index([tenantId, leaseId, deletedAt])
   @@index([tenantId, rentInvoiceId])
   @@index([tenantId, deletedAt])
+}
+
+enum RentalDepositTransactionType {
+  REFUND
+  ADJUSTMENT
+  DEDUCTION
+  /// Ledger-only move of remaining balance to the renewed lease
+  /// (no Payment row, no income/cash movement).
+  TRANSFER
+}
+
+/// Security-deposit settlement ledger (Home Rent Step 7). Balance =
+/// RentalLease.securityDepositAmount - sum(transactions). Every row
+/// has exactly one Payment: REFUND is OUT (held money returned),
+/// ADJUSTMENT is IN against the linked rent invoice (held money
+/// becomes rent income, invoice paid), DEDUCTION is IN retained
+/// (damage/cleaning etc., recognised as other income in P&L).
+model RentalDepositTransaction {
+  id            String                       @id @default(cuid())
+  tenantId      String
+  leaseId       String
+  type          RentalDepositTransactionType
+  amount        Decimal                      @db.Decimal(14, 2)
+  method        PaymentMethod                @default(CASH)
+  rentInvoiceId String?
+  paymentId     String?                      @unique
+  reference     String?
+  note          String?
+  createdAt     DateTime                     @default(now())
+  updatedAt     DateTime                     @updatedAt
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lease       RentalLease  @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+  rentInvoice RentInvoice? @relation(fields: [rentInvoiceId], references: [id], onDelete: SetNull)
+  payment     Payment?     @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, leaseId, createdAt])
+  @@index([tenantId, type, createdAt])
+  @@index([tenantId, rentInvoiceId])
 }

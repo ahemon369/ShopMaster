@@ -781,3 +781,51 @@ export class RentalProfitReportQueryDto {
   @IsString()
   propertyId?: string;
 }
+
+export const RENTAL_DEPOSIT_TRANSACTION_TYPES = ['REFUND', 'ADJUSTMENT', 'DEDUCTION'] as const;
+export type RentalDepositTransactionType = (typeof RENTAL_DEPOSIT_TRANSACTION_TYPES)[number];
+
+/** Security-deposit settlement (Step 7): refund held money, adjust it
+ * against an unpaid rent invoice, or deduct (damage/cleaning, note
+ * required). Amount is capped server-side at the remaining balance. */
+export class CreateRentalDepositTransactionDto {
+  @ApiProperty({ enum: RENTAL_DEPOSIT_TRANSACTION_TYPES })
+  @IsEnum(RENTAL_DEPOSIT_TRANSACTION_TYPES)
+  type!: RentalDepositTransactionType;
+
+  @ApiProperty({ example: 1000 })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100_000_000)
+  amount!: number;
+
+  @ApiPropertyOptional({
+    enum: ['CASH', 'BANK'],
+    description: 'Refund payout / held-money form (default CASH)',
+  })
+  @IsOptional()
+  @IsEnum(['CASH', 'BANK'])
+  method?: 'CASH' | 'BANK';
+
+  @ApiPropertyOptional({ description: 'Required for ADJUSTMENT: unpaid invoice of this lease' })
+  @IsOptional()
+  @IsString()
+  rentInvoiceId?: string;
+
+  @ApiPropertyOptional({ description: 'Tracked bank account (method BANK only)' })
+  @IsOptional()
+  @IsString()
+  bankAccountId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  reference?: string;
+
+  @ApiPropertyOptional({ description: 'Required for DEDUCTION (reason)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}

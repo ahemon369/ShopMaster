@@ -1153,6 +1153,25 @@ export const api = {
       { method: 'POST', body: JSON.stringify(input) },
       true,
     ),
+  rentalLeaseDeposit: (id: string) =>
+    request<RentalLeaseDeposit>(`/rental/leases/${id}/deposit`, { method: 'GET' }, true),
+  createRentalDepositTransaction: (
+    id: string,
+    input: {
+      type: RentalDepositTransactionType;
+      amount: number;
+      method?: 'CASH' | 'BANK';
+      rentInvoiceId?: string;
+      bankAccountId?: string;
+      reference?: string;
+      note?: string;
+    },
+  ) =>
+    request<RentalLeaseDeposit & { transaction: RentalDepositTransaction | null }>(
+      `/rental/leases/${id}/deposit-transactions`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
   endRentalLease: (id: string, input: { endDate?: string } = {}) =>
     request<RentalLease>(
       `/rental/leases/${id}/end`,
@@ -3188,11 +3207,40 @@ export interface RentalLease {
   dueDay: number;
   advanceAmount: string;
   securityDepositAmount: string;
+  depositSettledAmount?: string;
+  depositBalance?: string;
+  depositTransactions?: RentalDepositTransaction[];
   kahramaaIncluded: boolean;
   annualIncreasePercent?: number;
   nextIncreaseDate?: string | null;
   status: 'ACTIVE' | 'ENDED' | 'CANCELLED';
   note: string | null;
+}
+export type RentalDepositTransactionType = 'REFUND' | 'ADJUSTMENT' | 'DEDUCTION' | 'TRANSFER';
+export interface RentalDepositTransaction {
+  id: string;
+  leaseId: string;
+  type: RentalDepositTransactionType;
+  amount: string;
+  method: string;
+  rentInvoiceId: string | null;
+  rentInvoice: { id: string; number: string; status: string } | null;
+  paymentId: string | null;
+  reference: string | null;
+  note: string | null;
+  createdAt: string;
+}
+export interface RentalLeaseDeposit {
+  leaseId: string;
+  status: string;
+  securityDepositAmount: string;
+  refundedAmount: string;
+  adjustedAmount: string;
+  deductedAmount: string;
+  transferredAmount: string;
+  settledAmount: string;
+  depositBalance: string;
+  transactions: RentalDepositTransaction[];
 }
 export interface RentInvoice {
   currency?: string;

@@ -1007,4 +1007,157 @@ describeLocal('Home Rent plan (integration)', () => {
       property.body.id,
     );
   });
+  it('deposit settlement: deduction/adjust/refund ledger, guards, P&L, renewal transfer', async () => {
+    const property = await http()
+      .post('/api/v1/rental/properties')
+      .set(auth(tokenA))
+      .send({ name: `Deposit House ${stamp}` })
+      .expect(201);
+    const mkLease = async (name: string, rent: number, deposit: number, phone: string) => {
+      const unit = await http()
+        .post('/api/v1/rental/units')
+        .set(auth(tokenA))
+        .send({ propertyId: property.body.id, name, monthlyRent: rent })
+        .expect(201);
+      const tenant = await http()
+        .post('/api/v1/rental/tenants')
+        .set(auth(tokenA))
+        .send({ name: `Deposit Tenant ${name}`, phone })
+        .expect(201);
+      const lease = await http()
+        .post('/api/v1/rental/leases')
+        .set(auth(tokenA))
+        .send({
+          unitId: unit.body.id,
+          rentalTenantId: tenant.body.id,
+          startDate: dhakaToday,
+          monthlyRent: rent,
+          securityDepositAmount: deposit,
+          dueDay: 1,
+        })
+        .expect(201);
+      return lease.body;
+    };
+    const lease = await mkLease('D-1', 4000, 10000, '01733333333');
+    const depInvoiceId = lease.currentMonthInvoice.id as string;
+    expect(Number(lease.depositBalance)).toBe(10000);
+
+    // Guards: over balance, deduction without note, other lease's invoice.
+    await http()
+      .post(`/api/v1/rental/leases/${lease.id}/deposit-transactions`)
+      .set(auth(tokenA))
+      .send({ type: 'REFUND', amount: 10001, method: 'CASH' })
+      .expect(422);
+    await http()
+      .post(`/api/v1/rental/leases/${lease.id}/deposit-transactions`)
+      .set(auth(tokenA))
+      .send({ type: 'DEDUCTION', amount: 100, method: 'CASH' })
+      .expect(422);
+    await http()
+      .post(`/api/v1/rental/leases/${lease.id}/deposit-transactions`)
+      .set(auth(tokenA))
+      .send({ type: 'ADJUSTMENT', amount: 100, method: 'CASH', rentInvoiceId: invoiceId })
+      .expect(422);
+
+    // Deduction retained: balance 9000, Payment IN, P&L other income.
+    const deducted = await http()
+      .post(`/api/v1/rental/leases/${lease.id}/deposit-transactions`)
+      .set(auth(tokenA))
+      .send({ type: 'DEDUCTION', amount: 1000, method: 'CASH', note: 'Wall damage' })
+      .expect(201);
+    expect(Number(deducted.body.depositBalance)).toBe(9000);
+    expect(Number(deducted.body.deductedAmount)).toBe(1000);
+    expect(deducted.body.transaction.paymentId).toBeTruthy();
+    const pnl = await http()
+      .get(`/api/v1/accounting/profit-loss?from=${period}-01&to=${dhakaToday}`)
+      .set(auth(tokenA))
+      .expect(200);
+    expect(pnl.body.current.otherIncomeBySource).toContainEqual(
+      expect.objectContaining({ source: 'Deposit deduction', amount: '1000.00' }),
+    );
+
+    // Adjustment pays part of the invoice: due 4000 -> 1500, balance 6500.
+    const adjusted = await http()
+      .post(`/api/v1/rental/leases/${lease.id}/deposit-transactions`)
+      .set(auth(tokenA))
+      .send({
+        type: 'ADJUSTMENT',
+        amount: 2500,
+        method: 'BANK',
+        rentInvoiceId: depInvoiceId,
+        reference: 'DEP-ADJ-1',
+      })
+      .expect(201);
+    expect(Number(adjusted.body.depositBalance)).toBe(6500);
+    const inv = await http()
+      .get(`/api/v1/rental/invoices/${depInvoiceId}`)
+      .set(auth(tokenA))
+      .expect(200);
+    expect(inv.body.status).toBe('PARTIAL');
+    expect(Number(inv.body.paidAmount)).toBe(2500);
+    expect(Number(inv.body.dueAmount)).toBe(1500);
+    expect(inv.body.payments).toHaveLength(1);
+    expect(inv.body.payments[0].method).toBe('BANK');
+
+    // Refund the rest by bank: balance 0, Payment OUT, then locked.
+    const refunded = await http()
+      .post(`/api/v1/rental/leases/${lease.id}/deposit-transactions`)
+      .set(auth(tokenA))
+      .send({ type: 'REFUND', amount: 6500, method: 'BANK', reference: 'DEP-REF-1' })
+      .expect(201);
+    expect(Number(refunded.body.depositBalance)).toBe(0);
+    expect(Number(refunded.body.refundedAmount)).toBe(6500);
+    expect(refunded.body.transactions).toHaveLength(3);
+    await http()
+      .post(`/api/v1/rental/leases/${lease.id}/deposit-transactions`)
+      .set(auth(tokenA))
+      .send({ type: 'REFUND', amount: 1, method: 'CASH' })
+      .expect(409);
+    // Deposit total cannot drop below settled amount.
+    await http()
+      .patch(`/api/v1/rental/leases/${lease.id}`)
+      .set(auth(tokenA))
+      .send({ securityDepositAmount: 5000 })
+      .expect(422);
+
+    // Payment rows: IN deduction (no invoice), IN adjustment (invoice), OUT refund.
+    const { prisma } = await import('@shopmaster/db');
+    const payments = await prisma.payment.findMany({
+      where: { rentalDepositTransaction: { leaseId: lease.id } },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(payments.map((pay) => pay.direction)).toEqual(['IN', 'IN', 'OUT']);
+    expect(payments[0]!.rentInvoiceId).toBeNull();
+    expect(payments[1]!.rentInvoiceId).toBe(depInvoiceId);
+    expect(payments.every((pay) => pay.saleId === null && pay.customerId === null)).toBe(true);
+
+    // Cross-tenant isolation.
+    await http().get(`/api/v1/rental/leases/${lease.id}/deposit`).set(auth(tokenB)).expect(404);
+    await http()
+      .post(`/api/v1/rental/leases/${lease.id}/deposit-transactions`)
+      .set(auth(tokenB))
+      .send({ type: 'REFUND', amount: 1, method: 'CASH' })
+      .expect(404);
+
+    // Renewal transfers remaining balance: 5000 - 1000 deducted = 4000.
+    const lease2 = await mkLease('D-2', 3000, 5000, '01744444444');
+    await http()
+      .post(`/api/v1/rental/leases/${lease2.id}/deposit-transactions`)
+      .set(auth(tokenA))
+      .send({ type: 'DEDUCTION', amount: 1000, method: 'CASH', note: 'Cleaning' })
+      .expect(201);
+    const renewed = await http()
+      .post(`/api/v1/rental/leases/${lease2.id}/renew`)
+      .set(auth(tokenA))
+      .send({ startDate: dhakaToday })
+      .expect(201);
+    expect(Number(renewed.body.securityDepositAmount)).toBe(4000);
+    expect(Number(renewed.body.depositBalance)).toBe(4000);
+    const oldDeposit = await http()
+      .get(`/api/v1/rental/leases/${lease2.id}/deposit`)
+      .set(auth(tokenA))
+      .expect(200);
+    expect(Number(oldDeposit.body.depositBalance)).toBe(0);
+    expect(Number(oldDeposit.body.transferredAmount)).toBe(4000);
+  });
 });

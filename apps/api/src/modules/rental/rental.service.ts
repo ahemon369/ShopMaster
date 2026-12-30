@@ -42,6 +42,7 @@ import {
 import type {
   AddRentChargeDto,
   CollectRentDto,
+  CreateRentalDepositTransactionDto,
   CreateRentalLeaseDto,
   CreateRentalMaintenanceDto,
   CreateRentalPropertyDto,
@@ -120,8 +121,11 @@ const dateOnly = (value: Date | null): string | null =>
  * unchanged; day-closing counts it as otherCashIn (branch via the
  * property) and accounting P&L adds it as other income "Home rent".
  * Maintenance creates a linked Expense row (counted once in P&L and
- * day-closing). Advance/security deposit are lease records only —
- * they are held money, not income, so no Payment row is written.
+ * day-closing). Advance/security deposit taken are lease records
+ * only — held money, not income, so no Payment row at lease start.
+ * Deposit settlement (Step 7) writes the Payment when held money
+ * moves: refund OUT, invoice adjustment IN (rent income), deduction
+ * IN retained (other income). Balance = deposit - ledger sum.
  * Plan limits reuse shared keys: maxBranches = buildings,
  * maxProducts = units (see DEFAULT_PLANS HOME_RENT).
  */
@@ -233,6 +237,9 @@ export class RentalService {
   }
 
   private lease(row: Row) {
+    const depositTxs: Row[] = row.depositTransactions ?? [];
+    const depositSettled = depositTxs.reduce((sum, tx) => sum + poishaOf(tx.amount), 0);
+    const depositTotal = poishaOf(row.securityDepositAmount);
     return {
       id: row.id,
       unitId: row.unitId,
@@ -259,7 +266,10 @@ export class RentalService {
       monthlyRent: dec(poishaOf(row.monthlyRent)),
       dueDay: row.dueDay,
       advanceAmount: dec(poishaOf(row.advanceAmount)),
-      securityDepositAmount: dec(poishaOf(row.securityDepositAmount)),
+      securityDepositAmount: dec(depositTotal),
+      depositSettledAmount: dec(depositSettled),
+      depositBalance: dec(Math.max(depositTotal - depositSettled, 0)),
+      depositTransactions: depositTxs.map((tx) => this.depositTransaction(tx)),
       kahramaaIncluded: row.kahramaaIncluded ?? false,
       annualIncreasePercent: Number(row.annualIncreasePercent ?? 0),
       nextIncreaseDate: dateOnly(row.nextIncreaseDate ?? null),
@@ -390,6 +400,24 @@ export class RentalService {
         : null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
+    };
+  }
+
+  private depositTransaction(row: Row) {
+    return {
+      id: row.id,
+      leaseId: row.leaseId,
+      type: row.type,
+      amount: dec(poishaOf(row.amount)),
+      method: row.method,
+      rentInvoiceId: row.rentInvoiceId ?? null,
+      rentInvoice: row.rentInvoice
+        ? { id: row.rentInvoice.id, number: row.rentInvoice.number, status: row.rentInvoice.status }
+        : null,
+      paymentId: row.paymentId ?? null,
+      reference: row.reference ?? null,
+      note: row.note ?? null,
+      createdAt: row.createdAt,
     };
   }
 
@@ -956,6 +984,10 @@ export class RentalService {
           },
         },
         rentalTenant: { select: { id: true, name: true, phone: true } },
+        depositTransactions: {
+          orderBy: { createdAt: 'asc' },
+          include: { rentInvoice: { select: { id: true, number: true, status: true } } },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -1063,6 +1095,10 @@ export class RentalService {
           },
         },
         rentalTenant: { select: { id: true, name: true, phone: true } },
+        depositTransactions: {
+          orderBy: { createdAt: 'asc' },
+          include: { rentInvoice: { select: { id: true, number: true, status: true } } },
+        },
       },
     });
     return {
@@ -1085,6 +1121,17 @@ export class RentalService {
     if (dto.nextIncreaseDate) assertValidDhakaDate(dto.nextIncreaseDate, 'nextIncreaseDate');
     if (endDate && endDate < startDate) {
       throw new BadRequestException('endDate must be on or after startDate');
+    }
+    if (dto.securityDepositAmount !== undefined) {
+      const settled = await db.rentalDepositTransaction.aggregate({
+        where: { leaseId: id },
+        _sum: { amount: true },
+      });
+      if (poishaOf(dto.securityDepositAmount) < poishaOf(settled._sum.amount)) {
+        throw new UnprocessableEntityException(
+          'Security deposit cannot be less than the amount already settled',
+        );
+      }
     }
     await db.rentalLease.updateMany({
       where: { id },
@@ -1133,6 +1180,10 @@ export class RentalService {
           },
         },
         rentalTenant: { select: { id: true, name: true, phone: true } },
+        depositTransactions: {
+          orderBy: { createdAt: 'asc' },
+          include: { rentInvoice: { select: { id: true, number: true, status: true } } },
+        },
       },
     });
     return this.lease(full);
@@ -1226,12 +1277,25 @@ export class RentalService {
         WHERE "id" = ${old.unitId} AND "tenantId" = ${user.tenantId}
           AND "deletedAt" IS NULL FOR UPDATE`;
       if (!locked[0]) throw new NotFoundException('Unit not found');
+      // Lock the lease row too: deposit settlement locks it, so a
+      // refund/adjust cannot race the renewal transfer below.
+      await tx.$queryRaw`SELECT "id" FROM "RentalLease"
+        WHERE "id" = ${id} AND "tenantId" = ${user.tenantId} AND "deletedAt" IS NULL
+        FOR UPDATE`;
       const fresh = await tx.rentalLease.findFirst({
         where: { id, tenantId: user.tenantId, deletedAt: null },
       });
       if (!fresh || fresh.status !== 'ACTIVE') {
         throw new ConflictException('Lease is not active');
       }
+      const settledAgg = await tx.rentalDepositTransaction.aggregate({
+        where: { tenantId: user.tenantId, leaseId: id },
+        _sum: { amount: true },
+      });
+      const depositRemaining = Math.max(
+        poishaOf(fresh.securityDepositAmount) - poishaOf(settledAgg._sum.amount),
+        0,
+      );
       await tx.rentalLease.updateMany({
         where: { id, tenantId: user.tenantId },
         data: { status: 'ENDED', endedAt: new Date() },
@@ -1246,8 +1310,12 @@ export class RentalService {
           monthlyRent: dec(monthlyRentPoisha),
           dueDay: dto.dueDay ?? old.dueDay,
           advanceAmount: dec(poishaOf(dto.advanceAmount ?? old.advanceAmount)),
+          // Remaining held deposit carries over (not the original
+          // amount — part may already be refunded/adjusted/deducted).
           securityDepositAmount: dec(
-            poishaOf(dto.securityDepositAmount ?? old.securityDepositAmount),
+            dto.securityDepositAmount !== undefined
+              ? poishaOf(dto.securityDepositAmount)
+              : depositRemaining,
           ),
           kahramaaIncluded: dto.kahramaaIncluded ?? old.kahramaaIncluded,
           annualIncreasePercent: (
@@ -1261,6 +1329,20 @@ export class RentalService {
           note: old.note,
         },
       });
+      if (depositRemaining > 0) {
+        // Ledger-only transfer: old lease balance -> 0, new lease
+        // holds the remaining deposit. No Payment/income movement.
+        await tx.rentalDepositTransaction.create({
+          data: {
+            tenantId: user.tenantId,
+            leaseId: id,
+            type: 'TRANSFER',
+            amount: dec(depositRemaining),
+            method: 'CASH',
+            note: 'Transferred to renewed lease',
+          },
+        });
+      }
       await tx.rentalUnit.updateMany({
         where: { id: old.unitId, tenantId: user.tenantId },
         data: { status: 'OCCUPIED' },
@@ -1293,6 +1375,10 @@ export class RentalService {
           },
         },
         rentalTenant: { select: { id: true, name: true, phone: true } },
+        depositTransactions: {
+          orderBy: { createdAt: 'asc' },
+          include: { rentInvoice: { select: { id: true, number: true, status: true } } },
+        },
       },
     });
     return {
@@ -1301,6 +1387,195 @@ export class RentalService {
       currentMonthInvoice: created.invoice
         ? { id: created.invoice.id, number: created.invoice.number }
         : null,
+    };
+  }
+
+  // ------------------------------------------------- security deposit
+  /** Deposit balance + ledger for one lease (Step 7). */
+  async leaseDeposit(user: AuthenticatedUser, id: string) {
+    const db = this.tenant(user);
+    const lease = await db.rentalLease.findFirst({
+      where: { id, deletedAt: null },
+      include: {
+        unit: { select: { id: true, name: true } },
+        rentalTenant: { select: { id: true, name: true, phone: true } },
+        depositTransactions: {
+          orderBy: { createdAt: 'asc' },
+          include: { rentInvoice: { select: { id: true, number: true, status: true } } },
+        },
+      },
+    });
+    if (!lease) throw new NotFoundException('Lease not found');
+    const total = poishaOf(lease.securityDepositAmount);
+    const byType = (type: string) =>
+      lease.depositTransactions
+        .filter((tx: Row) => tx.type === type)
+        .reduce((sum: number, tx: Row) => sum + poishaOf(tx.amount), 0);
+    const settled = lease.depositTransactions.reduce(
+      (sum: number, tx: Row) => sum + poishaOf(tx.amount),
+      0,
+    );
+    return {
+      leaseId: lease.id,
+      status: lease.status,
+      unit: lease.unit,
+      rentalTenant: lease.rentalTenant,
+      securityDepositAmount: dec(total),
+      refundedAmount: dec(byType('REFUND')),
+      adjustedAmount: dec(byType('ADJUSTMENT')),
+      deductedAmount: dec(byType('DEDUCTION')),
+      transferredAmount: dec(byType('TRANSFER')),
+      settledAmount: dec(settled),
+      depositBalance: dec(Math.max(total - settled, 0)),
+      transactions: lease.depositTransactions.map((tx: Row) => this.depositTransaction(tx)),
+    };
+  }
+
+  /**
+   * Settle held security deposit (Step 7), capped at the remaining
+   * balance under a lease row lock (concurrent settlements cannot
+   * overdraw):
+   * - REFUND: Payment OUT cash/bank — held money returned.
+   * - ADJUSTMENT: Payment IN linked to the unpaid rent invoice of
+   *   this lease — held money becomes rent income, invoice paid.
+   * - DEDUCTION: Payment IN retained (note/reason required) —
+   *   recognised as other income ("Deposit deduction") in P&L.
+   * Bank-account balances move in the same transaction when a
+   * tracked account is given. No sale/customer link, so dashboard
+   * "collected" (sale/baki) is unchanged; day-closing sees the cash.
+   */
+  async createDepositTransaction(
+    user: AuthenticatedUser,
+    id: string,
+    dto: CreateRentalDepositTransactionDto,
+  ) {
+    const method = dto.method ?? 'CASH';
+    assertMethodBankAccount(method, dto.bankAccountId);
+    const amountPoisha = poishaOf(dto.amount);
+    if (amountPoisha <= 0) throw new BadRequestException('Amount must be positive');
+    const note = dto.note?.trim() || null;
+    if (dto.type === 'DEDUCTION' && !note) {
+      throw new UnprocessableEntityException('A deduction note (reason) is required');
+    }
+    if (dto.type === 'ADJUSTMENT' && !dto.rentInvoiceId) {
+      throw new UnprocessableEntityException('rentInvoiceId is required for an adjustment');
+    }
+    if (dto.type !== 'ADJUSTMENT' && dto.rentInvoiceId) {
+      throw new UnprocessableEntityException('rentInvoiceId is only allowed for an adjustment');
+    }
+    const createdId = await this.prisma.db.$transaction(async (tx: Tx) => {
+      const locked = await tx.$queryRaw<Row[]>`
+        SELECT "id", "securityDepositAmount"::text AS "securityDepositAmount"
+        FROM "RentalLease"
+        WHERE "id" = ${id} AND "tenantId" = ${user.tenantId} AND "deletedAt" IS NULL
+        FOR UPDATE`;
+      const lease = locked[0];
+      if (!lease) throw new NotFoundException('Lease not found');
+      const settledAgg = await tx.rentalDepositTransaction.aggregate({
+        where: { tenantId: user.tenantId, leaseId: id },
+        _sum: { amount: true },
+      });
+      const balance = poishaOf(lease.securityDepositAmount) - poishaOf(settledAgg._sum.amount);
+      if (balance <= 0) throw new ConflictException('No security deposit balance remaining');
+      if (amountPoisha > balance) {
+        throw new UnprocessableEntityException(
+          `Amount ${dec(amountPoisha)} exceeds deposit balance ${dec(balance)}`,
+        );
+      }
+
+      let invoice: Row | null = null;
+      if (dto.type === 'ADJUSTMENT') {
+        const lockedInvoice = await tx.$queryRaw<Row[]>`
+          SELECT "id", "leaseId", "status"::text AS "status",
+                 "rentAmount"::text AS "rentAmount",
+                 "utilityAmount"::text AS "utilityAmount",
+                 "paidAmount"::text AS "paidAmount",
+                 "dueAmount"::text AS "dueAmount"
+          FROM "RentInvoice"
+          WHERE "id" = ${dto.rentInvoiceId} AND "tenantId" = ${user.tenantId}
+            AND "deletedAt" IS NULL
+          FOR UPDATE`;
+        invoice = lockedInvoice[0] ?? null;
+        if (!invoice) throw new NotFoundException('Rent invoice not found');
+        if (invoice.leaseId !== id) {
+          throw new UnprocessableEntityException('Invoice does not belong to this lease');
+        }
+        if (invoice.status === 'VOID') throw new ConflictException('Invoice is void');
+        const duePoisha = poishaOf(invoice.dueAmount);
+        if (duePoisha <= 0) throw new ConflictException('Invoice is already fully paid');
+        if (amountPoisha > duePoisha) {
+          throw new UnprocessableEntityException(
+            `Amount ${dec(amountPoisha)} exceeds invoice due ${dec(duePoisha)}`,
+          );
+        }
+      }
+
+      const direction = dto.type === 'REFUND' ? 'OUT' : 'IN';
+      if (dto.bankAccountId) {
+        await applyBankDelta(
+          tx,
+          user.tenantId,
+          dto.bankAccountId,
+          direction === 'IN' ? amountPoisha : -amountPoisha,
+        );
+      }
+      const label =
+        dto.type === 'REFUND'
+          ? 'Security deposit refund'
+          : dto.type === 'ADJUSTMENT'
+            ? 'Security deposit adjusted against rent'
+            : 'Security deposit deduction';
+      const ledger = await tx.rentalDepositTransaction.create({
+        data: {
+          tenantId: user.tenantId,
+          leaseId: id,
+          type: dto.type,
+          amount: dec(amountPoisha),
+          method,
+          rentInvoiceId: dto.type === 'ADJUSTMENT' ? dto.rentInvoiceId : null,
+          reference: dto.reference?.trim() || null,
+          note,
+        },
+      });
+      const payment = await tx.payment.create({
+        data: {
+          tenantId: user.tenantId,
+          direction,
+          method,
+          amount: dec(amountPoisha),
+          rentInvoiceId: dto.type === 'ADJUSTMENT' ? dto.rentInvoiceId : null,
+          rentalDepositTransactionId: ledger.id,
+          bankAccountId: dto.bankAccountId ?? null,
+          createdByMembershipId: user.membershipId,
+          reference: dto.reference?.trim() || label,
+          note: note ? `${label}: ${note}` : label,
+        },
+      });
+      await tx.rentalDepositTransaction.update({
+        where: { id: ledger.id },
+        data: { paymentId: payment.id },
+      });
+      if (invoice) {
+        const totals = rentInvoiceTotals({
+          rentPoisha: poishaOf(invoice.rentAmount),
+          chargePoishaList: [poishaOf(invoice.utilityAmount)],
+          paidPoisha: poishaOf(invoice.paidAmount) + amountPoisha,
+        });
+        await tx.rentInvoice.updateMany({
+          where: { id: invoice.id, tenantId: user.tenantId },
+          data: {
+            paidAmount: dec(totals.paidPoisha),
+            dueAmount: dec(totals.duePoisha),
+            status: totals.status,
+          },
+        });
+      }
+      return ledger.id as string;
+    });
+    const deposit = await this.leaseDeposit(user, id);
+    return {
+      ...deposit,
+      transaction: deposit.transactions.find((tx: Row) => tx.id === createdId) ?? null,
     };
   }
 
@@ -1355,6 +1630,10 @@ export class RentalService {
           },
         },
         rentalTenant: { select: { id: true, name: true, phone: true } },
+        depositTransactions: {
+          orderBy: { createdAt: 'asc' },
+          include: { rentInvoice: { select: { id: true, number: true, status: true } } },
+        },
       },
     });
     return this.lease(full);
