@@ -162,6 +162,7 @@ model Tenant {
   rentCheques               RentCheque[]
   rentalDepositTransactions RentalDepositTransaction[]
   rentalPortalTokens        RentalPortalToken[]
+  rentalReminderLogs        RentalReminderLog[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -3248,6 +3249,7 @@ model RentalTenant {
   leases    RentalLease[]
   documents RentalDocument[]
   cheques   RentCheque[]
+  reminderLogs RentalReminderLog[]
 
   @@index([tenantId, phone])
   @@index([tenantId, deletedAt])
@@ -3287,6 +3289,7 @@ model RentalLease {
   cheques             RentCheque[]
   depositTransactions RentalDepositTransaction[]
   portalToken         RentalPortalToken?
+  reminderLogs        RentalReminderLog[]
 
   @@index([tenantId, unitId, status])
   @@index([tenantId, rentalTenantId])
@@ -3500,4 +3503,30 @@ model RentalPortalToken {
   lease  RentalLease @relation(fields: [leaseId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, revokedAt])
+}
+
+/// Bulk WhatsApp rent-due reminder log (Home Rent Step 10): one row
+/// per lease each time the owner marks a reminder as sent. Sending
+/// itself is one-tap wa.me per tenant — no WhatsApp API/auto-send,
+/// so this only records that the owner sent/marked it.
+model RentalReminderLog {
+  id              String   @id @default(cuid())
+  tenantId        String
+  leaseId         String
+  rentalTenantId  String
+  channel         String   @default("WHATSAPP")
+  /// Total due on the lease when marked.
+  amountSnapshot  Decimal  @default(0) @db.Decimal(14, 2)
+  /// Comma-joined due invoice numbers at mark time.
+  invoiceNumbers  String?
+  sentByUserId    String?
+  createdAt       DateTime @default(now())
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lease        RentalLease  @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+  rentalTenant RentalTenant @relation(fields: [rentalTenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, leaseId, createdAt])
+  @@index([tenantId, rentalTenantId, createdAt])
+  @@index([tenantId, createdAt])
 }

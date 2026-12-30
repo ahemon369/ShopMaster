@@ -194,3 +194,37 @@ describe('late fee (Step 8)', () => {
     expect(isLateFeeDue('2026-12-01', '2026-12-01', 0)).toBe(false);
   });
 });
+
+describe('bulk WhatsApp reminder message (Step 10)', () => {
+  it('single month with company, unit, invoice and due date', async () => {
+    const { rentReminderMessage, rentPeriodLabel } = await import('./rental');
+    expect(rentPeriodLabel(2026, 12)).toBe('December 2026');
+    const msg = rentReminderMessage({
+      tenantName: 'Shopon Mama',
+      companyName: 'FUTURE VISION CLEANING AND HOSPITALITY W.L.L',
+      unitLabel: 'Villa 75',
+      dueAmountText: 'QAR 3,500.00',
+      periods: ['December 2026'],
+      invoiceNumbers: ['RENT-000002'],
+      oldestDueDate: '2026-12-30',
+    });
+    expect(msg).toContain('Shopon Mama');
+    expect(msg).toContain('QAR 3,500.00 for December 2026 (Villa 75)');
+    expect(msg).toContain('RENT-000002');
+    expect(msg).toContain('2026-12-30');
+    expect(msg).toContain('FUTURE VISION');
+  });
+
+  it('multiple months joined; optional parts omitted cleanly', async () => {
+    const { rentReminderMessage } = await import('./rental');
+    const msg = rentReminderMessage({
+      tenantName: 'Karim',
+      companyName: '',
+      dueAmountText: '৳15,000.00',
+      periods: ['November 2026', 'December 2026', 'January 2027'],
+    });
+    expect(msg).toContain('November 2026, December 2026 and January 2027');
+    expect(msg).not.toContain('Invoice:');
+    expect(msg.endsWith('Thank you.')).toBe(true);
+  });
+});

@@ -274,3 +274,51 @@ export function rentalProfitTotals(input: {
       billedPoisha > 0 ? Math.round((collectedPoisha / billedPoisha) * 1000) / 10 : 0,
   };
 }
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+/** "December 2026" for a rent period. */
+export function rentPeriodLabel(year: number, month: number): string {
+  return `${MONTH_NAMES[Math.min(12, Math.max(1, month)) - 1]} ${year}`;
+}
+
+/**
+ * Bulk WhatsApp rent-due reminder message (Step 10). Pure text —
+ * sending is one-tap wa.me per tenant by the owner; there is no
+ * WhatsApp API/auto-send. Amount is pre-formatted by the caller in
+ * the business currency (QAR/BDT, never converted).
+ */
+export function rentReminderMessage(input: {
+  tenantName: string;
+  companyName: string;
+  unitLabel?: string | null;
+  dueAmountText: string;
+  /** e.g. ["December 2026"] or ["November 2026", "December 2026"] */
+  periods: string[];
+  invoiceNumbers?: string[];
+  oldestDueDate?: string | null;
+}): string {
+  const periods = input.periods.filter(Boolean);
+  const periodText =
+    periods.length === 0
+      ? ''
+      : periods.length === 1
+        ? ` for ${periods[0]}`
+        : ` for ${periods.slice(0, -1).join(', ')} and ${periods[periods.length - 1]}`;
+  const unitText = input.unitLabel ? ` (${input.unitLabel})` : '';
+  const invoiceText =
+    input.invoiceNumbers && input.invoiceNumbers.length > 0
+      ? ` Invoice: ${input.invoiceNumbers.join(', ')}.`
+      : '';
+  const dueText = input.oldestDueDate ? ` Due date: ${input.oldestDueDate}.` : '';
+  const company = input.companyName.trim();
+  return (
+    `Assalamu alaikum ${input.tenantName.trim()}, your rent due is ${input.dueAmountText}` +
+    `${periodText}${unitText}.${invoiceText}${dueText} ` +
+    `Please pay at your earliest convenience. Thank you.` +
+    (company ? ` — ${company}` : '')
+  );
+}

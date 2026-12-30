@@ -12,6 +12,9 @@ import {
   leaseCoversMonth,
   leaseExpiryBucket,
   leaseRenewalPeriod,
+  formatMoneyAmount,
+  rentPeriodLabel,
+  rentReminderMessage,
   defaultNextIncreaseDate,
   normalizeLimits,
   parseRentPeriod,
@@ -57,6 +60,7 @@ import type {
   ListRentInvoicesQueryDto,
   ListRentChequesQueryDto,
   ListRentalDocumentsQueryDto,
+  MarkRentalRemindersDto,
   RentChequeStatusDto,
   RenewRentalLeaseDto,
   RentalProfitReportQueryDto,
@@ -2152,6 +2156,173 @@ export class RentalService {
   }
 
   // ---------------------------------------------------------- maintenance
+  // ------------------------------------------------- bulk WhatsApp reminders
+  /** Due leases grouped for bulk WhatsApp reminders (Step 10):
+   * one row per lease with outstanding due, oldest due first, with a
+   * ready message (due amount/months/company). Sending is owner
+   * one-tap wa.me per tenant — no WhatsApp API/auto-send. */
+  async listReminders(user: AuthenticatedUser, filter?: string) {
+    await this.ensureCurrentMonthInvoices(user);
+    await applyLateFeesForTenant(this.prisma.db, user.tenantId);
+    const db = this.tenant(user);
+    const minAge = filter === '30' ? 30 : filter === '7' ? 7 : filter === 'overdue' ? 1 : 0;
+    const invoices = await db.rentInvoice.findMany({
+      where: { deletedAt: null, status: { in: ['UNPAID', 'PARTIAL'] }, dueAmount: { gt: 0 } },
+      include: {
+        lease: {
+          include: {
+            unit: { include: { property: { select: { id: true, name: true } } } },
+            rentalTenant: { select: { id: true, name: true, phone: true } },
+          },
+        },
+      },
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+      take: 1000,
+    });
+    const leaseIds = [...new Set(invoices.map((i: Row) => i.leaseId))];
+    const reminderAgg = leaseIds.length
+      ? await db.rentalReminderLog.groupBy({
+          by: ['leaseId'],
+          where: { leaseId: { in: leaseIds } },
+          _count: { _all: true },
+          _max: { createdAt: true },
+        })
+      : [];
+    const reminders = new Map(reminderAgg.map((r: Row) => [r.leaseId, r]));
+    const { currency, company } = await this.companyInfo(user);
+    const today = dhakaToday();
+    const byLease = new Map<string, Row[]>();
+    for (const inv of invoices) {
+      const list = byLease.get(inv.leaseId) ?? [];
+      list.push(inv);
+      byLease.set(inv.leaseId, list);
+    }
+    const all = [...byLease.values()].map((list) => {
+      const first = list[0];
+      const lease = first.lease;
+      const duePoisha = list.reduce((sum: number, i: Row) => sum + poishaOf(i.dueAmount), 0);
+      const oldestDueDate = dateOnly(first.dueDate) as string;
+      const ageDays = Math.max(0, daysBetweenDates(oldestDueDate, today));
+      const periods = list.map((i: Row) => rentPeriodLabel(i.periodYear, i.periodMonth));
+      const unitLabel = [lease?.unit?.property?.name, lease?.unit?.name]
+        .filter(Boolean)
+        .join(' · ');
+      const rem = reminders.get(first.leaseId);
+      return {
+        leaseId: first.leaseId,
+        rentalTenantId: lease?.rentalTenant?.id ?? null,
+        tenantName: lease?.rentalTenant?.name ?? '',
+        phone: lease?.rentalTenant?.phone ?? null,
+        unitName: lease?.unit?.name ?? null,
+        propertyName: lease?.unit?.property?.name ?? null,
+        unitLabel: unitLabel || null,
+        dueAmount: dec(duePoisha),
+        invoiceCount: list.length,
+        invoices: list.map((i: Row) => ({
+          id: i.id,
+          number: i.number,
+          period: rentPeriodKey(i.periodYear, i.periodMonth),
+          periodLabel: rentPeriodLabel(i.periodYear, i.periodMonth),
+          dueAmount: dec(poishaOf(i.dueAmount)),
+          dueDate: dateOnly(i.dueDate),
+          status: i.status,
+        })),
+        periods,
+        oldestDueDate,
+        ageDays,
+        reminderCount: rem?._count._all ?? 0,
+        lastRemindedAt: rem?._max.createdAt ? rem._max.createdAt.toISOString() : null,
+        message: rentReminderMessage({
+          tenantName: lease?.rentalTenant?.name ?? '',
+          companyName: company.name,
+          unitLabel: unitLabel || null,
+          dueAmountText: formatMoneyAmount(dec(duePoisha), currency),
+          periods,
+          invoiceNumbers: list.map((i: Row) => i.number),
+          oldestDueDate,
+        }),
+      };
+    });
+    all.sort(
+      (a, b) => b.ageDays - a.ageDays || Number(b.dueAmount) - Number(a.dueAmount),
+    );
+    const sum = (rows: typeof all) =>
+      dec(rows.reduce((acc, r) => acc + poishaOf(r.dueAmount), 0));
+    return {
+      currency,
+      company,
+      summary: {
+        totalDue: sum(all),
+        leasesWithDue: all.length,
+        overdueDue: sum(all.filter((r) => r.ageDays >= 1)),
+        leasesOverdue: all.filter((r) => r.ageDays >= 1).length,
+        due30Plus: sum(all.filter((r) => r.ageDays >= 30)),
+        leases30Plus: all.filter((r) => r.ageDays >= 30).length,
+      },
+      items: all.filter((r) => r.ageDays >= minAge),
+    };
+  }
+
+  /** Mark leases reminded (bulk). Only leases of this business with
+   * outstanding due are logged; unknown/cross-tenant/paid leases are
+   * reported as skipped, never leaked. This records the owner's
+   * manual wa.me send — nothing is auto-sent. */
+  async markReminders(user: AuthenticatedUser, dto: MarkRentalRemindersDto) {
+    const db = this.tenant(user);
+    const leaseIds = [...new Set(dto.leaseIds)];
+    const channel = (dto.channel ?? 'WHATSAPP').toUpperCase().slice(0, 20) || 'WHATSAPP';
+    const invoices = await db.rentInvoice.findMany({
+      where: {
+        leaseId: { in: leaseIds },
+        deletedAt: null,
+        status: { in: ['UNPAID', 'PARTIAL'] },
+        dueAmount: { gt: 0 },
+      },
+      include: { lease: { select: { id: true, rentalTenantId: true } } },
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+    });
+    const byLease = new Map<string, Row[]>();
+    for (const inv of invoices) {
+      const list = byLease.get(inv.leaseId) ?? [];
+      list.push(inv);
+      byLease.set(inv.leaseId, list);
+    }
+    const marked: { leaseId: string; logId: string; amountSnapshot: string }[] = [];
+    const skipped: string[] = [];
+    for (const leaseId of leaseIds) {
+      const list = byLease.get(leaseId);
+      if (!list || list.length === 0) {
+        skipped.push(leaseId);
+        continue;
+      }
+      const duePoisha = list.reduce((sum: number, i: Row) => sum + poishaOf(i.dueAmount), 0);
+      const log = await db.rentalReminderLog.create({
+        data: {
+          tenantId: user.tenantId,
+          leaseId,
+          rentalTenantId: list[0].lease.rentalTenantId,
+          channel,
+          amountSnapshot: dec(duePoisha),
+          invoiceNumbers: list.map((i: Row) => i.number).join(', ').slice(0, 500),
+          sentByUserId: user.userId,
+        },
+      });
+      marked.push({ leaseId, logId: log.id, amountSnapshot: dec(duePoisha) });
+    }
+    if (marked.length === 0) {
+      throw new UnprocessableEntityException('No selected lease has outstanding due');
+    }
+    await this.prisma.audit({
+      tenantId: user.tenantId,
+      actorUserId: user.userId,
+      action: 'rental.reminder.mark',
+      entityType: 'RentalLease',
+      entityId: marked[0]!.leaseId,
+      metadata: { channel, marked: marked.length, skipped: skipped.length },
+    });
+    return { marked, skipped, markedCount: marked.length, createdAt: new Date().toISOString() };
+  }
+
   async listMaintenance(user: AuthenticatedUser, propertyId?: string) {
     const rows = await this.tenant(user).rentalMaintenance.findMany({
       where: { deletedAt: null, ...(propertyId ? { propertyId } : {}) },

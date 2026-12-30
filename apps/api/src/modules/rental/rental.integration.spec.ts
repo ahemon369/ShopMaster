@@ -1373,4 +1373,102 @@ describeLocal('Home Rent plan (integration)', () => {
     expect(revoked.body.token).toBeUndefined();
     await http().get(`/api/v1/public/rental-portal/${gen2.body.token}`).expect(404);
   });
+
+  it('bulk WhatsApp reminders: due list + message, bulk mark, isolation, paid skipped', async () => {
+    const mkLease = async (unitName: string, tenantName: string, phone: string, rent: number) => {
+      const unit = await http()
+        .post('/api/v1/rental/units')
+        .set(auth(tokenA))
+        .send({ propertyId, name: unitName, monthlyRent: rent })
+        .expect(201);
+      const tenant = await http()
+        .post('/api/v1/rental/tenants')
+        .set(auth(tokenA))
+        .send({ name: tenantName, phone })
+        .expect(201);
+      const lease = await http()
+        .post('/api/v1/rental/leases')
+        .set(auth(tokenA))
+        .send({
+          unitId: unit.body.id,
+          rentalTenantId: tenant.body.id,
+          startDate: `${period}-01`,
+          monthlyRent: rent,
+          dueDay: 1,
+        })
+        .expect(201);
+      return lease.body as { id: string; currentMonthInvoice: { id: string; number: string } };
+    };
+    const lease1 = await mkLease('REMIND-1', 'Reminder One', '01777777771', 7000);
+    const lease2 = await mkLease('REMIND-2', 'Reminder Two', '+97455550002', 3500);
+    // Partial pay lease2: due 2000 remains.
+    await http()
+      .post(`/api/v1/rental/invoices/${lease2.currentMonthInvoice.id}/payments`)
+      .set(auth(tokenA))
+      .send({ amount: 1500, method: 'CASH' })
+      .expect(201);
+
+    const list = await http().get('/api/v1/rental/reminders').set(auth(tokenA)).expect(200);
+    const item1 = list.body.items.find((i: { leaseId: string }) => i.leaseId === lease1.id);
+    const item2 = list.body.items.find((i: { leaseId: string }) => i.leaseId === lease2.id);
+    expect(item1).toBeTruthy();
+    expect(item1.dueAmount).toBe('7000.00');
+    expect(item1.tenantName).toBe('Reminder One');
+    expect(item1.phone).toBe('01777777771');
+    expect(item1.message).toContain('Reminder One');
+    expect(item1.message).toContain('7,000.00');
+    expect(item1.message).toContain(lease1.currentMonthInvoice.number);
+    expect(item1.message).toContain(`Rent House A ${stamp}`);
+    expect(item1.lastRemindedAt).toBeNull();
+    expect(item2.dueAmount).toBe('2000.00');
+    expect(list.body.summary.leasesWithDue).toBeGreaterThanOrEqual(2);
+
+    // Cross-tenant list never contains A's leases; shop tenant blocked.
+    const listB = await http().get('/api/v1/rental/reminders').set(auth(tokenB)).expect(200);
+    expect(listB.body.items.some((i: { leaseId: string }) => i.leaseId === lease1.id)).toBe(false);
+    await http().get('/api/v1/rental/reminders').set(auth(tokenShop)).expect(403);
+
+    // Bulk mark both + a bogus id: 2 marked, bogus skipped (no leak).
+    const marked = await http()
+      .post('/api/v1/rental/reminders/mark')
+      .set(auth(tokenA))
+      .send({ leaseIds: [lease1.id, lease2.id, 'not-a-lease'] })
+      .expect(201);
+    expect(marked.body.markedCount).toBe(2);
+    expect(marked.body.skipped).toEqual(['not-a-lease']);
+    const snap = marked.body.marked.find((m: { leaseId: string }) => m.leaseId === lease1.id);
+    expect(snap.amountSnapshot).toBe('7000.00');
+
+    const after = await http().get('/api/v1/rental/reminders').set(auth(tokenA)).expect(200);
+    const after1 = after.body.items.find((i: { leaseId: string }) => i.leaseId === lease1.id);
+    expect(after1.lastRemindedAt).toBeTruthy();
+    expect(after1.reminderCount).toBe(1);
+
+    // Cross-tenant mark of A's lease: nothing marked -> 422.
+    await http()
+      .post('/api/v1/rental/reminders/mark')
+      .set(auth(tokenB))
+      .send({ leaseIds: [lease1.id] })
+      .expect(422);
+
+    // Pay lease1 in full: disappears from due list, mark now 422.
+    await http()
+      .post(`/api/v1/rental/invoices/${lease1.currentMonthInvoice.id}/payments`)
+      .set(auth(tokenA))
+      .send({ amount: 7000, method: 'CASH' })
+      .expect(201);
+    const paid = await http().get('/api/v1/rental/reminders').set(auth(tokenA)).expect(200);
+    expect(paid.body.items.some((i: { leaseId: string }) => i.leaseId === lease1.id)).toBe(false);
+    await http()
+      .post('/api/v1/rental/reminders/mark')
+      .set(auth(tokenA))
+      .send({ leaseIds: [lease1.id] })
+      .expect(422);
+    // Empty selection rejected by DTO.
+    await http()
+      .post('/api/v1/rental/reminders/mark')
+      .set(auth(tokenA))
+      .send({ leaseIds: [] })
+      .expect(400);
+  });
 });

@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsBoolean,
   IsEnum,
   IsInt,
@@ -836,4 +839,21 @@ export class CreateRentalDepositTransactionDto {
   @IsString()
   @MaxLength(500)
   note?: string;
+}
+
+/** Bulk WhatsApp reminder (Step 10): mark leases as reminded after
+ * the owner sends each wa.me message. No auto-send happens here. */
+export class MarkRentalRemindersDto {
+  @ApiProperty({ type: [String], description: 'Lease ids with outstanding due (1-200)' })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  leaseIds!: string[];
+
+  @ApiPropertyOptional({ example: 'WHATSAPP' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  channel?: string;
 }

@@ -35,6 +35,7 @@ import {
   ListRentInvoicesQueryDto,
   ListRentChequesQueryDto,
   ListRentalDocumentsQueryDto,
+  MarkRentalRemindersDto,
   RentChequeStatusDto,
   RenewRentalLeaseDto,
   RentalProfitReportQueryDto,
@@ -419,6 +420,24 @@ export class RentalController {
   @RequirePermissions('rental.manage')
   deleteCheque(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.rental.deleteCheque(user, id);
+  }
+
+  // ------------------------------------------- bulk WhatsApp reminders
+  @Get('reminders')
+  @RequirePermissions('rental.view')
+  @ApiQuery({ name: 'filter', required: false, enum: ['overdue', '7', '30'] })
+  @ApiOperation({
+    summary: 'Due leases grouped with ready WhatsApp reminder message (owner sends via wa.me)',
+  })
+  listReminders(@CurrentUser() user: AuthenticatedUser, @Query('filter') filter?: string) {
+    return this.rental.listReminders(user, filter || undefined);
+  }
+
+  @Post('reminders/mark')
+  @RequirePermissions('rental.manage')
+  @ApiOperation({ summary: 'Mark leases reminded (logs date + due snapshot; no auto-send)' })
+  markReminders(@CurrentUser() user: AuthenticatedUser, @Body() dto: MarkRentalRemindersDto) {
+    return this.rental.markReminders(user, dto);
   }
 
   // ---------------------------------------------------------- maintenance

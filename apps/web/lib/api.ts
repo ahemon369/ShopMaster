@@ -937,6 +937,18 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return downloadCsv(`/rental/profit-report/export.csv${suffix}`, 'home-rent-profit.csv');
   },
+  rentalReminders: (filter?: string) =>
+    request<RentalReminders>(
+      `/rental/reminders${filter ? `?filter=${encodeURIComponent(filter)}` : ''}`,
+      { method: 'GET' },
+      true,
+    ),
+  markRentalReminders: (leaseIds: string[]) =>
+    request<{ markedCount: number; skipped: string[]; createdAt: string }>(
+      '/rental/reminders/mark',
+      { method: 'POST', body: JSON.stringify({ leaseIds, channel: 'WHATSAPP' }) },
+      true,
+    ),
   rentalProperties: () =>
     request<{ items: RentalProperty[] }>('/rental/properties', { method: 'GET' }, true),
   createRentalProperty: (input: {
@@ -3118,6 +3130,48 @@ export interface RentalProfitReport {
   to: string;
   totals: RentalProfitRow;
   properties: RentalProfitProperty[];
+}
+
+/** Bulk WhatsApp rent-due reminder row (Step 10): one per due lease,
+ * message ready for owner one-tap wa.me — never auto-sent. */
+export interface RentalReminderItem {
+  leaseId: string;
+  rentalTenantId: string | null;
+  tenantName: string;
+  phone: string | null;
+  unitName: string | null;
+  propertyName: string | null;
+  unitLabel: string | null;
+  dueAmount: string;
+  invoiceCount: number;
+  invoices: {
+    id: string;
+    number: string;
+    period: string;
+    periodLabel: string;
+    dueAmount: string;
+    dueDate: string | null;
+    status: string;
+  }[];
+  periods: string[];
+  oldestDueDate: string;
+  ageDays: number;
+  reminderCount: number;
+  lastRemindedAt: string | null;
+  message: string;
+}
+export interface RentalReminders {
+  currency?: string;
+  company?: RentalCompany;
+  summary: {
+    totalDue: string;
+    leasesWithDue: number;
+    overdueDue: string;
+    leasesOverdue: number;
+    due30Plus: string;
+    leases30Plus: number;
+  };
+  items: RentalReminderItem[];
 }
 export interface RentalProperty {
   id: string;

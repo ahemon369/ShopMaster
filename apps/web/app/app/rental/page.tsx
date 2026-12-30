@@ -41,7 +41,7 @@ const selectClass =
   'flex h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const cardClass = 'rounded-xl border p-3';
 
-type Tab = 'overview' | 'properties' | 'tenants' | 'rent' | 'cheques' | 'profit';
+type Tab = 'overview' | 'properties' | 'tenants' | 'rent' | 'cheques' | 'profit' | 'reminders';
 
 function statusClass(status: string): string {
   switch (status) {
@@ -103,6 +103,8 @@ export default function RentalPage() {
   const [period, setPeriod] = useState(dhakaPeriod());
   const [profitRange, setProfitRange] = useState(() => dhakaMonthRange());
   const [profitPropertyId, setProfitPropertyId] = useState('');
+  const [reminderFilter, setReminderFilter] = useState('');
+  const [reminderSelected, setReminderSelected] = useState<Set<string>>(new Set());
   const [statusFilter, setStatusFilter] = useState('');
   const [dueOnly, setDueOnly] = useState(false);
   const [search, setSearch] = useState('');
@@ -194,6 +196,11 @@ export default function RentalPage() {
       }),
     enabled: ready && tab === 'profit',
   });
+  const reminders = useQuery({
+    queryKey: ['rental-reminders', reminderFilter],
+    queryFn: () => api.rentalReminders(reminderFilter || undefined),
+    enabled: ready && tab === 'reminders',
+  });
 
   // Business currency (Settings): BDT default, QAR for Qatar re-rent.
   // Display only — amounts are stored as-is, never converted.
@@ -235,6 +242,7 @@ export default function RentalPage() {
       'rent-cheques',
       'rental-maintenance',
       'rental-profit',
+      'rental-reminders',
     ]) {
       queryClient.invalidateQueries({ queryKey: [key] });
     }
@@ -492,6 +500,31 @@ export default function RentalPage() {
     } catch {
       setError(portalUrl);
     }
+  };
+  const markReminders = useMutation({
+    mutationFn: (leaseIds: string[]) => api.markRentalReminders(leaseIds),
+    onSuccess: (result) => {
+      setReminderSelected(new Set());
+      done(`${t('rental.reminderMarked')}: ${result.markedCount}`)();
+    },
+    onError: fail,
+  });
+  const copyReminderText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice(t('rental.reminderCopied'));
+      setError(null);
+    } catch {
+      setError(text);
+    }
+  };
+  const toggleReminder = (leaseId: string, checked: boolean) => {
+    setReminderSelected((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(leaseId);
+      else next.delete(leaseId);
+      return next;
+    });
   };
   const generate = useMutation({
     mutationFn: () => api.generateRentInvoices(period),
@@ -752,6 +785,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
     { id: 'rent', labelKey: 'rental.tabRent' },
     { id: 'cheques', labelKey: 'rental.tabCheques' },
     { id: 'profit', labelKey: 'rental.tabProfit' },
+    { id: 'reminders', labelKey: 'rental.tabReminders' },
   ];
   const vacantUnits = (units.data?.items ?? []).filter((u) => u.status === 'VACANT');
 
@@ -2020,6 +2054,180 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
               </table>
               {profit.data && profit.data.properties.length === 0 ? (
                 <p className="p-3 text-sm text-muted-foreground">{t('rental.profitNoData')}</p>
+              ) : null}
+            </div>
+          </div>
+        )}
+
+        {tab === 'reminders' && (
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">{t('rental.reminderHint')}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {[
+                { id: '', labelKey: 'rental.reminderAllDue' as I18nKey },
+                { id: 'overdue', labelKey: 'rental.reminderOverdue' as I18nKey },
+                { id: '7', labelKey: 'rental.reminder7' as I18nKey },
+                { id: '30', labelKey: 'rental.reminder30' as I18nKey },
+              ].map((f) => (
+                <Button
+                  key={f.id || 'all'}
+                  size="sm"
+                  variant={reminderFilter === f.id ? 'default' : 'outline'}
+                  onClick={() => {
+                    setReminderFilter(f.id);
+                    setReminderSelected(new Set());
+                  }}
+                >
+                  {t(f.labelKey)}
+                </Button>
+              ))}
+              <span className="text-sm text-muted-foreground">
+                {t('rental.reminderTotalDue')}:{' '}
+                <span className="font-semibold text-foreground">
+                  {money(reminders.data?.summary.totalDue ?? '0')}
+                </span>{' '}
+                · {reminders.data?.summary.leasesWithDue ?? 0} {t('rental.reminderLeases')}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={
+                    (reminders.data?.items ?? []).length > 0 &&
+                    reminderSelected.size === (reminders.data?.items ?? []).length
+                  }
+                  onChange={(e) =>
+                    setReminderSelected(
+                      e.target.checked
+                        ? new Set((reminders.data?.items ?? []).map((i) => i.leaseId))
+                        : new Set(),
+                    )
+                  }
+                />
+                {t('rental.reminderSelectAll')} ({reminderSelected.size}{' '}
+                {t('rental.reminderSelected')})
+              </label>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={(reminders.data?.items ?? []).length === 0}
+                onClick={() => {
+                  const items = (reminders.data?.items ?? []).filter(
+                    (i) => reminderSelected.size === 0 || reminderSelected.has(i.leaseId),
+                  );
+                  void copyReminderText(
+                    items
+                      .map((i) => `${i.tenantName} (${i.phone ?? ''}): ${i.message}`)
+                      .join('\n\n'),
+                  );
+                }}
+              >
+                {t('rental.reminderCopyAll')}
+              </Button>
+              <Button
+                size="sm"
+                disabled={reminderSelected.size === 0 || markReminders.isPending}
+                onClick={() => markReminders.mutate([...reminderSelected])}
+              >
+                {t('rental.reminderMarkSelected')} ({reminderSelected.size})
+              </Button>
+            </div>
+            <div className="overflow-x-auto rounded-xl border">
+              <table className="w-full min-w-[820px] text-sm">
+                <thead>
+                  <tr className="border-b text-left text-xs text-muted-foreground">
+                    <th className="p-2" />
+                    <th className="p-2">{t('rental.tenant')}</th>
+                    <th className="p-2">{t('rental.unit')}</th>
+                    <th className="p-2">{t('rental.due')}</th>
+                    <th className="p-2">{t('rental.dueDate')}</th>
+                    <th className="p-2">{t('rental.reminderLast')}</th>
+                    <th className="p-2" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {(reminders.data?.items ?? []).map((item) => {
+                    const wa = whatsAppLink(item.phone, item.message);
+                    return (
+                      <tr key={item.leaseId} className="border-b align-top last:border-0">
+                        <td className="p-2">
+                          <input
+                            type="checkbox"
+                            checked={reminderSelected.has(item.leaseId)}
+                            onChange={(e) => toggleReminder(item.leaseId, e.target.checked)}
+                          />
+                        </td>
+                        <td className="p-2 font-medium">
+                          {item.tenantName}
+                          <span className="block text-xs font-normal text-muted-foreground">
+                            {item.phone ?? ''}
+                          </span>
+                        </td>
+                        <td className="p-2">{item.unitLabel ?? item.unitName ?? ''}</td>
+                        <td className="p-2">
+                          <span className="font-semibold">{money(item.dueAmount)}</span>
+                          <span className="block text-xs text-muted-foreground">
+                            {item.periods.join(', ')} ·{' '}
+                            {item.invoices.map((i) => i.number).join(', ')}
+                          </span>
+                        </td>
+                        <td className="p-2">
+                          {item.oldestDueDate}
+                          {item.ageDays > 0 ? (
+                            <span className="block text-xs text-red-600">
+                              {item.ageDays} {t('rental.reminderDays')}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="p-2">
+                          {item.lastRemindedAt
+                            ? item.lastRemindedAt.slice(0, 10)
+                            : t('rental.reminderNever')}
+                          {item.reminderCount > 0 ? (
+                            <span className="block text-xs text-muted-foreground">
+                              ×{item.reminderCount}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="p-2">
+                          <div className="flex flex-wrap items-center gap-1">
+                            {wa ? (
+                              <Button size="sm" variant="outline" asChild>
+                                <a href={wa} target="_blank" rel="noreferrer">
+                                  <MessageCircle className="h-4 w-4" aria-hidden />
+                                  {t('rental.reminderSend')}
+                                </a>
+                              </Button>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">
+                                {t('rental.reminderNoPhone')}
+                              </span>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => void copyReminderText(item.message)}
+                            >
+                              {t('rental.reminderCopyOne')}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={markReminders.isPending}
+                              onClick={() => markReminders.mutate([item.leaseId])}
+                            >
+                              {t('rental.reminderMarkOne')}
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {reminders.data && reminders.data.items.length === 0 ? (
+                <p className="p-3 text-sm text-muted-foreground">{t('rental.reminderNone')}</p>
               ) : null}
             </div>
           </div>
