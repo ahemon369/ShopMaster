@@ -283,6 +283,52 @@ export class EndRentalLeaseDto {
   endDate?: string;
 }
 
+export class RenewRentalLeaseDto {
+  @ApiPropertyOptional({ description: 'New monthly rent; defaults to current rent' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100_000_000)
+  monthlyRent?: number;
+
+  @ApiPropertyOptional({ example: '2027-12-01', description: 'Defaults to day after old end' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  startDate?: string;
+
+  @ApiPropertyOptional({ example: '2028-11-30', description: 'Defaults to same lease length' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  endDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  dueDay?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  advanceAmount?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  securityDepositAmount?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  kahramaaIncluded?: boolean;
+}
+
 export class GenerateRentInvoicesDto {
   @ApiProperty({ example: '2026-12', description: 'Period YYYY-MM' })
   @IsString()

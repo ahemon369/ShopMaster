@@ -7,7 +7,10 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import {
+  daysBetweenDates,
   leaseCoversMonth,
+  leaseExpiryBucket,
+  leaseRenewalPeriod,
   normalizeLimits,
   parseRentPeriod,
   rentDueDate,
@@ -27,7 +30,11 @@ import {
 import { dec, poishaOf } from '../../common/money';
 import { currentSubscription } from '../../common/plan-limits';
 import { PrismaService } from '../prisma/prisma.service';
-import { autoGenerateRentEnabled, generateRentInvoicesForTenant } from '@shopmaster/db';
+import {
+  autoGenerateRentEnabled,
+  createNotification,
+  generateRentInvoicesForTenant,
+} from '@shopmaster/db';
 import type {
   AddRentChargeDto,
   CollectRentDto,
@@ -39,6 +46,7 @@ import type {
   EndRentalLeaseDto,
   GenerateRentInvoicesDto,
   ListRentInvoicesQueryDto,
+  RenewRentalLeaseDto,
   UpdateRentalLeaseDto,
   UpdateRentalPropertyDto,
   UpdateRentalTenantDto,
@@ -428,6 +436,61 @@ export class RentalService {
     );
   }
 
+  /** Active leases ending within 90 days (or already past end). */
+  private async expiringLeases(user: AuthenticatedUser, today: string) {
+    const rows = await this.tenant(user).rentalLease.findMany({
+      where: { deletedAt: null, status: 'ACTIVE', endDate: { not: null } },
+      include: {
+        unit: { include: { property: { select: { id: true, name: true } } } },
+        rentalTenant: { select: { id: true, name: true, phone: true } },
+      },
+      orderBy: { endDate: 'asc' },
+    });
+    return rows
+      .map((r: Row) => {
+        const endDate = dateOnly(r.endDate)!;
+        const daysLeft = daysBetweenDates(today, endDate);
+        return {
+          leaseId: r.id,
+          unitId: r.unitId,
+          unitName: r.unit?.name ?? '',
+          propertyName: r.unit?.property?.name ?? '',
+          tenantName: r.rentalTenant?.name ?? '',
+          tenantPhone: r.rentalTenant?.phone ?? '',
+          startDate: dateOnly(r.startDate),
+          endDate,
+          daysLeft,
+          bucket: leaseExpiryBucket(daysLeft),
+          monthlyRent: dec(poishaOf(r.monthlyRent)),
+        };
+      })
+      .filter((l: Row) => l.bucket !== null);
+  }
+
+  /** Idempotent in-app alerts per lease+endDate+bucket (30/60/90/expired). */
+  private async notifyExpiringLeases(
+    user: AuthenticatedUser,
+    expiring: Awaited<ReturnType<RentalService['expiringLeases']>>,
+  ): Promise<void> {
+    for (const lease of expiring) {
+      const label =
+        lease.bucket === 0
+          ? `Lease expired ${Math.abs(lease.daysLeft)} day(s) ago`
+          : `Lease expires in ${lease.daysLeft} day(s)`;
+      await createNotification(this.prisma.db, {
+        tenantId: user.tenantId,
+        type: 'LEASE_EXPIRY',
+        severity: lease.bucket === 0 || lease.bucket === 30 ? 'WARNING' : 'INFO',
+        title: `${label}: ${lease.propertyName} · ${lease.unitName}`,
+        body: `${lease.tenantName} — lease ends ${lease.endDate}. Renew or end the lease.`,
+        entityType: 'RentalLease',
+        entityId: lease.leaseId,
+        dedupeKey: `lease-expiry:${lease.leaseId}:${lease.endDate}:${lease.bucket}`,
+        metadata: { daysLeft: lease.daysLeft, bucket: lease.bucket },
+      }).catch(() => undefined);
+    }
+  }
+
   // ------------------------------------------------------------ summary
   async summary(user: AuthenticatedUser, periodInput?: string) {
     await this.ensureCurrentMonthInvoices(user);
@@ -490,11 +553,20 @@ export class RentalService {
         _sum: { amount: true },
       }),
     ]);
+    const expiringLeases = await this.expiringLeases(user, today);
+    await this.notifyExpiringLeases(user, expiringLeases);
     const { currency, company } = await this.companyInfo(user);
     return {
       currency,
       company,
       period: rentPeriodKey(period.year, period.month),
+      expiringLeases,
+      expiringCounts: {
+        expired: expiringLeases.filter((l) => l.bucket === 0).length,
+        within30: expiringLeases.filter((l) => l.bucket === 30).length,
+        within60: expiringLeases.filter((l) => l.bucket === 60).length,
+        within90: expiringLeases.filter((l) => l.bucket === 90).length,
+      },
       properties,
       units,
       vacantUnits: vacant,
@@ -1009,6 +1081,109 @@ export class RentalService {
         nidMasked: maskNid(row.rentalTenant.nid),
         address: row.rentalTenant.address,
       },
+    };
+  }
+
+  /**
+   * Renew: old lease ENDED (its endDate kept), new ACTIVE lease for the
+   * next period with the same terms; rent/dates editable via dto.
+   * Unit stays OCCUPIED throughout.
+   */
+  async renewLease(user: AuthenticatedUser, id: string, dto: RenewRentalLeaseDto) {
+    const db = this.tenant(user);
+    const old = await db.rentalLease.findFirst({ where: { id, deletedAt: null } });
+    if (!old) throw new NotFoundException('Lease not found');
+    if (old.status !== 'ACTIVE') throw new ConflictException('Lease is not active');
+    const oldStart = dateOnly(old.startDate)!;
+    const oldEnd = dateOnly(old.endDate);
+    const defaults = leaseRenewalPeriod(oldStart, oldEnd);
+    const startDate = dto.startDate ?? defaults?.startDate;
+    if (!startDate) {
+      throw new UnprocessableEntityException(
+        'Lease has no end date — set startDate to renew an open-ended lease',
+      );
+    }
+    const endDate = dto.endDate ?? defaults?.endDate ?? null;
+    assertValidDhakaDate(startDate, 'startDate');
+    if (endDate) {
+      assertValidDhakaDate(endDate, 'endDate');
+      if (endDate < startDate) {
+        throw new BadRequestException('endDate must be on or after startDate');
+      }
+    }
+    const monthlyRentPoisha =
+      dto.monthlyRent !== undefined ? poishaOf(dto.monthlyRent) : poishaOf(old.monthlyRent);
+    if (monthlyRentPoisha <= 0) {
+      throw new UnprocessableEntityException('Monthly rent must be positive');
+    }
+    const created = await this.prisma.db.$transaction(async (tx: Tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "RentalUnit"
+        WHERE "id" = ${old.unitId} AND "tenantId" = ${user.tenantId}
+          AND "deletedAt" IS NULL FOR UPDATE`;
+      if (!locked[0]) throw new NotFoundException('Unit not found');
+      const fresh = await tx.rentalLease.findFirst({
+        where: { id, tenantId: user.tenantId, deletedAt: null },
+      });
+      if (!fresh || fresh.status !== 'ACTIVE') {
+        throw new ConflictException('Lease is not active');
+      }
+      await tx.rentalLease.updateMany({
+        where: { id, tenantId: user.tenantId },
+        data: { status: 'ENDED', endedAt: new Date() },
+      });
+      const lease = await tx.rentalLease.create({
+        data: {
+          tenantId: user.tenantId,
+          unitId: old.unitId,
+          rentalTenantId: old.rentalTenantId,
+          startDate: dhakaDateOnly(startDate),
+          endDate: endDate ? dhakaDateOnly(endDate) : null,
+          monthlyRent: dec(monthlyRentPoisha),
+          dueDay: dto.dueDay ?? old.dueDay,
+          advanceAmount: dec(poishaOf(dto.advanceAmount ?? old.advanceAmount)),
+          securityDepositAmount: dec(
+            poishaOf(dto.securityDepositAmount ?? old.securityDepositAmount),
+          ),
+          kahramaaIncluded: dto.kahramaaIncluded ?? old.kahramaaIncluded,
+          status: 'ACTIVE',
+          note: old.note,
+        },
+      });
+      await tx.rentalUnit.updateMany({
+        where: { id: old.unitId, tenantId: user.tenantId },
+        data: { status: 'OCCUPIED' },
+      });
+      const today = dhakaToday();
+      const period = parseRentPeriod(today.slice(0, 7))!;
+      let invoice: Row | null = null;
+      if (leaseCoversMonth(startDate, endDate, period.year, period.month)) {
+        invoice = await this.createInvoiceInTx(tx, user.tenantId, lease, period.year, period.month);
+      }
+      return { lease, invoice };
+    });
+    const full = await db.rentalLease.findFirst({
+      where: { id: created.lease.id },
+      include: {
+        unit: {
+          include: {
+            property: {
+              select: {
+                id: true, name: true, address: true, buildingNo: true,
+                zone: true, street: true, eleNo: true, area: true,
+              },
+            },
+          },
+        },
+        rentalTenant: { select: { id: true, name: true, phone: true } },
+      },
+    });
+    return {
+      ...this.lease(full),
+      renewedFromLeaseId: id,
+      currentMonthInvoice: created.invoice
+        ? { id: created.invoice.id, number: created.invoice.number }
+        : null,
     };
   }
 

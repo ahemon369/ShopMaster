@@ -957,6 +957,23 @@ export const api = {
     ),
   rentalLeaseContract: (id: string) =>
     request<RentalLeaseContract>(`/rental/leases/${id}/contract`, { method: 'GET' }, true),
+  renewRentalLease: (
+    id: string,
+    input: {
+      monthlyRent?: number;
+      startDate?: string;
+      endDate?: string;
+      dueDay?: number;
+      advanceAmount?: number;
+      securityDepositAmount?: number;
+      kahramaaIncluded?: boolean;
+    } = {},
+  ) =>
+    request<RentalLease & { renewedFromLeaseId: string }>(
+      `/rental/leases/${id}/renew`,
+      { method: 'POST', body: JSON.stringify(input) },
+      true,
+    ),
   endRentalLease: (id: string, input: { endDate?: string } = {}) =>
     request<RentalLease>(
       `/rental/leases/${id}/end`,
@@ -2826,6 +2843,21 @@ export interface RentalSummary {
   dueInvoices: number;
   maintenanceThisMonth: string;
   maintenanceCount: number;
+  expiringLeases?: ExpiringLease[];
+  expiringCounts?: { expired: number; within30: number; within60: number; within90: number };
+}
+export interface ExpiringLease {
+  leaseId: string;
+  unitId: string;
+  unitName: string;
+  propertyName: string;
+  tenantName: string;
+  tenantPhone: string;
+  startDate: string | null;
+  endDate: string;
+  daysLeft: number;
+  bucket: 0 | 30 | 60 | 90;
+  monthlyRent: string;
 }
 export interface RentalProperty {
   id: string;

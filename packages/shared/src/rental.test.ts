@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatContractDate,
-  formatContractPeriod,
+  formatContractPeriod, leaseExpiryBucket, leaseRenewalPeriod, daysBetweenDates, addDaysToDate,
   leaseCoversMonth,
   parseRentPeriod,
   rentDueDate,
@@ -69,5 +69,27 @@ describe('contract dates (Qatar paper style)', () => {
       '01st DECEMBER 2026 to 30th NOVEMBER 2027',
     );
     expect(formatContractPeriod('2026-12-01', null)).toBe('from 01st DECEMBER 2026');
+  });
+});
+
+describe('lease expiry + renewal (Step 2)', () => {
+  it('buckets 30/60/90 and expired', () => {
+    expect(leaseExpiryBucket(-1)).toBe(0);
+    expect(leaseExpiryBucket(0)).toBe(30);
+    expect(leaseExpiryBucket(30)).toBe(30);
+    expect(leaseExpiryBucket(31)).toBe(60);
+    expect(leaseExpiryBucket(60)).toBe(60);
+    expect(leaseExpiryBucket(61)).toBe(90);
+    expect(leaseExpiryBucket(90)).toBe(90);
+    expect(leaseExpiryBucket(91)).toBeNull();
+  });
+  it('renewal starts day after end, same length', () => {
+    expect(leaseRenewalPeriod('2026-12-01', '2027-11-30')).toEqual({
+      startDate: '2027-12-01',
+      endDate: '2028-11-29',
+    });
+    expect(leaseRenewalPeriod('2026-01-01', null)).toBeNull();
+    expect(daysBetweenDates('2026-12-30', '2027-01-29')).toBe(30);
+    expect(addDaysToDate('2026-12-31', 1)).toBe('2027-01-01');
   });
 });

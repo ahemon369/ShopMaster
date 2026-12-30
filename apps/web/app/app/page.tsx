@@ -311,6 +311,24 @@ export default function DashboardPage() {
         <p className="mt-1 text-sm text-muted-foreground">
           {me.data?.tenant.name ?? ''} · {currency} · {timezone}
         </p>
+        {(r?.expiringLeases ?? []).length > 0 ? (
+          <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950/40">
+            <p className="font-semibold">⚠ {t('rental.expiringTitle')}</p>
+            <ul className="mt-1 space-y-1">
+              {(r?.expiringLeases ?? []).map((lease) => (
+                <li key={lease.leaseId}>
+                  {lease.propertyName} · {lease.unitName} — {lease.tenantName} · {lease.endDate} ·{' '}
+                  {lease.daysLeft < 0
+                    ? `${t('rental.expiredAgo')} ${Math.abs(lease.daysLeft)} ${t('rental.days')}`
+                    : `${t('rental.expiringIn')} ${lease.daysLeft} ${t('rental.days')}`}
+                </li>
+              ))}
+            </ul>
+            <Button asChild size="sm" variant="outline" className="mt-2">
+              <Link href="/app/rental">{t('rental.renew')}</Link>
+            </Button>
+          </div>
+        ) : null}
         {rental.isError ? (
           <p className="mt-4 text-sm text-destructive">{rental.error.message}</p>
         ) : (

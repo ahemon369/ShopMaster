@@ -27,6 +27,7 @@ import {
   EndRentalLeaseDto,
   GenerateRentInvoicesDto,
   ListRentInvoicesQueryDto,
+  RenewRentalLeaseDto,
   UpdateRentalLeaseDto,
   UpdateRentalPropertyDto,
   UpdateRentalTenantDto,
@@ -178,6 +179,17 @@ export class RentalController {
   })
   leaseContract(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.rental.leaseContract(user, id);
+  }
+
+  @Post('leases/:id/renew')
+  @RequirePermissions('rental.manage')
+  @ApiOperation({ summary: 'Renew lease: end old, start next period same terms' })
+  renewLease(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: RenewRentalLeaseDto,
+  ) {
+    return this.rental.renewLease(user, id, dto);
   }
 
   @Post('leases/:id/end')

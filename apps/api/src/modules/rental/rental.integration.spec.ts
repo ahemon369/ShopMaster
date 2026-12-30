@@ -468,4 +468,84 @@ describeLocal('Home Rent plan (integration)', () => {
       .expect(200);
     expect(patchedLease.body.kahramaaIncluded).toBe(true);
   });
+
+  it('lease expiry alert + notification idempotent + renewal', async () => {
+    const addDays = (base: string, days: number) => {
+      const d = new Date(`${base}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + days);
+      return d.toISOString().slice(0, 10);
+    };
+    const unit = await http()
+      .post('/api/v1/rental/units')
+      .set(auth(tokenA))
+      .send({ propertyId, name: 'EXP-1', monthlyRent: 10000 })
+      .expect(201);
+    const endDate = addDays(dhakaToday, 20);
+    const lease = await http()
+      .post('/api/v1/rental/leases')
+      .set(auth(tokenA))
+      .send({
+        unitId: unit.body.id,
+        rentalTenantId,
+        startDate: addDays(endDate, -364),
+        endDate,
+        monthlyRent: 10000,
+        dueDay: 5,
+      })
+      .expect(201);
+
+    const summary1 = await http().get('/api/v1/rental/summary').set(auth(tokenA)).expect(200);
+    const expiring = summary1.body.expiringLeases.find(
+      (l: { leaseId: string }) => l.leaseId === lease.body.id,
+    );
+    expect(expiring).toBeTruthy();
+    expect(expiring.bucket).toBe(30);
+    expect(expiring.daysLeft).toBe(20);
+    expect(summary1.body.expiringCounts.within30).toBeGreaterThanOrEqual(1);
+
+    // Notification created once; second summary load does not duplicate.
+    const notif1 = await http()
+      .get('/api/v1/notifications?type=LEASE_EXPIRY')
+      .set(auth(tokenA))
+      .expect(200);
+    const mine1 = (notif1.body.items ?? notif1.body).filter(
+      (n: { entityId?: string }) => n.entityId === lease.body.id,
+    );
+    expect(mine1.length).toBe(1);
+    await http().get('/api/v1/rental/summary').set(auth(tokenA)).expect(200);
+    const notif2 = await http()
+      .get('/api/v1/notifications?type=LEASE_EXPIRY')
+      .set(auth(tokenA))
+      .expect(200);
+    const mine2 = (notif2.body.items ?? notif2.body).filter(
+      (n: { entityId?: string }) => n.entityId === lease.body.id,
+    );
+    expect(mine2.length).toBe(1);
+
+    // Renew with edited rent: old ENDED, new ACTIVE next period.
+    const renewed = await http()
+      .post(`/api/v1/rental/leases/${lease.body.id}/renew`)
+      .set(auth(tokenA))
+      .send({ monthlyRent: 11000 })
+      .expect(201);
+    expect(renewed.body.status).toBe('ACTIVE');
+    expect(renewed.body.monthlyRent).toBe('11000.00');
+    expect(renewed.body.startDate).toBe(addDays(endDate, 1));
+    expect(renewed.body.renewedFromLeaseId).toBe(lease.body.id);
+    const leases = await http().get('/api/v1/rental/leases').set(auth(tokenA)).expect(200);
+    const old = leases.body.items.find((l: { id: string }) => l.id === lease.body.id);
+    expect(old.status).toBe('ENDED');
+    expect(old.endDate).toBe(endDate);
+    // Renewing an ended lease conflicts; cross-tenant renew is 404.
+    await http()
+      .post(`/api/v1/rental/leases/${lease.body.id}/renew`)
+      .set(auth(tokenA))
+      .send({})
+      .expect(409);
+    await http()
+      .post(`/api/v1/rental/leases/${renewed.body.id}/renew`)
+      .set(auth(tokenB))
+      .send({})
+      .expect(404);
+  });
 });

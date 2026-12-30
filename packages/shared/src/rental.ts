@@ -121,3 +121,47 @@ export function formatContractPeriod(
   if (start) return `from ${start}`;
   return end;
 }
+
+/** Whole days from a to b (YYYY-MM-DD); negative when b is past. */
+export function daysBetweenDates(from: string, to: string): number {
+  const parse = (v: string) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim());
+    return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : NaN;
+  };
+  return Math.round((parse(to) - parse(from)) / 86_400_000);
+}
+
+/** Add days to YYYY-MM-DD. */
+export function addDaysToDate(value: string, days: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!m) return value;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days));
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Lease-expiry alert bucket: 0 = expired (end date passed, still
+ * active), 30/60/90 = expires within that many days, null = no alert.
+ */
+export function leaseExpiryBucket(daysLeft: number): 0 | 30 | 60 | 90 | null {
+  if (daysLeft < 0) return 0;
+  if (daysLeft <= 30) return 30;
+  if (daysLeft <= 60) return 60;
+  if (daysLeft <= 90) return 90;
+  return null;
+}
+
+/**
+ * Renewal period: starts the day after the old end date and runs the
+ * same length as the old lease (inclusive). Null when no end date.
+ */
+export function leaseRenewalPeriod(
+  startDate: string,
+  endDate: string | null,
+): { startDate: string; endDate: string } | null {
+  if (!endDate) return null;
+  const lengthDays = daysBetweenDates(startDate, endDate);
+  if (lengthDays < 0) return null;
+  const start = addDaysToDate(endDate, 1);
+  return { startDate: start, endDate: addDaysToDate(start, lengthDays) };
+}

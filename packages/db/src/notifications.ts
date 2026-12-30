@@ -25,6 +25,7 @@ export const NOTIFICATION_TYPES = [
   'SUBSCRIPTION_EXPIRY',
   'PAYMENT_RECEIVED',
   'EMPLOYEE_ACTIVITY',
+  'LEASE_EXPIRY',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 export type NotificationSeverityLevel = 'INFO' | 'WARNING' | 'CRITICAL';

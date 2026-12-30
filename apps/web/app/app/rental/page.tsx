@@ -74,6 +74,8 @@ export default function RentalPage() {
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<RentInvoice | null>(null);
   const [editingLease, setEditingLease] = useState<RentalLease | null>(null);
+  const [renewingLease, setRenewingLease] = useState<RentalLease | null>(null);
+  const [renewRent, setRenewRent] = useState('');
   const [editLeaseForm, setEditLeaseForm] = useState({
     startDate: '',
     endDate: '',
@@ -282,6 +284,21 @@ export default function RentalPage() {
       securityDepositAmount: lease.securityDepositAmount,
       kahramaaIncluded: lease.kahramaaIncluded,
     });
+  };
+  const renewLease = useMutation({
+    mutationFn: () =>
+      api.renewRentalLease(renewingLease!.id, {
+        ...(renewRent ? { monthlyRent: Number(renewRent) } : {}),
+      }),
+    onSuccess: () => {
+      setRenewingLease(null);
+      done(t('rental.saved'))();
+    },
+    onError: fail,
+  });
+  const openRenewLease = (lease: RentalLease) => {
+    setRenewingLease(lease);
+    setRenewRent(lease.monthlyRent);
   };
   const generate = useMutation({
     mutationFn: () => api.generateRentInvoices(period),
@@ -517,6 +534,40 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
 
         {tab === 'overview' && (
           <div className="space-y-4">
+            {(summary.data?.expiringLeases ?? []).length > 0 ? (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950/40">
+                <h2 className="font-semibold">⚠ {t('rental.expiringTitle')}</h2>
+                <ul className="mt-1 space-y-1">
+                  {(summary.data?.expiringLeases ?? []).map((lease) => (
+                    <li key={lease.leaseId} className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">
+                        {lease.propertyName} · {lease.unitName}
+                      </span>
+                      <span>{lease.tenantName}</span>
+                      <span className="text-muted-foreground">
+                        {lease.endDate} ·{' '}
+                        {lease.daysLeft < 0
+                          ? `${t('rental.expiredAgo')} ${Math.abs(lease.daysLeft)} ${t('rental.days')}`
+                          : `${t('rental.expiringIn')} ${lease.daysLeft} ${t('rental.days')}`}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="ml-auto"
+                        onClick={() => {
+                          const full = (leases.data?.items ?? []).find(
+                            (l) => l.id === lease.leaseId,
+                          );
+                          if (full) openRenewLease(full);
+                        }}
+                      >
+                        {t('rental.renew')}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               {[
                 [t('rental.collectedMonth'), money(summary.data?.collectedThisMonth ?? 0)],
@@ -962,6 +1013,11 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                         {t('rental.printContract')}
                       </Button>
                       {lease.status === 'ACTIVE' ? (
+                        <Button size="sm" variant="outline" onClick={() => openRenewLease(lease)}>
+                          {t('rental.renew')}
+                        </Button>
+                      ) : null}
+                      {lease.status === 'ACTIVE' ? (
                         <Button
                           size="sm"
                           variant="outline"
@@ -1207,6 +1263,42 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                   {t('rental.saveLease')}
                 </Button>
                 <Button variant="outline" onClick={() => setEditingLease(null)}>
+                  {t('rental.close')}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {renewingLease && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-2 sm:items-center">
+            <div className="w-full max-w-md rounded-xl bg-background p-4 shadow-xl">
+              <h2 className="font-semibold">{t('rental.renewLease')}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {renewingLease.unit?.property?.name} · {renewingLease.unit?.name} ·{' '}
+                {renewingLease.rentalTenant?.name} · {renewingLease.startDate} →{' '}
+                {renewingLease.endDate ?? '…'}
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">{t('rental.renewHint')}</p>
+              <div className="mt-3">
+                <Label>
+                  {t('rental.newRent')} ({currency})
+                </Label>
+                <Input
+                  type="number"
+                  min="0"
+                  value={renewRent}
+                  onChange={(e) => setRenewRent(e.target.value)}
+                />
+              </div>
+              <div className="mt-4 flex gap-2">
+                <Button
+                  onClick={() => renewLease.mutate()}
+                  disabled={renewLease.isPending || !Number(renewRent)}
+                >
+                  {t('rental.renew')}
+                </Button>
+                <Button variant="outline" onClick={() => setRenewingLease(null)}>
                   {t('rental.close')}
                 </Button>
               </div>
