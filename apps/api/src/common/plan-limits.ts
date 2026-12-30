@@ -21,15 +21,17 @@ export async function currentSubscription(prisma: PrismaService, tenantId: strin
 
 export async function usageCounts(prisma: PrismaService, tenantId: string) {
   const db = prisma.db;
-  const [branches, users, products, warehouses] = await Promise.all([
+  const [branches, users, products, warehouses, rentalProperties, rentalUnits] = await Promise.all([
     db.branch.count({ where: { tenantId, deletedAt: null } }),
     db.membership.count({ where: { tenantId, status: 'ACTIVE' } }),
     // Archived (isActive=false) products/warehouses are hidden from their
     // lists, so they must not consume plan quota or inflate usage counts.
     db.product.count({ where: { tenantId, isActive: true, deletedAt: null } }),
     db.warehouse.count({ where: { tenantId, isActive: true, deletedAt: null } }),
+    db.rentalProperty.count({ where: { tenantId, deletedAt: null } }),
+    db.rentalUnit.count({ where: { tenantId, deletedAt: null } }),
   ]);
-  return { branches, users, products, warehouses };
+  return { branches, users, products, warehouses, rentalProperties, rentalUnits };
 }
 
 /** Throws 403 PLAN_LIMIT_EXCEEDED when creating one more would exceed the

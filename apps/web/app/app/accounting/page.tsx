@@ -87,7 +87,7 @@ function BookTable({ entries }: { entries: BookEntry[] }) {
 }
 
 export default function AccountingPage() {
-  const { money: taka, today: businessToday } = useBusiness();
+  const { money: taka, today: businessToday, currencyLabel } = useBusiness();
   const { t } = useLang();
   const methodLabel = (method: string) =>
     method === 'CASH'
@@ -465,7 +465,7 @@ export default function AccountingPage() {
                 <Input id="exp-title" value={expTitle} onChange={(e) => setExpTitle(e.target.value)} required placeholder={t('accounting.expenseTitlePh')} />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="exp-amount">{t('accounting.amountTaka')}</Label>
+                <Label htmlFor="exp-amount">{currencyLabel(t('accounting.amountTaka'))}</Label>
                 <Input id="exp-amount" value={expAmount} inputMode="decimal" onChange={(e) => setExpAmount(e.target.value)} required className="w-32" />
               </div>
               <div className="space-y-1">
@@ -563,7 +563,7 @@ export default function AccountingPage() {
                 <Input id="inc-source" value={incSource} onChange={(e) => setIncSource(e.target.value)} required placeholder={t('accounting.incomeSourcePh')} />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="inc-amount">{t('accounting.amountTaka')}</Label>
+                <Label htmlFor="inc-amount">{currencyLabel(t('accounting.amountTaka'))}</Label>
                 <Input id="inc-amount" value={incAmount} inputMode="decimal" onChange={(e) => setIncAmount(e.target.value)} required className="w-32" />
               </div>
               <div className="space-y-1">
@@ -677,7 +677,7 @@ export default function AccountingPage() {
                 <Input id="bank-branch" value={bankBranch} onChange={(e) => setBankBranch(e.target.value)} />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="bank-opening">{t('accounting.openingBalanceTaka')}</Label>
+                <Label htmlFor="bank-opening">{currencyLabel(t('accounting.openingBalanceTaka'))}</Label>
                 <Input id="bank-opening" value={bankOpening} inputMode="decimal" onChange={(e) => setBankOpening(e.target.value)} className="w-36" />
               </div>
               <Button type="submit" disabled={createBank.isPending}>{t('accounting.addBankAccount')}</Button>

@@ -435,7 +435,7 @@ function BillingContent() {
             <div className="mt-3 grid gap-4 sm:grid-cols-2">
               <UsageBar
                 label={isHomeRent ? t('rental.properties') : t('nav.branches')}
-                used={data.usage.branches}
+                used={isHomeRent ? (data.usage.rentalProperties ?? data.usage.branches) : data.usage.branches}
                 limit={limits.maxBranches}
               />
               <UsageBar
@@ -446,7 +446,7 @@ function BillingContent() {
               {isHomeRent ? (
                 <UsageBar
                   label={t('rental.units')}
-                  used={data.usage.products}
+                  used={data.usage.rentalUnits ?? 0}
                   limit={limits.maxProducts}
                 />
               ) : (

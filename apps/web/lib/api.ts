@@ -5306,6 +5306,8 @@ export interface BillingUsage {
   users: number;
   products: number;
   warehouses: number;
+  rentalProperties?: number;
+  rentalUnits?: number;
 }
 
 export interface BillingSubscriptionResponse {

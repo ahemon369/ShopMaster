@@ -16,9 +16,12 @@ export function useBusiness() {
   const timezone = normalizeTimeZone(profile.data?.settings?.timezone);
   const isHomeRent =
     profile.data?.businessType?.code === 'HOME_RENT' || profile.data?.shopType === 'HOME_RENT';
-  const money = (value: string | number | null | undefined) => formatMoney(value ?? 0, currency);
+  const loaded = !profile.isLoading;
+  const money = (value: string | number | null | undefined) =>
+    loaded ? formatMoney(value ?? 0, currency) : '—';
   return {
     profile,
+    loaded,
     currency,
     timezone,
     isHomeRent,

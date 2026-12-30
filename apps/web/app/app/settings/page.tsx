@@ -600,7 +600,7 @@ export default function SettingsPage() {
                 )}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="cashOpeningBalance">{t('settings.cashOpeningBalance')}</Label>
+                <Label htmlFor="cashOpeningBalance">{form.currency === 'QAR' ? t('settings.cashOpeningBalance').replace(/\(৳\)/g, '(QAR)').replace(/৳/g, 'QAR') : t('settings.cashOpeningBalance')}</Label>
                 <Input
                   id="cashOpeningBalance"
                   type="number"
@@ -886,7 +886,7 @@ export default function SettingsPage() {
           </form>
         )}
       </section>
-      {!isHomeRent ? <CouponsSettings /> : null}
+      {form && !isHomeRent ? <CouponsSettings /> : null}
     </AppShell>
   );
 }
