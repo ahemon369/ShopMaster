@@ -662,4 +662,151 @@ describeLocal('Home Rent plan (integration)', () => {
     const after = await http().get('/api/v1/rental/documents').set(auth(tokenA)).expect(200);
     expect(after.body.items.map((d: { id: string }) => d.id)).not.toContain(docId);
   });
+
+  it('post-dated cheques: lifecycle, bounce/re-deposit, clear collects invoice, isolation', async () => {
+    // Fresh unit/tenant/lease so current-month invoice is unpaid.
+    const unit = await http()
+      .post('/api/v1/rental/units')
+      .set(auth(tokenA))
+      .send({ propertyId, name: `CHQ-${stamp}`, monthlyRent: 3500 })
+      .expect(201);
+    const tenant = await http()
+      .post('/api/v1/rental/tenants')
+      .set(auth(tokenA))
+      .send({ name: 'Cheque Tenant', phone: '+97455550123' })
+      .expect(201);
+    const lease = await http()
+      .post('/api/v1/rental/leases')
+      .set(auth(tokenA))
+      .send({
+        unitId: unit.body.id,
+        rentalTenantId: tenant.body.id,
+        startDate: dhakaToday,
+        monthlyRent: 3500,
+        dueDay: 1,
+      })
+      .expect(201);
+    const invoices = await http()
+      .get(`/api/v1/rental/invoices?period=${period}`)
+      .set(auth(tokenA))
+      .expect(200);
+    const invoice = invoices.body.items.find(
+      (i: { leaseId: string }) => i.leaseId === lease.body.id,
+    );
+    expect(invoice).toBeTruthy();
+    expect(invoice.status).toBe('UNPAID');
+
+    const created = await http()
+      .post('/api/v1/rental/cheques')
+      .set(auth(tokenA))
+      .send({
+        rentInvoiceId: invoice.id,
+        bankName: 'Qatar National Bank',
+        chequeNo: `CHQ-${stamp}`,
+        amount: 3500,
+        dueDate: dhakaToday,
+      })
+      .expect(201);
+    expect(created.body.status).toBe('PENDING');
+    // Invoice link fills lease + tenant.
+    expect(created.body.leaseId).toBe(lease.body.id);
+    expect(created.body.rentalTenantId).toBe(tenant.body.id);
+    const chequeId = created.body.id;
+
+    // Duplicate bank+chequeNo rejected; invalid jump PENDING->CLEARED 409.
+    await http()
+      .post('/api/v1/rental/cheques')
+      .set(auth(tokenA))
+      .send({
+        bankName: 'qatar national bank',
+        chequeNo: `CHQ-${stamp}`,
+        amount: 100,
+        dueDate: dhakaToday,
+      })
+      .expect(422);
+    await http()
+      .post(`/api/v1/rental/cheques/${chequeId}/status`)
+      .set(auth(tokenA))
+      .send({ status: 'CLEARED' })
+      .expect(409);
+
+    // Deposit -> bounce (invoice still unpaid) -> re-deposit -> clear.
+    await http()
+      .post(`/api/v1/rental/cheques/${chequeId}/status`)
+      .set(auth(tokenA))
+      .send({ status: 'DEPOSITED' })
+      .expect(201);
+    const bounced = await http()
+      .post(`/api/v1/rental/cheques/${chequeId}/status`)
+      .set(auth(tokenA))
+      .send({ status: 'BOUNCED' })
+      .expect(201);
+    expect(bounced.body.bouncedAt).toBeTruthy();
+    const stillUnpaid = await http()
+      .get(`/api/v1/rental/invoices/${invoice.id}`)
+      .set(auth(tokenA))
+      .expect(200);
+    expect(stillUnpaid.body.status).toBe('UNPAID');
+
+    const list = await http().get('/api/v1/rental/cheques').set(auth(tokenA)).expect(200);
+    expect(list.body.summary.bouncedCount).toBeGreaterThanOrEqual(1);
+    expect(Number(list.body.summary.bouncedAmount)).toBeGreaterThanOrEqual(3500);
+
+    await http()
+      .post(`/api/v1/rental/cheques/${chequeId}/status`)
+      .set(auth(tokenA))
+      .send({ status: 'DEPOSITED' })
+      .expect(201);
+    const cleared = await http()
+      .post(`/api/v1/rental/cheques/${chequeId}/status`)
+      .set(auth(tokenA))
+      .send({ status: 'CLEARED' })
+      .expect(201);
+    expect(cleared.body.status).toBe('CLEARED');
+    expect(cleared.body.paymentId).toBeTruthy();
+
+    // Clearing collected the invoice once (BANK, cheque reference).
+    const paid = await http()
+      .get(`/api/v1/rental/invoices/${invoice.id}`)
+      .set(auth(tokenA))
+      .expect(200);
+    expect(paid.body.status).toBe('PAID');
+    expect(Number(paid.body.paidAmount)).toBe(3500);
+    expect(paid.body.payments).toHaveLength(1);
+    expect(paid.body.payments[0].method).toBe('BANK');
+    expect(paid.body.payments[0].reference).toContain(`CHQ-${stamp}`);
+
+    // Terminal: cannot edit/delete/re-clear a cleared cheque.
+    await http()
+      .patch(`/api/v1/rental/cheques/${chequeId}`)
+      .set(auth(tokenA))
+      .send({ amount: 1 })
+      .expect(409);
+    await http().delete(`/api/v1/rental/cheques/${chequeId}`).set(auth(tokenA)).expect(409);
+    await http()
+      .post(`/api/v1/rental/cheques/${chequeId}/status`)
+      .set(auth(tokenA))
+      .send({ status: 'DEPOSITED' })
+      .expect(409);
+
+    // Cross-tenant isolation.
+    const listB = await http().get('/api/v1/rental/cheques').set(auth(tokenB)).expect(200);
+    expect(listB.body.items.map((c: { id: string }) => c.id)).not.toContain(chequeId);
+    await http()
+      .post(`/api/v1/rental/cheques/${chequeId}/status`)
+      .set(auth(tokenB))
+      .send({ status: 'CANCELLED' })
+      .expect(404);
+    await http()
+      .post('/api/v1/rental/cheques')
+      .set(auth(tokenB))
+      .send({
+        leaseId: lease.body.id,
+        bankName: 'Other Bank',
+        chequeNo: `X-${stamp}`,
+        amount: 100,
+        dueDate: dhakaToday,
+      })
+      .expect(404);
+  });
 });

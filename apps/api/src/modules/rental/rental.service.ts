@@ -42,13 +42,17 @@ import type {
   CreateRentalMaintenanceDto,
   CreateRentalPropertyDto,
   CreateRentalTenantDto,
+  CreateRentChequeDto,
   CreateRentalDocumentDto,
   CreateRentalUnitDto,
   EndRentalLeaseDto,
   GenerateRentInvoicesDto,
   ListRentInvoicesQueryDto,
+  ListRentChequesQueryDto,
   ListRentalDocumentsQueryDto,
+  RentChequeStatusDto,
   RenewRentalLeaseDto,
+  UpdateRentChequeDto,
   UpdateRentalDocumentDto,
   UpdateRentalLeaseDto,
   UpdateRentalPropertyDto,
@@ -338,6 +342,45 @@ export class RentalService {
           }
         : null,
       property: row.property ? { id: row.property.id, name: row.property.name } : null,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  private cheque(row: Row) {
+    return {
+      id: row.id,
+      rentalTenantId: row.rentalTenantId,
+      leaseId: row.leaseId,
+      rentInvoiceId: row.rentInvoiceId,
+      bankName: row.bankName,
+      chequeNo: row.chequeNo,
+      amount: dec(poishaOf(row.amount)),
+      dueDate: dateOnly(row.dueDate),
+      status: row.status,
+      depositedAt: row.depositedAt,
+      clearedAt: row.clearedAt,
+      bouncedAt: row.bouncedAt,
+      paymentId: row.paymentId,
+      note: row.note,
+      rentalTenant: row.rentalTenant
+        ? { id: row.rentalTenant.id, name: row.rentalTenant.name, phone: row.rentalTenant.phone }
+        : null,
+      lease: row.lease
+        ? {
+            id: row.lease.id,
+            status: row.lease.status,
+            unit: row.lease.unit ? { id: row.lease.unit.id, name: row.lease.unit.name } : null,
+          }
+        : null,
+      rentInvoice: row.rentInvoice
+        ? {
+            id: row.rentInvoice.id,
+            number: row.rentInvoice.number,
+            status: row.rentInvoice.status,
+            dueAmount: dec(poishaOf(row.rentInvoice.dueAmount)),
+          }
+        : null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
@@ -1716,6 +1759,260 @@ export class RentalService {
     // Soft-delete the record; the R2 object is left for storage
     // lifecycle cleanup (no delete permission on the presign path).
     await db.rentalDocument.updateMany({ where: { id }, data: { deletedAt: new Date() } });
+    return { ok: true };
+  }
+
+  // ------------------------------------------------------------ cheques
+  private readonly chequeInclude = {
+    rentalTenant: { select: { id: true, name: true, phone: true } },
+    lease: {
+      select: { id: true, status: true, unit: { select: { id: true, name: true } } },
+    },
+    rentInvoice: { select: { id: true, number: true, status: true, dueAmount: true } },
+  } as const;
+
+  /** Validate cheque links in-tenant; invoice fills lease+tenant,
+   * lease fills tenant; mismatches rejected. All links optional. */
+  private async resolveChequeLinks(
+    user: AuthenticatedUser,
+    input: { rentalTenantId?: string; leaseId?: string; rentInvoiceId?: string },
+  ) {
+    const db = this.tenant(user);
+    let { rentalTenantId, leaseId, rentInvoiceId } = input;
+    if (rentInvoiceId) {
+      const invoice = await db.rentInvoice.findFirst({
+        where: { id: rentInvoiceId, deletedAt: null },
+        include: { lease: { select: { id: true, rentalTenantId: true } } },
+      });
+      if (!invoice) throw new NotFoundException('Rent invoice not found');
+      if (leaseId && leaseId !== invoice.leaseId) {
+        throw new UnprocessableEntityException('Lease does not match the invoice');
+      }
+      if (rentalTenantId && rentalTenantId !== invoice.lease.rentalTenantId) {
+        throw new UnprocessableEntityException('Tenant does not match the invoice');
+      }
+      leaseId = invoice.leaseId;
+      rentalTenantId = invoice.lease.rentalTenantId;
+    }
+    if (leaseId) {
+      const lease = await db.rentalLease.findFirst({ where: { id: leaseId, deletedAt: null } });
+      if (!lease) throw new NotFoundException('Lease not found');
+      if (rentalTenantId && rentalTenantId !== lease.rentalTenantId) {
+        throw new UnprocessableEntityException('Tenant does not match the lease');
+      }
+      rentalTenantId = lease.rentalTenantId;
+    }
+    if (rentalTenantId) {
+      const tenant = await db.rentalTenant.findFirst({
+        where: { id: rentalTenantId, deletedAt: null },
+      });
+      if (!tenant) throw new NotFoundException('Rental tenant not found');
+    }
+    return {
+      rentalTenantId: rentalTenantId ?? null,
+      leaseId: leaseId ?? null,
+      rentInvoiceId: rentInvoiceId ?? null,
+    };
+  }
+
+  private async assertChequeNotDuplicate(
+    user: AuthenticatedUser,
+    bankName: string,
+    chequeNo: string,
+    excludeId?: string,
+  ) {
+    const dup = await this.tenant(user).rentCheque.findFirst({
+      where: {
+        deletedAt: null,
+        status: { not: 'CANCELLED' },
+        bankName: { equals: bankName, mode: 'insensitive' },
+        chequeNo,
+        ...(excludeId ? { id: { not: excludeId } } : {}),
+      },
+    });
+    if (dup) {
+      throw new UnprocessableEntityException(
+        `Cheque ${chequeNo} at ${bankName} is already recorded`,
+      );
+    }
+  }
+
+  async listCheques(user: AuthenticatedUser, query: ListRentChequesQueryDto) {
+    const rows = await this.tenant(user).rentCheque.findMany({
+      where: {
+        deletedAt: null,
+        ...(query.status ? { status: query.status } : {}),
+        ...(query.rentalTenantId ? { rentalTenantId: query.rentalTenantId } : {}),
+        ...(query.leaseId ? { leaseId: query.leaseId } : {}),
+      },
+      include: this.chequeInclude,
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+    });
+    const today = dhakaToday();
+    const soon = new Date(`${today}T00:00:00Z`);
+    soon.setUTCDate(soon.getUTCDate() + 7);
+    const soonKey = soon.toISOString().slice(0, 10);
+    const sum = (list: Row[]) => dec(list.reduce((a, r) => a + poishaOf(r.amount), 0));
+    const open = rows.filter((r: Row) => r.status === 'PENDING' || r.status === 'DEPOSITED');
+    return {
+      items: rows.map((r: Row) => this.cheque(r)),
+      summary: {
+        pendingCount: rows.filter((r: Row) => r.status === 'PENDING').length,
+        pendingAmount: sum(rows.filter((r: Row) => r.status === 'PENDING')),
+        depositedAmount: sum(rows.filter((r: Row) => r.status === 'DEPOSITED')),
+        dueSoonCount: open.filter((r: Row) => (dateOnly(r.dueDate) ?? '') <= soonKey).length,
+        dueSoonAmount: sum(open.filter((r: Row) => (dateOnly(r.dueDate) ?? '') <= soonKey)),
+        overdueCount: open.filter((r: Row) => (dateOnly(r.dueDate) ?? '') < today).length,
+        bouncedCount: rows.filter((r: Row) => r.status === 'BOUNCED').length,
+        bouncedAmount: sum(rows.filter((r: Row) => r.status === 'BOUNCED')),
+        clearedAmount: sum(rows.filter((r: Row) => r.status === 'CLEARED')),
+      },
+    };
+  }
+
+  async createCheque(user: AuthenticatedUser, dto: CreateRentChequeDto) {
+    assertValidDhakaDate(dto.dueDate, 'dueDate');
+    const links = await this.resolveChequeLinks(user, dto);
+    await this.assertChequeNotDuplicate(user, dto.bankName.trim(), dto.chequeNo.trim());
+    const created = await this.tenant(user).rentCheque.create({
+      data: {
+        tenantId: user.tenantId,
+        ...links,
+        bankName: dto.bankName.trim(),
+        chequeNo: dto.chequeNo.trim(),
+        amount: dec(poishaOf(dto.amount)),
+        dueDate: dhakaDateOnly(dto.dueDate),
+        note: dto.note?.trim() || null,
+      },
+      include: this.chequeInclude,
+    });
+    return this.cheque(created);
+  }
+
+  async updateCheque(user: AuthenticatedUser, id: string, dto: UpdateRentChequeDto) {
+    const db = this.tenant(user);
+    const existing = await db.rentCheque.findFirst({ where: { id, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Cheque not found');
+    if (existing.status === 'CLEARED' || existing.status === 'CANCELLED') {
+      throw new ConflictException(`A ${existing.status.toLowerCase()} cheque cannot be edited`);
+    }
+    if (dto.dueDate) assertValidDhakaDate(dto.dueDate, 'dueDate');
+    const bankName = dto.bankName?.trim() ?? existing.bankName;
+    const chequeNo = dto.chequeNo?.trim() ?? existing.chequeNo;
+    if (bankName !== existing.bankName || chequeNo !== existing.chequeNo) {
+      await this.assertChequeNotDuplicate(user, bankName, chequeNo, id);
+    }
+    const links =
+      dto.rentInvoiceId !== undefined
+        ? await this.resolveChequeLinks(user, { rentInvoiceId: dto.rentInvoiceId || undefined })
+        : null;
+    await db.rentCheque.updateMany({
+      where: { id },
+      data: {
+        ...(links ?? {}),
+        bankName,
+        chequeNo,
+        ...(dto.amount !== undefined ? { amount: dec(poishaOf(dto.amount)) } : {}),
+        ...(dto.dueDate !== undefined ? { dueDate: dhakaDateOnly(dto.dueDate) } : {}),
+        ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
+      },
+    });
+    return this.cheque(await db.rentCheque.findFirst({ where: { id }, include: this.chequeInclude }));
+  }
+
+  /** Lifecycle: PENDING -> DEPOSITED -> CLEARED/BOUNCED; BOUNCED can
+   * be re-deposited; PENDING/DEPOSITED/BOUNCED -> CANCELLED.
+   * Clearing optionally collects the linked invoice (BANK payment,
+   * capped at due) atomically — money counted once. */
+  async setChequeStatus(user: AuthenticatedUser, id: string, dto: RentChequeStatusDto) {
+    const allowed: Record<string, string[]> = {
+      PENDING: ['DEPOSITED', 'CANCELLED'],
+      DEPOSITED: ['CLEARED', 'BOUNCED', 'CANCELLED'],
+      BOUNCED: ['DEPOSITED', 'CANCELLED'],
+      CLEARED: [],
+      CANCELLED: [],
+    };
+    await this.prisma.db.$transaction(async (tx: Tx) => {
+      const locked = await tx.$queryRaw<Row[]>`
+        SELECT "id", "status"::text AS "status", "amount"::text AS "amount",
+               "bankName", "chequeNo", "rentInvoiceId", "paymentId"
+        FROM "RentCheque"
+        WHERE "id" = ${id} AND "tenantId" = ${user.tenantId} AND "deletedAt" IS NULL
+        FOR UPDATE`;
+      const cheque = locked[0];
+      if (!cheque) throw new NotFoundException('Cheque not found');
+      if (!(allowed[cheque.status] ?? []).includes(dto.status)) {
+        throw new ConflictException(
+          `Cheque cannot go from ${cheque.status} to ${dto.status}`,
+        );
+      }
+      const now = new Date();
+      const data: Row = { status: dto.status };
+      if (dto.status === 'DEPOSITED') data.depositedAt = now;
+      if (dto.status === 'BOUNCED') data.bouncedAt = now;
+      if (dto.status === 'CLEARED') {
+        data.clearedAt = now;
+        const collect = dto.collectInvoice ?? Boolean(cheque.rentInvoiceId);
+        if (collect && cheque.rentInvoiceId && !cheque.paymentId) {
+          const invLocked = await tx.$queryRaw<Row[]>`
+            SELECT "id", "status"::text AS "status", "rentAmount"::text AS "rentAmount",
+                   "utilityAmount"::text AS "utilityAmount", "paidAmount"::text AS "paidAmount",
+                   "dueAmount"::text AS "dueAmount"
+            FROM "RentInvoice"
+            WHERE "id" = ${cheque.rentInvoiceId} AND "tenantId" = ${user.tenantId}
+              AND "deletedAt" IS NULL
+            FOR UPDATE`;
+          const invoice = invLocked[0];
+          if (!invoice) throw new NotFoundException('Rent invoice not found');
+          if (invoice.status === 'VOID') throw new ConflictException('Invoice is void');
+          const duePoisha = poishaOf(invoice.dueAmount);
+          if (duePoisha <= 0) throw new ConflictException('Invoice is already fully paid');
+          const collectPoisha = Math.min(poishaOf(cheque.amount), duePoisha);
+          const payment = await tx.payment.create({
+            data: {
+              tenantId: user.tenantId,
+              direction: 'IN',
+              method: 'BANK',
+              amount: dec(collectPoisha),
+              rentInvoiceId: cheque.rentInvoiceId,
+              createdByMembershipId: user.membershipId,
+              reference: `Cheque ${cheque.chequeNo} (${cheque.bankName})`,
+              note:
+                collectPoisha < poishaOf(cheque.amount)
+                  ? `Cheque ${dec(poishaOf(cheque.amount))} cleared; collected up to invoice due`
+                  : null,
+            },
+          });
+          data.paymentId = payment.id;
+          const totals = rentInvoiceTotals({
+            rentPoisha: poishaOf(invoice.rentAmount),
+            chargePoishaList: [poishaOf(invoice.utilityAmount)],
+            paidPoisha: poishaOf(invoice.paidAmount) + collectPoisha,
+          });
+          await tx.rentInvoice.updateMany({
+            where: { id: cheque.rentInvoiceId, tenantId: user.tenantId },
+            data: {
+              paidAmount: dec(totals.paidPoisha),
+              dueAmount: dec(totals.duePoisha),
+              status: totals.status,
+            },
+          });
+        }
+      }
+      await tx.rentCheque.updateMany({ where: { id, tenantId: user.tenantId }, data });
+    });
+    const db = this.tenant(user);
+    return this.cheque(await db.rentCheque.findFirst({ where: { id }, include: this.chequeInclude }));
+  }
+
+  async deleteCheque(user: AuthenticatedUser, id: string) {
+    const db = this.tenant(user);
+    const existing = await db.rentCheque.findFirst({ where: { id, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Cheque not found');
+    if (existing.status === 'CLEARED') {
+      throw new ConflictException('A cleared cheque cannot be deleted (payment history)');
+    }
+    await db.rentCheque.updateMany({ where: { id }, data: { deletedAt: new Date() } });
     return { ok: true };
   }
 }

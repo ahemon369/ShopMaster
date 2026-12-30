@@ -159,6 +159,7 @@ model Tenant {
   rentCharges               RentCharge[]
   rentalMaintenances        RentalMaintenance[]
   rentalDocuments           RentalDocument[]
+  rentCheques               RentCheque[]
 
   @@index([status])
   @@index([businessTypeId])
@@ -1547,6 +1548,7 @@ model Payment {
   delivery    Delivery?    @relation(fields: [deliveryId], references: [id], onDelete: SetNull)
   emiPlan     EmiPlan?     @relation(fields: [emiPlanId], references: [id], onDelete: SetNull)
   rentInvoice RentInvoice? @relation(fields: [rentInvoiceId], references: [id], onDelete: SetNull)
+  rentCheque  RentCheque?
   bankAccount BankAccount? @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
   createdBy   Membership?  @relation("PaymentCreatedBy", fields: [createdByMembershipId], references: [id], onDelete: SetNull)
 
@@ -3135,6 +3137,14 @@ enum RentInvoiceStatus {
   VOID
 }
 
+enum RentChequeStatus {
+  PENDING
+  DEPOSITED
+  CLEARED
+  BOUNCED
+  CANCELLED
+}
+
 enum RentalDocumentType {
   QATAR_ID
   CONTRACT
@@ -3226,6 +3236,7 @@ model RentalTenant {
   tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   leases    RentalLease[]
   documents RentalDocument[]
+  cheques   RentCheque[]
 
   @@index([tenantId, phone])
   @@index([tenantId, deletedAt])
@@ -3259,6 +3270,7 @@ model RentalLease {
   rentalTenant RentalTenant     @relation(fields: [rentalTenantId], references: [id], onDelete: Restrict)
   invoices     RentInvoice[]
   documents    RentalDocument[]
+  cheques      RentCheque[]
 
   @@index([tenantId, unitId, status])
   @@index([tenantId, rentalTenantId])
@@ -3290,6 +3302,7 @@ model RentInvoice {
   lease    RentalLease  @relation(fields: [leaseId], references: [id], onDelete: Cascade)
   charges  RentCharge[]
   payments Payment[]
+  cheques  RentCheque[]
 
   @@unique([tenantId, number])
   @@unique([leaseId, periodYear, periodMonth])
@@ -3369,4 +3382,42 @@ model RentalDocument {
   @@index([tenantId, leaseId, deletedAt])
   @@index([tenantId, propertyId, deletedAt])
   @@index([tenantId, type, deletedAt])
+}
+
+/// Post-dated cheque given by a rental tenant (common in Qatar re-rent:
+/// 12 cheques for the year). Clearing can collect the linked rent
+/// invoice (Payment BANK, reference = cheque no) in the same tx.
+model RentCheque {
+  id             String           @id @default(cuid())
+  tenantId       String
+  rentalTenantId String?
+  leaseId        String?
+  rentInvoiceId  String?
+  bankName       String
+  chequeNo       String
+  amount         Decimal          @db.Decimal(14, 2)
+  /// Cheque date (when it can be deposited), date-only.
+  dueDate        DateTime         @db.Date
+  status         RentChequeStatus @default(PENDING)
+  depositedAt    DateTime?
+  clearedAt      DateTime?
+  bouncedAt      DateTime?
+  /// Payment row created when clearing collected the linked invoice.
+  paymentId      String?          @unique
+  note           String?
+  deletedAt      DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  rentalTenant RentalTenant? @relation(fields: [rentalTenantId], references: [id], onDelete: SetNull)
+  lease        RentalLease?  @relation(fields: [leaseId], references: [id], onDelete: SetNull)
+  rentInvoice  RentInvoice?  @relation(fields: [rentInvoiceId], references: [id], onDelete: SetNull)
+  payment      Payment?      @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status, dueDate])
+  @@index([tenantId, rentalTenantId, deletedAt])
+  @@index([tenantId, leaseId, deletedAt])
+  @@index([tenantId, rentInvoiceId])
+  @@index([tenantId, deletedAt])
 }

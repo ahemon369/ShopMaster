@@ -23,13 +23,17 @@ import {
   CreateRentalMaintenanceDto,
   CreateRentalPropertyDto,
   CreateRentalTenantDto,
+  CreateRentChequeDto,
   CreateRentalDocumentDto,
   CreateRentalUnitDto,
   EndRentalLeaseDto,
   GenerateRentInvoicesDto,
   ListRentInvoicesQueryDto,
+  ListRentChequesQueryDto,
   ListRentalDocumentsQueryDto,
+  RentChequeStatusDto,
   RenewRentalLeaseDto,
+  UpdateRentChequeDto,
   UpdateRentalDocumentDto,
   UpdateRentalLeaseDto,
   UpdateRentalPropertyDto,
@@ -287,6 +291,49 @@ export class RentalController {
   @RequirePermissions('rental.manage')
   deleteDocument(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.rental.deleteDocument(user, id);
+  }
+
+  // -------------------------------------------------------------- cheques
+  @Get('cheques')
+  @RequirePermissions('rental.view')
+  @ApiOperation({ summary: 'Post-dated cheques + pending/due-soon/bounced summary' })
+  listCheques(@CurrentUser() user: AuthenticatedUser, @Query() query: ListRentChequesQueryDto) {
+    return this.rental.listCheques(user, query);
+  }
+
+  @Post('cheques')
+  @RequirePermissions('rental.manage')
+  createCheque(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateRentChequeDto) {
+    return this.rental.createCheque(user, dto);
+  }
+
+  @Patch('cheques/:id')
+  @RequirePermissions('rental.manage')
+  updateCheque(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateRentChequeDto,
+  ) {
+    return this.rental.updateCheque(user, id, dto);
+  }
+
+  @Post('cheques/:id/status')
+  @RequirePermissions('rental.collect')
+  @ApiOperation({
+    summary: 'Cheque lifecycle; clearing optionally collects linked invoice',
+  })
+  setChequeStatus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: RentChequeStatusDto,
+  ) {
+    return this.rental.setChequeStatus(user, id, dto);
+  }
+
+  @Delete('cheques/:id')
+  @RequirePermissions('rental.manage')
+  deleteCheque(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.rental.deleteCheque(user, id);
   }
 
   // ---------------------------------------------------------- maintenance

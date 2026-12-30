@@ -1026,6 +1026,46 @@ export const api = {
     ),
   deleteRentalDocument: (id: string) =>
     request<{ ok: true }>(`/rental/documents/${id}`, { method: 'DELETE' }, true),
+  rentCheques: (params: { status?: string; rentalTenantId?: string; leaseId?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.status) qs.set('status', params.status);
+    if (params.rentalTenantId) qs.set('rentalTenantId', params.rentalTenantId);
+    if (params.leaseId) qs.set('leaseId', params.leaseId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{ items: RentCheque[]; summary: RentChequeSummary }>(
+      `/rental/cheques${suffix}`,
+      { method: 'GET' },
+      true,
+    );
+  },
+  createRentCheque: (input: {
+    rentalTenantId?: string;
+    leaseId?: string;
+    rentInvoiceId?: string;
+    bankName: string;
+    chequeNo: string;
+    amount: number;
+    dueDate: string;
+    note?: string;
+  }) =>
+    request<RentCheque>('/rental/cheques', { method: 'POST', body: JSON.stringify(input) }, true),
+  updateRentCheque: (
+    id: string,
+    input: { bankName?: string; chequeNo?: string; amount?: number; dueDate?: string; note?: string },
+  ) =>
+    request<RentCheque>(`/rental/cheques/${id}`, { method: 'PATCH', body: JSON.stringify(input) }, true),
+  setRentChequeStatus: (
+    id: string,
+    status: RentChequeStatus,
+    collectInvoice?: boolean,
+  ) =>
+    request<RentCheque>(
+      `/rental/cheques/${id}/status`,
+      { method: 'POST', body: JSON.stringify({ status, collectInvoice }) },
+      true,
+    ),
+  deleteRentCheque: (id: string) =>
+    request<{ ok: true }>(`/rental/cheques/${id}`, { method: 'DELETE' }, true),
   rentalLeases: (status?: string) =>
     request<{ items: RentalLease[] }>(
       `/rental/leases${status ? `?status=${encodeURIComponent(status)}` : ''}`,
@@ -3035,6 +3075,40 @@ export interface RentalDocument {
   property: { id: string; name: string } | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type RentChequeStatus = 'PENDING' | 'DEPOSITED' | 'CLEARED' | 'BOUNCED' | 'CANCELLED';
+export interface RentCheque {
+  id: string;
+  rentalTenantId: string | null;
+  leaseId: string | null;
+  rentInvoiceId: string | null;
+  bankName: string;
+  chequeNo: string;
+  amount: string;
+  dueDate: string | null;
+  status: RentChequeStatus;
+  depositedAt: string | null;
+  clearedAt: string | null;
+  bouncedAt: string | null;
+  paymentId: string | null;
+  note: string | null;
+  rentalTenant: { id: string; name: string; phone: string } | null;
+  lease: { id: string; status: string; unit: { id: string; name: string } | null } | null;
+  rentInvoice: { id: string; number: string; status: string; dueAmount: string } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface RentChequeSummary {
+  pendingCount: number;
+  pendingAmount: string;
+  depositedAmount: string;
+  dueSoonCount: number;
+  dueSoonAmount: string;
+  overdueCount: number;
+  bouncedCount: number;
+  bouncedAmount: string;
+  clearedAmount: string;
 }
 export interface RentalLease {
   id: string;

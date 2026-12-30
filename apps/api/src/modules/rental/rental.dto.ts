@@ -584,3 +584,131 @@ export class ListRentalDocumentsQueryDto {
   @IsEnum(RENTAL_DOCUMENT_TYPES)
   type?: RentalDocumentType;
 }
+
+export const RENT_CHEQUE_STATUSES = [
+  'PENDING',
+  'DEPOSITED',
+  'CLEARED',
+  'BOUNCED',
+  'CANCELLED',
+] as const;
+export type RentChequeStatus = (typeof RENT_CHEQUE_STATUSES)[number];
+
+/** Post-dated cheque from a rental tenant. Links optional; a lease
+ * link fills the tenant, an invoice link fills lease + tenant. */
+export class CreateRentChequeDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  rentalTenantId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  leaseId?: string;
+
+  @ApiPropertyOptional({ description: 'Rent invoice this cheque will pay when cleared' })
+  @IsOptional()
+  @IsString()
+  rentInvoiceId?: string;
+
+  @ApiProperty({ example: 'Qatar National Bank' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  bankName!: string;
+
+  @ApiProperty({ example: '000123' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(40)
+  chequeNo!: string;
+
+  @ApiProperty({ example: 3500 })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100_000_000)
+  amount!: number;
+
+  @ApiProperty({ example: '2027-01-01', description: 'Cheque date (deposit date)' })
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  dueDate!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+export class UpdateRentChequeDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  bankName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(40)
+  chequeNo?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100_000_000)
+  amount?: number;
+
+  @ApiPropertyOptional({ example: '2027-01-01' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  dueDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  rentInvoiceId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+export class RentChequeStatusDto {
+  @ApiProperty({ enum: RENT_CHEQUE_STATUSES })
+  @IsEnum(RENT_CHEQUE_STATUSES)
+  status!: RentChequeStatus;
+
+  @ApiPropertyOptional({
+    description:
+      'When clearing: also collect the linked rent invoice (capped at due). Default true when an invoice is linked.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  collectInvoice?: boolean;
+}
+
+export class ListRentChequesQueryDto {
+  @ApiPropertyOptional({ enum: RENT_CHEQUE_STATUSES })
+  @IsOptional()
+  @IsEnum(RENT_CHEQUE_STATUSES)
+  status?: RentChequeStatus;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  rentalTenantId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  leaseId?: string;
+}

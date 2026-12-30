@@ -38,17 +38,21 @@ const selectClass =
   'flex h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const cardClass = 'rounded-xl border p-3';
 
-type Tab = 'overview' | 'properties' | 'tenants' | 'rent';
+type Tab = 'overview' | 'properties' | 'tenants' | 'rent' | 'cheques';
 
 function statusClass(status: string): string {
   switch (status) {
     case 'PAID':
+    case 'CLEARED':
     case 'VACANT':
       return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200';
     case 'PARTIAL':
+    case 'PENDING':
+    case 'DEPOSITED':
     case 'OCCUPIED':
       return 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200';
     case 'VOID':
+    case 'CANCELLED':
     case 'ENDED':
       return 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300';
     default:
@@ -141,6 +145,11 @@ export default function RentalPage() {
     queryFn: () => api.rentalDocuments(),
     enabled: ready,
   });
+  const cheques = useQuery({
+    queryKey: ['rent-cheques'],
+    queryFn: () => api.rentCheques(),
+    enabled: ready,
+  });
   const maintenance = useQuery({
     queryKey: ['rental-maintenance'],
     queryFn: () => api.rentalMaintenance(),
@@ -173,6 +182,7 @@ export default function RentalPage() {
       'rental-leases',
       'rental-documents',
       'rent-invoices',
+      'rent-cheques',
       'rental-maintenance',
     ]) {
       queryClient.invalidateQueries({ queryKey: [key] });
@@ -234,6 +244,14 @@ export default function RentalPage() {
     name: '',
   });
   const [documentFile, setDocumentFile] = useState<File | null>(null);
+  const [chequeForm, setChequeForm] = useState({
+    leaseId: '',
+    rentInvoiceId: '',
+    bankName: '',
+    chequeNo: '',
+    amount: '',
+    dueDate: dhakaToday(),
+  });
   const [maintenanceForm, setMaintenanceForm] = useState({
     propertyId: '',
     unitId: '',
@@ -392,6 +410,40 @@ export default function RentalPage() {
     onError: fail,
   });
   const removeDocument = mutation((id: string) => api.deleteRentalDocument(id));
+  const createCheque = useMutation({
+    mutationFn: () =>
+      api.createRentCheque({
+        ...(chequeForm.rentInvoiceId
+          ? { rentInvoiceId: chequeForm.rentInvoiceId }
+          : chequeForm.leaseId
+            ? { leaseId: chequeForm.leaseId }
+            : {}),
+        bankName: chequeForm.bankName,
+        chequeNo: chequeForm.chequeNo,
+        amount: Number(chequeForm.amount),
+        dueDate: chequeForm.dueDate,
+      }),
+    onSuccess: () => {
+      setChequeForm({ ...chequeForm, chequeNo: '', amount: '' });
+      done(t('rental.saved'))();
+    },
+    onError: fail,
+  });
+  const chequeStatus = mutation(
+    (input: { id: string; status: 'DEPOSITED' | 'CLEARED' | 'BOUNCED' | 'CANCELLED' }) =>
+      api.setRentChequeStatus(input.id, input.status),
+  );
+  const removeCheque = mutation((id: string) => api.deleteRentCheque(id));
+  const chequeStatusLabel = (status: string) =>
+    status === 'PENDING'
+      ? t('rental.chequePending')
+      : status === 'DEPOSITED'
+        ? t('rental.chequeDeposited')
+        : status === 'CLEARED'
+          ? t('rental.chequeCleared')
+          : status === 'BOUNCED'
+            ? t('rental.chequeBounced')
+            : t('rental.chequeCancelled');
   const documentTypeLabel = (type: string) =>
     type === 'QATAR_ID'
       ? t('rental.docQatarId')
@@ -543,6 +595,7 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
     { id: 'properties', labelKey: 'rental.tabProperties' },
     { id: 'tenants', labelKey: 'rental.tabTenants' },
     { id: 'rent', labelKey: 'rental.tabRent' },
+    { id: 'cheques', labelKey: 'rental.tabCheques' },
   ];
   const vacantUnits = (units.data?.items ?? []).filter((u) => u.status === 'VACANT');
 
@@ -1330,6 +1383,265 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
               </table>
               {(invoices.data?.items ?? []).length === 0 ? (
                 <p className="p-3 text-sm text-muted-foreground">{t('rental.noInvoices')}</p>
+              ) : null}
+            </div>
+          </div>
+        )}
+
+        {tab === 'cheques' && (
+          <div className="space-y-3">
+            <div className="grid gap-2 sm:grid-cols-4">
+              <div className={cardClass}>
+                <p className="text-xs text-muted-foreground">{t('rental.chequePending')}</p>
+                <p className="text-lg font-semibold">
+                  {money(cheques.data?.summary.pendingAmount ?? '0')}{' '}
+                  <span className="text-sm text-muted-foreground">
+                    ({cheques.data?.summary.pendingCount ?? 0})
+                  </span>
+                </p>
+              </div>
+              <div className={cardClass}>
+                <p className="text-xs text-muted-foreground">{t('rental.chequeDueSoon')}</p>
+                <p className="text-lg font-semibold text-amber-600">
+                  {money(cheques.data?.summary.dueSoonAmount ?? '0')}{' '}
+                  <span className="text-sm">({cheques.data?.summary.dueSoonCount ?? 0})</span>
+                </p>
+              </div>
+              <div className={cardClass}>
+                <p className="text-xs text-muted-foreground">{t('rental.chequeDeposited')}</p>
+                <p className="text-lg font-semibold">
+                  {money(cheques.data?.summary.depositedAmount ?? '0')}
+                </p>
+              </div>
+              <div className={cardClass}>
+                <p className="text-xs text-muted-foreground">{t('rental.chequeBounced')}</p>
+                <p className="text-lg font-semibold text-red-600">
+                  {money(cheques.data?.summary.bouncedAmount ?? '0')}{' '}
+                  <span className="text-sm">({cheques.data?.summary.bouncedCount ?? 0})</span>
+                </p>
+              </div>
+            </div>
+            <div className={cardClass}>
+              <h2 className="font-semibold">{t('rental.cheques')}</h2>
+              <p className="mb-2 text-xs text-muted-foreground">{t('rental.chequesHint')}</p>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <div>
+                  <Label>{t('rental.docLeaseOptional')}</Label>
+                  <select
+                    className={selectClass}
+                    value={chequeForm.leaseId}
+                    onChange={(e) =>
+                      setChequeForm({ ...chequeForm, leaseId: e.target.value, rentInvoiceId: '' })
+                    }
+                  >
+                    <option value="">—</option>
+                    {(leases.data?.items ?? [])
+                      .filter((lease) => lease.status === 'ACTIVE')
+                      .map((lease) => (
+                        <option key={lease.id} value={lease.id}>
+                          {lease.unit?.name} · {lease.rentalTenant?.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <Label>{t('rental.chequeInvoiceOptional')}</Label>
+                  <select
+                    className={selectClass}
+                    value={chequeForm.rentInvoiceId}
+                    onChange={(e) =>
+                      setChequeForm({ ...chequeForm, rentInvoiceId: e.target.value })
+                    }
+                  >
+                    <option value="">—</option>
+                    {(invoices.data?.items ?? [])
+                      .filter(
+                        (invoice) =>
+                          (invoice.status === 'UNPAID' || invoice.status === 'PARTIAL') &&
+                          (!chequeForm.leaseId || invoice.leaseId === chequeForm.leaseId),
+                      )
+                      .map((invoice) => (
+                        <option key={invoice.id} value={invoice.id}>
+                          {invoice.number} · {invoice.lease?.rentalTenant?.name} ·{' '}
+                          {money(invoice.dueAmount)}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <Label>{t('rental.bankName')}</Label>
+                  <Input
+                    value={chequeForm.bankName}
+                    onChange={(e) => setChequeForm({ ...chequeForm, bankName: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label>{t('rental.chequeNo')}</Label>
+                  <Input
+                    value={chequeForm.chequeNo}
+                    onChange={(e) => setChequeForm({ ...chequeForm, chequeNo: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label>{t('rental.amount')}</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={chequeForm.amount}
+                    onChange={(e) => setChequeForm({ ...chequeForm, amount: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label>{t('rental.chequeDate')}</Label>
+                  <Input
+                    type="date"
+                    value={chequeForm.dueDate}
+                    onChange={(e) => setChequeForm({ ...chequeForm, dueDate: e.target.value })}
+                  />
+                </div>
+              </div>
+              <Button
+                className="mt-2"
+                onClick={() => createCheque.mutate()}
+                disabled={
+                  createCheque.isPending ||
+                  !chequeForm.bankName.trim() ||
+                  !chequeForm.chequeNo.trim() ||
+                  !chequeForm.amount ||
+                  !chequeForm.dueDate
+                }
+              >
+                {t('rental.addCheque')}
+              </Button>
+            </div>
+            <div className="overflow-x-auto rounded-xl border">
+              <table className="w-full min-w-[820px] text-sm">
+                <thead>
+                  <tr className="border-b text-left text-xs text-muted-foreground">
+                    <th className="p-2">{t('rental.chequeNo')}</th>
+                    <th className="p-2">{t('rental.tenant')}</th>
+                    <th className="p-2">{t('rental.amount')}</th>
+                    <th className="p-2">{t('rental.chequeDate')}</th>
+                    <th className="p-2">{t('rental.invoice')}</th>
+                    <th className="p-2" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {(cheques.data?.items ?? []).map((cheque) => {
+                    const today = dhakaToday();
+                    const soonDate = new Date(`${today}T00:00:00Z`);
+                    soonDate.setUTCDate(soonDate.getUTCDate() + 7);
+                    const open = cheque.status === 'PENDING' || cheque.status === 'DEPOSITED';
+                    const overdue = open && (cheque.dueDate ?? '') < today;
+                    const dueSoon =
+                      open && !overdue && (cheque.dueDate ?? '') <= soonDate.toISOString().slice(0, 10);
+                    return (
+                      <tr
+                        key={cheque.id}
+                        className={`border-b last:border-0 ${
+                          overdue
+                            ? 'bg-red-50 dark:bg-red-950/40'
+                            : dueSoon
+                              ? 'bg-amber-50 dark:bg-amber-950/40'
+                              : ''
+                        }`}
+                      >
+                        <td className="p-2 font-medium">
+                          {cheque.chequeNo}
+                          <span className="block text-xs text-muted-foreground">
+                            {cheque.bankName}
+                          </span>
+                        </td>
+                        <td className="p-2">
+                          {cheque.rentalTenant?.name ?? '—'}
+                          <span className="block text-xs text-muted-foreground">
+                            {cheque.lease?.unit?.name ?? ''}
+                          </span>
+                        </td>
+                        <td className="p-2 font-medium">{money(cheque.amount)}</td>
+                        <td className="p-2">
+                          {cheque.dueDate}
+                          {overdue ? (
+                            <span className="block text-xs font-medium text-red-600">
+                              {t('rental.chequeOverdue')}
+                            </span>
+                          ) : dueSoon ? (
+                            <span className="block text-xs font-medium text-amber-600">
+                              {t('rental.chequeDueSoon')}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="p-2">{cheque.rentInvoice?.number ?? '—'}</td>
+                        <td className="p-2">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-xs ${statusClass(cheque.status)}`}
+                            >
+                              {chequeStatusLabel(cheque.status)}
+                            </span>
+                            {(cheque.status === 'PENDING' || cheque.status === 'BOUNCED') && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  chequeStatus.mutate({ id: cheque.id, status: 'DEPOSITED' })
+                                }
+                              >
+                                {t('rental.depositCheque')}
+                              </Button>
+                            )}
+                            {cheque.status === 'DEPOSITED' && (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    chequeStatus.mutate({ id: cheque.id, status: 'CLEARED' })
+                                  }
+                                >
+                                  {t('rental.clearCheque')}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    chequeStatus.mutate({ id: cheque.id, status: 'BOUNCED' })
+                                  }
+                                >
+                                  {t('rental.bounceCheque')}
+                                </Button>
+                              </>
+                            )}
+                            {cheque.status !== 'CLEARED' && cheque.status !== 'CANCELLED' && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() =>
+                                  chequeStatus.mutate({ id: cheque.id, status: 'CANCELLED' })
+                                }
+                              >
+                                {t('rental.cancelCheque')}
+                              </Button>
+                            )}
+                            {cheque.status !== 'CLEARED' && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => removeCheque.mutate(cheque.id)}
+                              >
+                                <Trash2 className="h-4 w-4" aria-hidden />
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {(cheques.data?.items ?? []).length === 0 ? (
+                <p className="p-3 text-sm text-muted-foreground">{t('rental.noCheques')}</p>
               ) : null}
             </div>
           </div>
