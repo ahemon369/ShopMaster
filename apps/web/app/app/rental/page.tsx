@@ -36,6 +36,7 @@ import {
 import { useLang, type I18nKey } from '@/lib/i18n';
 import { useProtected } from '@/lib/use-protected';
 import { whatsAppLink } from '@/lib/whatsapp';
+import { buildRentReceiptHtml, type RentReceiptFormat } from '@/lib/rent-receipt';
 
 const selectClass =
   'flex h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -667,33 +668,45 @@ export default function RentalPage() {
     }
   };
 
-  const printReceipt = (invoice: RentInvoice) => {
-    const tenant = invoice.lease?.rentalTenant;
-    const unit = invoice.lease?.unit;
-    const company = invoice.company ?? summary.data?.company;
-    const lines = [
-      ...(company?.name ? [company.name] : []),
-      t('rental.receipt'),
-      `${t('rental.invoice')}: ${invoice.number} (${invoice.period})`,
-      `${t('rental.tenant')}: ${tenant?.name ?? ''} ${tenant?.phone ?? ''}`,
-      `${t('rental.unit')}: ${unit?.property?.name ?? ''} · ${unit?.name ?? ''}`,
-      `${t('rental.rent')}: ${money(invoice.rentAmount)}`,
-      ...(invoice.charges ?? [])
-        .filter((c) => !c.waivedAt)
-        .map((c) => `${chargeTypeLabel(c.type)}: ${money(c.amount)}`),
-      `${t('rental.total')}: ${money(invoice.totalAmount)}`,
-      `${t('rental.paid')}: ${money(invoice.paidAmount)}`,
-      `${t('rental.due')}: ${money(invoice.dueAmount)}`,
-      ...[company?.crNo ? `CR NO: ${company.crNo}` : '', company?.phone ?? '', company?.email ?? '']
-        .filter(Boolean)
-        .map((line) => line),
-    ];
-    const win = window.open('', '_blank', 'width=420,height=600');
-    if (!win) return;
-    win.document.write(
-      `<pre style="font-family:monospace;font-size:14px;white-space:pre-wrap">${esc(lines.join('\n'))}</pre>`,
+  const printReceipt = (invoice: RentInvoice, format: RentReceiptFormat = 'A4') => {
+    const html = buildRentReceiptHtml({
+      invoice,
+      company: invoice.company ?? summary.data?.company,
+      currency,
+      format,
+      labels: {
+        rentReceipt: t('receipt.rentReceipt'),
+        invoice: t('rental.invoice'),
+        period: t('rental.period'),
+        dueDate: t('rental.dueDate'),
+        receivedFrom: t('receipt.receivedFrom'),
+        phone: t('rental.phone'),
+        propertyUnit: t('receipt.propertyUnit'),
+        description: t('receipt.description'),
+        amount: t('receipt.amount'),
+        rent: t('rental.rent'),
+        total: t('rental.total'),
+        paid: t('rental.paid'),
+        due: t('rental.due'),
+        status: invoiceStatusLabel(invoice.status),
+        payments: t('rental.payments'),
+        amountInWords: t('receipt.amountInWords'),
+        receivedBy: t('receipt.receivedBy'),
+        tenantSignature: t('receipt.tenantSignature'),
+        thankYou: t('receipt.thankYou'),
+        poweredBy: t('receipt.poweredBy'),
+      },
+      chargeLabel: (type, label) => label || chargeTypeLabel(type),
+    });
+    const win = window.open(
+      '',
+      '_blank',
+      format === '80mm' ? 'width=420,height=700' : 'width=900,height=1100',
     );
+    if (!win) return;
+    win.document.write(html);
     win.document.close();
+    win.focus();
     win.print();
   };
 
@@ -2781,9 +2794,13 @@ ${footer ? `<footer>${esc(footer)}</footer>` : ''}
                 </>
               )}
               <div className="mt-4 flex flex-wrap gap-2">
-                <Button variant="outline" onClick={() => printReceipt(selected)}>
+                <Button variant="outline" onClick={() => printReceipt(selected, 'A4')}>
                   <Printer className="mr-1 h-4 w-4" aria-hidden />
-                  {t('rental.print')} {t('rental.receipt')}
+                  {t('receipt.printA4')}
+                </Button>
+                <Button variant="outline" onClick={() => printReceipt(selected, '80mm')}>
+                  <Printer className="mr-1 h-4 w-4" aria-hidden />
+                  {t('receipt.print80')}
                 </Button>
                 {selected.status !== 'VOID' && Number(selected.paidAmount) === 0 ? (
                   <Button

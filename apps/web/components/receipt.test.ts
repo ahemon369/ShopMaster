@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { invoiceQrPayload } from './receipt';
+import { invoiceQrPayload, totalInWords } from './receipt';
 import type { SaleDetail } from '@/lib/api';
 
 function sale(dueAmount: string): SaleDetail {
@@ -26,5 +26,11 @@ describe('invoiceQrPayload', () => {
 
   it('omits due line when fully paid', () => {
     expect(invoiceQrPayload(sale('0.00'))).not.toContain('Due:');
+  });
+});
+
+describe('totalInWords', () => {
+  it('spells the receipt total in Taka', () => {
+    expect(totalInWords(sale('0.00'))).toBe('One Thousand Five Hundred Taka only');
   });
 });
